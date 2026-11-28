@@ -316,6 +316,16 @@ mod tests {
     }
 
     #[test]
+    fn left_hand_herringbone_negates_the_half_twist() {
+        let spec = GearSpec { hand: gear_math::spec::Hand::Left, ..of_type(GearType::Herringbone) };
+        let (_, calls) = run(&spec, &origin_z());
+        assert_eq!(find(&calls, "solid.sweep")[0]["twist"], "-4.899078 deg");
+        let mirror = find(&calls, "solid.mirror");
+        assert_eq!(mirror[0]["plane"]["origin"], serde_json::json!([0.0, 0.0, 5.0]));
+        assert_eq!(mirror[0]["combine"], true);
+    }
+
+    #[test]
     fn herringbone_mirrors_half() {
         let (built, calls) = run(&of_type(GearType::Herringbone), &origin_z());
         let sweep = find(&calls, "solid.sweep");

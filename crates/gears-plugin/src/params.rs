@@ -134,7 +134,7 @@ pub fn parse_create(params: &Value) -> Result<CreateParams, SpecError> {
         pressure_angle_deg: pressure_angle,
         face_width,
         helix_angle_deg: if spur { 20.0 } else { helix_angle },
-        hand: if gear_type == "helical" && hand == "left" { Hand::Left } else { Hand::Right },
+        hand: if !spur && hand == "left" { Hand::Left } else { Hand::Right },
         shift: match shift_mode {
             "none" => ShiftMode::None,
             "manual" => ShiftMode::Manual(profile_shift),
@@ -198,8 +198,6 @@ pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) 
     put("face_width", spec.face_width.into());
     if spec.gear_type != GearType::Spur {
         put("helix_angle", spec.helix_angle_deg.into());
-    }
-    if spec.gear_type == GearType::Helical {
         put("hand", if spec.hand == Hand::Left { "left" } else { "right" }.into());
     }
     match spec.shift {
@@ -377,6 +375,10 @@ mod tests {
                 s.gear_type = GearType::Helical;
                 s.hand = Hand::Left;
             },
+            |s| {
+                s.gear_type = GearType::Herringbone;
+                s.hand = Hand::Left;
+            },
             |s| s.shift = ShiftMode::None,
             |s| s.print.tooth_chamfer = 0.3,
             |s| {
@@ -430,8 +432,13 @@ mod tests {
     fn type_and_shift_controllers() {
         let s = parse(json!({"type": "spur", "helix_angle": 99, "hand": "left"})).unwrap().spec;
         assert_eq!((s.helix_angle_deg, s.hand), (20.0, Hand::Right));
+        // hand applies to helical and herringbone gears
         let s = parse(json!({"type": "herringbone", "hand": "left"})).unwrap().spec;
-        assert_eq!(s.hand, Hand::Right);
+        assert_eq!(s.hand, Hand::Left);
+        let p = to_params(&s, &Placement { origin: [0.0; 3], axis: Axis::Z }, None);
+        assert_eq!(p["hand"], "left");
+        let spur = parse(json!({"type": "spur"})).unwrap().spec;
+        assert!(to_params(&spur, &Placement { origin: [0.0; 3], axis: Axis::Z }, None).get("hand").is_none());
         let s = parse(json!({"type": "helical"})).unwrap().spec;
         assert_eq!((s.helix_angle_deg, s.hand), (20.0, Hand::Right));
         let s = parse(json!({"profile_shift_mode": "auto", "profile_shift": 5})).unwrap().spec;
