@@ -28,6 +28,12 @@ pub fn inv(alpha: f64) -> f64 {
     alpha.tan() - alpha
 }
 
+/// The smallest profile shift that avoids undercut: x = addendum - z sin^2(alpha_t) / (2 cos beta)
+/// (the helix enters through the virtual tooth count z / cos beta).
+pub fn undercut_free_shift(addendum: f64, teeth: u32, alpha_t: f64, beta: f64) -> f64 {
+    addendum - teeth as f64 * alpha_t.sin().powi(2) / (2.0 * beta.cos())
+}
+
 pub fn cyl_dims(spec: &GearSpec) -> CylDims {
     let m = spec.module;
     let z = spec.teeth as f64;
@@ -41,7 +47,7 @@ pub fn cyl_dims(spec: &GearSpec) -> CylDims {
     let x = match spec.shift {
         ShiftMode::None => 0.0,
         ShiftMode::Manual(x) => x,
-        ShiftMode::Auto => (spec.addendum - z * alpha_t.sin().powi(2) / 2.0).max(0.0),
+        ShiftMode::Auto => undercut_free_shift(spec.addendum, spec.teeth, alpha_t, beta).max(0.0),
     };
     let pitch_r = z * m_t / 2.0;
     let base_r = pitch_r * alpha_t.cos();
@@ -145,6 +151,18 @@ mod tests {
         close(d.tip_r, 12.830222);
         close(d.root_r, 8.330222);
         close(d.tip_land, 0.552117);
+    }
+
+    #[test]
+    fn auto_shift_of_a_helical_gear_divides_by_cos_beta() {
+        // 12 teeth, helix 20: alpha_t 21.1728 deg, x = 1 - 12 sin^2(alpha_t) / (2 cos 20) = 0.16705
+        let mut s = helical(Hand::Right);
+        s.teeth = 12;
+        s.shift = ShiftMode::Auto;
+        let d = cyl_dims(&s);
+        let expected = 1.0 - 12.0 * d.alpha_t.sin().powi(2) / (2.0 * 20f64.to_radians().cos());
+        close(d.x, expected);
+        close(d.x, 0.167050);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Print warnings: specs that are valid but likely to give a weak or poor gear.
 
-use crate::dims::CylDims;
+use crate::dims::{undercut_free_shift, CylDims};
 use crate::spec::GearSpec;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -13,8 +13,9 @@ pub struct Warning {
 pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
     let mut out = Vec::new();
     let mut warn = |code, message: String| out.push(Warning { code, message });
-    let z = spec.teeth as f64;
-    if dims.x < spec.addendum - z * dims.alpha_t.sin().powi(2) / 2.0 - 1e-9 {
+    // cos(beta) = normal module / transverse module
+    let beta = (dims.m_n / dims.m_t).acos();
+    if dims.x < undercut_free_shift(spec.addendum, spec.teeth, dims.alpha_t, beta) - 1e-9 {
         warn("undercut", "this tooth count needs a positive profile shift to avoid undercut; try Auto".into());
     }
     if dims.tip_land < 0.4 {
@@ -63,6 +64,26 @@ mod tests {
     fn manual_shift_below_the_limit_undercuts() {
         let spec = GearSpec { teeth: 10, shift: ShiftMode::Manual(0.2), ..GearSpec::default() };
         assert_eq!(codes(&spec), vec!["undercut"]);
+    }
+
+    #[test]
+    fn helical_undercut_limit_divides_by_cos_beta() {
+        // 12 teeth, helix 20: the limit is x = 0.1671 (0.2173 without cos beta)
+        let helical = |x: f64| GearSpec {
+            gear_type: crate::spec::GearType::Helical,
+            teeth: 12,
+            shift: ShiftMode::Manual(x),
+            ..GearSpec::default()
+        };
+        assert!(!codes(&helical(0.2)).contains(&"undercut"));
+        assert!(codes(&helical(0.15)).contains(&"undercut"));
+        // Auto lands on the limit: no warning
+        let auto = GearSpec { shift: ShiftMode::Auto, ..helical(0.0) };
+        assert!(!codes(&auto).contains(&"undercut"));
+        // spur unchanged: 10 teeth need 0.4151
+        let spur = |x: f64| GearSpec { teeth: 10, shift: ShiftMode::Manual(x), ..GearSpec::default() };
+        assert!(codes(&spur(0.41)).contains(&"undercut"));
+        assert!(!codes(&spur(0.42)).contains(&"undercut"));
     }
 
     #[test]

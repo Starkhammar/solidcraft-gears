@@ -4,4 +4,5 @@ pub mod spec;
 pub mod dims;
 pub mod outline;
 pub mod pockets;
+pub mod centre;
 pub mod warnings;

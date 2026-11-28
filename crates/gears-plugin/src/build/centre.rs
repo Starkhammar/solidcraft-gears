@@ -4,31 +4,16 @@
 use super::teeth::{created_curves, plane, Built};
 use crate::frame::Frame;
 use crate::host::{Host, HostError};
+use gear_math::centre::{bore_size, nut_slot, screw, screw_side_wall};
 use gear_math::dims::CylDims;
 use gear_math::pockets::{hole_diameter, pocket_radii, spoke_half_width};
-use gear_math::spec::{BodyStyle, Bore, GearSpec, SetScrew};
+use gear_math::spec::{BodyStyle, Bore, GearSpec};
 use serde_json::{json, Value};
 use std::f64::consts::PI;
 
 /// How far a cutting tool reaches past the faces it opens, so no face of it lies on one of the
 /// gear's own, in mm.
 const OVERREACH: f64 = 1.0;
-
-/// A set screw's hole diameter (the screw cuts its own thread in plastic) and its nut's width
-/// across flats and thickness, in mm.
-struct Screw {
-    hole_d: f64,
-    nut_width: f64,
-    nut_thickness: f64,
-}
-
-fn screw(size: &SetScrew) -> Option<Screw> {
-    match size {
-        SetScrew::None => None,
-        SetScrew::M3 => Some(Screw { hole_d: 2.8, nut_width: 5.7, nut_thickness: 2.6 }),
-        SetScrew::M4 => Some(Screw { hole_d: 3.7, nut_width: 7.2, nut_thickness: 3.4 }),
-    }
-}
 
 /// Adds the centre features of `spec` to the gear in `built`, in the frame's local coordinates
 /// (gear face at z = 0, hub on the z = face_width side). Joins and cuts work on every body in
@@ -72,15 +57,7 @@ pub fn build_centre(
         pockets(host, id, spec, dims, &face_plane, &targets, built)?;
     }
 
-    let oversize = spec.print.bore_oversize;
-    // Distance from the axis to the bore's wall on the screw's side.
-    let bore_wall = match c.bore {
-        Bore::None => None,
-        Bore::Round { d } => Some((d + oversize) / 2.0),
-        Bore::D { d, flat_depth } => Some((d + oversize) / 2.0 - flat_depth),
-        Bore::Hex { across_flats } => Some((across_flats + oversize) / 2.0),
-    };
-    if bore_wall.is_some() {
+    if c.bore != Bore::None {
         let name = format!("{id} Bore");
         host.run("sketch.create", json!({"plane": face_plane, "name": name}))?;
         bore_outline(host, spec)?;
@@ -120,10 +97,11 @@ pub fn build_centre(
 
         if c.nut_trap {
             // A slot on the plane through the screw and gear axes (sketch x radial, y axial),
-            // centred in the hub wall, from below the screw axis (the nut's corner reaches
-            // nut_width / sqrt(3) from its centre) up through the hub's top face.
-            let wall_mid = (bore_wall.unwrap_or(0.0) + hub_r) / 2.0;
-            let (x0, x1) = (wall_mid - screw.nut_thickness / 2.0, wall_mid + screw.nut_thickness / 2.0);
+            // centred in the hub wall as `GearSpec::validate` checks it, from below the screw
+            // axis (the nut's corner reaches nut_width / sqrt(3) from its centre) up through the
+            // hub's top face.
+            let slot = nut_slot(&screw, screw_side_wall(&c.bore, spec.print.bore_oversize), hub_r);
+            let (x0, x1) = (slot.inner, slot.outer);
             let (y0, y1) = (screw_z - screw.nut_width / 3f64.sqrt(), width + hub_h + OVERREACH);
             let sketch = format!("{id} Nut Trap Profile");
             let name = format!("{id} Nut Trap");
@@ -134,7 +112,7 @@ pub fn build_centre(
                 "solid.extrude",
                 json!({
                     "sketch": sketch,
-                    "distance": screw.nut_width,
+                    "distance": 2.0 * slot.half_width,
                     "direction": "symmetric",
                     "operation": "cut",
                     "targets": targets,
@@ -159,11 +137,7 @@ fn pockets(
     built: &mut Built,
 ) -> Result<(), HostError> {
     let c = &spec.centre;
-    let bore_size = match c.bore {
-        Bore::None => 0.0,
-        Bore::Round { d } | Bore::D { d, .. } => d,
-        Bore::Hex { across_flats } => across_flats,
-    };
+    let bore_size = bore_size(&c.bore, spec.print.bore_oversize);
     let hub_d = c.hub.map_or(0.0, |(d, _)| d);
     let (r_in, r_out) = pocket_radii(bore_size, hub_d, dims.root_r, c.rim_thickness);
     let count = match c.body {
@@ -365,6 +339,61 @@ mod tests {
         // The arc runs counter-clockwise round the far side and meets the chord exactly.
         assert_eq!(arc[0]["start"], points[1]);
         assert_eq!(arc[0]["end"], points[0]);
+    }
+
+    #[test]
+    fn hex_bore_pockets_start_outside_its_corners() {
+        // hex 8 + 0.2 oversize: corner radius 4.734, so the ring starts at 7.734
+        let mut spec = with_bore(Bore::Hex { across_flats: 8.0 }, 0.2);
+        spec.teeth = 40;
+        spec.centre.body = BodyStyle::Holes { count: 5 };
+        spec.centre.rim_thickness = 3.0;
+        spec.validate().unwrap();
+        let calls = run(&spec);
+        let circle = find(&calls, "sketch.circle.center")[0];
+        let r_in = 8.2 / 3f64.sqrt() + 3.0;
+        let r_out = cyl_dims(&spec).root_r - 3.0;
+        assert!((circle["center"][0].as_f64().unwrap() - (r_in + r_out) / 2.0).abs() < 1e-12, "{circle}");
+    }
+
+    #[test]
+    fn nut_trap_slot_is_the_validated_one() {
+        for bore in [Bore::Round { d: 6.0 }, Bore::Hex { across_flats: 6.0 }, Bore::None] {
+            let mut spec = everything();
+            spec.centre.bore = bore.clone();
+            spec.validate().unwrap();
+            let calls = run(&spec);
+            let line = find(&calls, "sketch.line").into_iter().last().unwrap();
+            let slot = gear_math::centre::nut_slot(
+                &gear_math::centre::screw(&SetScrew::M3).unwrap(),
+                gear_math::centre::screw_side_wall(&bore, 0.2),
+                8.0,
+            );
+            let xs: Vec<f64> = line["points"].as_array().unwrap().iter().map(|p| p[0].as_f64().unwrap()).collect();
+            assert_eq!(xs, [slot.inner, slot.outer, slot.outer, slot.inner, slot.inner], "{bore:?}");
+            let trap = find(&calls, "solid.extrude").into_iter().find(|p| p["name"] == "g1 Nut Trap").unwrap();
+            assert_eq!(trap["distance"].as_f64().unwrap(), 2.0 * slot.half_width);
+        }
+    }
+
+    #[test]
+    fn web_leaves_the_pockets_short_of_the_far_face() {
+        let mut spec = with_bore(Bore::Round { d: 8.0 }, 0.0);
+        spec.teeth = 40;
+        spec.centre.body = BodyStyle::Holes { count: 5 };
+        spec.centre.rim_thickness = 3.0;
+        spec.centre.web_thickness = 2.0;
+        spec.validate().unwrap();
+        let calls = run(&spec);
+        let pockets = find(&calls, "solid.extrude").into_iter().find(|p| p["name"] == "g1 Pockets").unwrap();
+        assert_eq!(pockets["distance"], 8.0);
+        assert!(pockets.get("through_all").is_none(), "{pockets}");
+        assert!(pockets.get("direction").is_none(), "{pockets}");
+        // without a web the pockets go through
+        spec.centre.web_thickness = 0.0;
+        let calls = run(&spec);
+        let pockets = find(&calls, "solid.extrude").into_iter().find(|p| p["name"] == "g1 Pockets").unwrap();
+        assert_eq!((pockets.get("distance"), &pockets["through_all"]), (None, &json!(true)));
     }
 
     #[test]

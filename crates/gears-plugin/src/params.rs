@@ -484,6 +484,62 @@ mod tests {
         bad(json!({"hub": true, "hub_diameter": 6}), "hub_diameter");
     }
 
+    /// Every `minimum`, `maximum` and `exclusiveMinimum` in the create schema is the limit
+    /// `parse_create` enforces: the bound itself is accepted (refused when exclusive) and a value
+    /// just past it is refused, naming the field. `context` turns on the field's controller and
+    /// keeps other rules out of the way.
+    #[test]
+    fn schema_limits_agree_with_validation() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
+        let props = manifest["runtime"]["entries"][0]["input_schema"]["properties"].as_object().unwrap();
+        let context = |field: &str| match field {
+            "module" => json!({"bore_type": "none"}),
+            "teeth" => json!({"profile_shift_mode": "none", "bore_type": "none"}),
+            "helix_angle" => json!({"type": "helical"}),
+            "profile_shift" => json!({"profile_shift_mode": "manual"}),
+            "addendum" => json!({"dedendum": 1.6, "profile_shift_mode": "none"}),
+            "body_count" | "web_thickness" => json!({"body_style": "holes"}),
+            _ => json!({}),
+        };
+        let with = |field: &str, value: f64| {
+            let mut p = context(field);
+            p[field] = if props[field]["type"] == "integer" { json!(value as i64) } else { json!(value) };
+            parse(p)
+        };
+        let mut limited = Vec::new();
+        for (field, schema) in props {
+            let step = if schema["type"] == "integer" { 1.0 } else { 1e-6 };
+            let refused = |value: f64| match with(field, value) {
+                Err(e) => assert_eq!(e.field, field, "{field} = {value}: {}", e.reason),
+                Ok(_) => panic!("{field} = {value} accepted"),
+            };
+            let accepted = |value: f64| assert!(with(field, value).is_ok(), "{field} = {value}: {:?}", with(field, value));
+            if let Some(min) = schema["minimum"].as_f64() {
+                accepted(min);
+                refused(min - step);
+            }
+            if let Some(min) = schema["exclusiveMinimum"].as_f64() {
+                refused(min);
+                accepted(min + step);
+            }
+            if let Some(max) = schema["maximum"].as_f64() {
+                accepted(max);
+                refused(max + step);
+            }
+            if ["minimum", "exclusiveMinimum", "maximum"].iter().any(|k| schema.get(*k).is_some()) {
+                limited.push(field.as_str());
+            }
+        }
+        limited.sort();
+        assert_eq!(
+            limited,
+            [
+                "addendum", "backlash", "body_count", "bore_oversize", "dedendum", "helix_angle", "module",
+                "pressure_angle", "profile_shift", "teeth", "tooth_chamfer", "web_thickness",
+            ]
+        );
+    }
+
     #[test]
     fn integers_may_be_written_with_a_zero_fraction() {
         assert_eq!(parse(json!({"teeth": 24.0})).unwrap().spec.teeth, 24);

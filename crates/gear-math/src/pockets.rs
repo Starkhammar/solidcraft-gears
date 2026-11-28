@@ -7,6 +7,8 @@ use std::f64::consts::PI;
 pub const POCKET_CLEARANCE: f64 = 3.0;
 /// Smallest hole the holes body style may cut, in mm.
 pub const MIN_HOLE_DIAMETER: f64 = 2.0;
+/// Narrowest ring the pockets of either body style may lie in, in mm.
+pub const MIN_RING_WIDTH: f64 = 2.0;
 
 /// Inner and outer radius of the ring the pockets lie in. `bore_size` and `hub_diameter` are 0
 /// when absent.
