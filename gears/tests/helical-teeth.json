@@ -1,8 +1,13 @@
 {
+  "description": "Helical, 9 teeth (chosen so the bounding box shows the hand: a 20-tooth gear is mirror-symmetric in every measured value), module 2, helix 20 right, backlash 0, no fillet, no shift, width 10. Transverse: pitch_r 9.577600, tip_r 11.577600, base_r 8.931066, root_r 7.077600 (radial lines below the base circle), tip half-angle tau = base_half_angle - inv(acos(base_r/tip_r)) = 3.275293 deg, twist 21.773679 deg counter-clockwise seen from +Z (commands.md). Volume = outline area (gear_math::outline_area, 273.94443) x 10 = 2739.444. Area = 2 x 273.94443 + 10 x 9 x (tip arc + root arc + both flanks x sqrt(1 + k^2 b^2) + both radial lines, integral of sqrt(1 + k^2 r^2) dr), k = twist / width: a profile swept with twist rate k has lateral area width x integral sqrt(1 + k^2 (r dr/ds)^2) ds, r dr/ds being 0 on arcs, r on radial lines and b on an involute = 1793.079 (a straight extrusion: 1747.281, so a missing twist fails). The bbox shows the hand: the tip arcs cover [c - tau, c + tau] at z 0 and turn by up to 21.77 deg, so the tooth at 80 deg passes 90 (y max = tip_r), the one at 160 passes 180 (x min = -tip_r), and nearest to 270 is the tooth at 240 reaching 265.05 deg: y min = tip_r sin(265.049) = -11.534402. A left hand gives y -11.577600 .. 11.534402 and fails. Measured (plugin.run of these params): volume 2739.522 (2.8e-5), area 1793.106 (1.5e-5), y min -11.5344019. Tolerance 1e-4.",
   "entry": "create",
-  "params": {"type": "helical", "helix_angle": 20, "backlash": 0, "root_fillet": false, "bore_type": "none", "profile_shift_mode": "none"},
+  "params": {"type": "helical", "teeth": 9, "helix_angle": 20, "hand": "right", "backlash": 0, "root_fillet": false, "bore_type": "none", "profile_shift_mode": "none"},
   "expect": {
-    "model": {"body_count": 1, "total": {"volume_mm3": 13941.22}},
-    "tolerance": 0.001
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 2739.444, "area_mm2": 1793.079},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [-11.5776, -11.534402, 0], "max": [11.5776, 11.5776, 10]}}]
+    },
+    "tolerance": 0.0001
   }
 }

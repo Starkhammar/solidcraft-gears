@@ -7,13 +7,12 @@ build:
 check:
     solidcraft-cli plugin check gears
 
-test:
+test: build
     cargo test --workspace
     solidcraft-cli plugin test gears --require-cases
 
 zip: build
     rm -f gears.zip
-    mkdir -p gears/icons
     cd gears && zip -r ../gears.zip plugin.json gears.wasm icons
 
 # Remake the .sc designs the plugin cases start from (gears/tests/make/README.md).

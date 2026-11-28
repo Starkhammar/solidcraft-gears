@@ -1,8 +1,13 @@
 {
+  "description": "Herringbone, 9 teeth, module 2, helix 20 right, backlash 0, no fillet, no shift, width 10: the lower half swept 5 mm with half the twist (10.886840 deg counter-clockwise seen from +Z), mirrored about z = 5 and joined. Transverse values as in helical-teeth (tip_r 11.577600, tau 3.275293 deg). Volume = outline area x 10 = 2739.444; area: each half has the twist rate of the helical gear, k = 21.773679 deg / 10 mm, in opposite senses, so the lateral area is the helical one and the mid-plane faces are gone in the join: 1793.079 (straight extrusion 1747.281). Faces: 9 teeth x 6 side faces (radial line, flank, tip arc, flank, radial line, root arc) x 2 halves + 2 end faces = 110; a straight extrusion or a single sweep has 56, and halves left apart are 2 bodies. The bbox shows the hand: turning by up to 10.887 deg, the tooth at 80 deg passes 90 (y max = tip_r); the tooth at 160 reaches 174.162 deg, x min = -tip_r cos(5.838) = -11.517555; nearest to 270 deg is the tooth at 280 at the end faces, 276.725 deg, y min = tip_r sin(276.725) = -11.497949 (the tooth at 240 reaches only 254.16). A left hand gives y -11.577600 .. 11.497949 and fails. Measured: volume 2739.522 (2.8e-5), area 1793.106 (1.5e-5), 110 faces, bbox min [-11.5175551, -11.4979489, 0]. Tolerance 1e-4.",
   "entry": "create",
-  "params": {"type": "herringbone", "helix_angle": 20, "backlash": 0, "root_fillet": false, "bore_type": "none", "profile_shift_mode": "none"},
+  "params": {"type": "herringbone", "teeth": 9, "helix_angle": 20, "hand": "right", "backlash": 0, "root_fillet": false, "bore_type": "none", "profile_shift_mode": "none"},
   "expect": {
-    "model": {"body_count": 1, "total": {"volume_mm3": 13941.22}},
-    "tolerance": 0.001
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 2739.444, "area_mm2": 1793.079, "faces": 110},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [-11.517555, -11.497949, 0], "max": [11.5776, 11.5776, 10]}}]
+    },
+    "tolerance": 0.0001
   }
 }

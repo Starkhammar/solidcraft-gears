@@ -1,0 +1,6 @@
+{
+  "description": "centre-holes with a 2 mm web: 40 teeth (module 2, backlash 0, no fillet), bore 8 (no oversize), 5 holes, rim 3, web 2, so the holes are cut 10 - 2 = 8 deep from the gear face. Outline area (gear_math::outline_area) 4982.78689, x 10 = 49827.869; bore pi*4^2*10 = 502.655; root_r 37.5, r_in 4 + 3 = 7, r_out 37.5 - 3 = 34.5, hole diameter min(27.5, 2*20.75*sin(36 deg) - 3) = 21.393088; 5 holes * pi/4 * 21.393088^2 * 8 = 14377.945. 49827.869 - 502.655 - 14377.945 = 34947.269. Tolerance 1e-4 (3.5 mm3): holes cut through (31352.78, centre-holes) or no web cut at all fail.",
+  "entry": "create",
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "teeth": 40, "bore_diameter": 8, "body_style": "holes", "body_count": 5, "rim_thickness": 3, "web_thickness": 2, "bore_type": "round", "profile_shift_mode": "none"},
+  "expect": {"model": {"body_count": 1, "total": {"volume_mm3": 34947.269}}, "tolerance": 0.0001}
+}
