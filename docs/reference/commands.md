@@ -39,11 +39,10 @@ All feature replies: `{"feature": 3, "name": "...", "bodies": [...], "created_bo
 | `solid.sweep` | `sketch`, `path_sketch`, `path: [line id]`, `twist: "<deg> deg"`, `operation: "new"`, `name`, `body_name` | **Positive `twist` turns the profile counter-clockwise seen from the path's end** (from +Z for a path along +Z): a 2 x 2 square at x 10..12 swept 10 mm up +Z with `twist: "90 deg"` ends at y 10..12, x -1..1 (bbox min [-1,-1,0], max [12.04,12.04,10]). `build_teeth` therefore passes `CylDims::twist_rad` unchanged. |
 | `solid.mirror` | `bodies: [name]`, `plane: {origin, normal}`, `combine: true`, `name` | With `combine: true` the copy joins its original, which keeps its name (`changed_bodies: [name]`, no new body). Without it the copy is `"<name> (2)"`. |
 | `solid.revolve` | `sketch`, `axis: {origin: [x,y,z], dir: [x,y,z]}`, `operation: "cut"`, `targets: [name]`, `name` | `axis` also takes a sketch line id, `{sketch, curve}`, `"x"`/`"y"` (sketch axes), `"X"`/`"Y"`/`"Z"` (world axes, through the origin) or a construction axis. Default angle 360 deg. All profiles of the sketch are revolved (two triangles cut both chamfers in one feature). |
-
 | `solid.cylinder` | `diameter`, `height`, `base` (centre of the bottom face), `axis: [x,y,z]`, `operation: "join"`/`"cut"`, `targets`, `name` | A cut along the gear's x axis through a hub (curved faces both sides) works; no "planar faces only" error. |
 | `solid.extrude` (cut) | `sketch`, `operation: "cut"`, `through_all: true`, `direction: "symmetric"`, `targets`, `name`; or `distance` with `direction: "symmetric"` (total thickness) | A sketch and a feature may share a name (`"g1 Bore"` for both). |
 
-### Centre features (Task 6)
+### Centre features (bore, hub, set screw, pockets)
 
 - A join or cut with `targets: [a, b]` works on each listed body it touches and keeps them apart:
   preview herringbone with hub 16 x 6 and bore 8 gives 2 bodies, `g1 Gear` (z 0..5, 6719.381) and
@@ -102,7 +101,7 @@ made by `solid.sweep`: "SMLib boolean: SMLib's check refuses the result: 64 fail
 SmBSplineCurve::Test #13 Bad CurveCusp ... Extremely small radius of curvature". On a spur body
 (extrude) it works.
 
-Three other routes tried (Task 6, `solidcraft-cli eval` of `plugin.run` of a kept default helical,
+Three other routes tried (while building the centre features, `solidcraft-cli eval` of `plugin.run` of a kept default helical,
 backlash 0, fillet off, then the chamfer steps; chamfer 0.5, tip_r 23.2836, overreach 1). All three
 fail with the same SMLib check ("Bad CurveCusp ... Extremely small radius of curvature", 2D
 B-spline curves, offset about 2e-5 against tolerance 8.7e-5), so the swept body itself is the
@@ -116,7 +115,7 @@ problem, not the tool or the boolean:
 
 Not tried on spur or herringbone, since none works on helical. `build/teeth.rs` is unchanged.
 
-## Components, joints and storage (Task 8)
+## Components, joints and storage
 
 | Command | Parameters used | Reply |
 |---|---|---|
@@ -153,7 +152,7 @@ params: {"type": "herringbone"}}` (approval from `plugin.inspect {path: "gears"}
 - The reply has `"view": {"kind": "fit"}`. `plugin.run` took 9216 ms, against 3.4-3.6 s for the
   teeth alone (table above): the default 5 mm bore cuts through both twisted halves.
 
-### Sketch solver limit: large tooth counts (Task 8)
+### Sketch solver limit: large tooth counts
 
 `sketch.pattern.circular` of the tooth outline fails above about 4000 unknowns: "the sketch joins
 9602 unknowns (point coordinates and radii) in one connected group, more than the 4000 the solver
@@ -210,7 +209,7 @@ no closed profiles`. A circle of diameter 8400 extrudes, so size alone is not th
 ends of copies meet to 2e-13 at r 199, 2.3e-12 at r 1975 and 4.5e-12 at r 2975 (`2975` closes),
 which points at an absolute tolerance for closing a profile of about 5e-12 mm. No sketch command
 welds near points in one call (`sketch.constraint.coincident` takes one pair). Gears up to a
-root radius of 2975 mm are verified to close. Since Task 9 `GearSpec::validate` refuses a tip
+root radius of 2975 mm are verified to close. `GearSpec::validate` refuses a tip
 diameter above 2000 mm (field `module`), well inside that.
 
 ### Rejected: one tooth body on a root cylinder
@@ -226,7 +225,7 @@ One closed tooth (root closed at root_r - 0.5 mm) on a `solid.cylinder` of the r
 
 The union of the teeth with the cylinder is the cost.
 
-## Rebuild in place, body names and forms (Task 9)
+## Rebuild in place, body names and forms
 
 | Command | Parameters used | Reply |
 |---|---|---|
@@ -306,7 +305,7 @@ The union of the teeth with the cylinder is the cost.
 - A `read` entry (`list`) needs no slot; `plugin check` lists entries without fields as
   `gears.list (command)`.
 
-## Renames and the stored gears data (final fix wave)
+## Renames and the stored gears data
 
 Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.rename`, with
 `component.list {}`, `inspect.measure {names_only: true}`, `joint.list` and `storage.get` between.
@@ -337,7 +336,7 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
 - `component.rename` to a name another component already has is accepted: both components are then
   named `Other`, both placements `Other:1` (probe: `component.create {name: "Other"}`, then
   `component.rename` of `Spur m2 z20` to `Other`).
-- **Stored record.** Since the final fix wave each gear's `spec` is its Create Gear parameters as
+- **Stored record.** Each gear's `spec` is its Create Gear parameters as
   `to_params` writes them (`type`, `module`, ..., `pos_x`, `pos_y`, `pos_z`, `axis`; no `gear_id`),
   read back with `parse_create`; the record also holds `component`, `occurrence`, `body`, `joint`,
   `features` and `sketches`. `data_format` stays 1. `Store::load` keeps `format` and
@@ -361,7 +360,7 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   `expect`; anything else (such as `note`) is refused. Notes go in `description`.
 - There is no range assertion: only a value with `expect.tolerance`.
 
-## Create dialog schema (Task 7)
+## Create dialog schema
 
 - With any `x-solidcraft-visible-when` in the schema, SolidCraft checks the input strictly: a key the
   schema does not declare fails with `<Plugin name>: is not an input of this entry` (no key named),
@@ -373,7 +372,7 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
 - `plugin check` accepts `unit` as free text (`"module"` on addendum) and lists fields alphabetically,
   not in declared order; the declared order is only used by the dialog.
 
-## Icons and the package (Task 10)
+## Icons and the package
 
 - `plugin check` reads every `x-solidcraft-icon` and warns (not errors) about an image the app would
   leave out, e.g. `image "icons/spur.svg": colour red is not a palette colour` with the path of the

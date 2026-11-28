@@ -344,7 +344,8 @@ mod tests {
     /// grow with log2 of the tooth count: floor(log2(teeth)) doublings and one copy per further
     /// binary digit, so at most 2 * floor(log2(teeth)), and at most 15 up to 400 teeth (383).
     /// 12 teeth have their root circle below the base circle, so each tooth has two radial lines
-    /// more than at 200 teeth (Task 4's outline); from 42 teeth on the tooth shape is the same.
+    /// (from the root circle up to the involute) more than at 200 teeth; from 42 teeth on the
+    /// tooth shape is the same.
     #[test]
     fn command_count_grows_only_with_log_of_teeth() {
         for gear_type in [GearType::Spur, GearType::Helical, GearType::Herringbone] {

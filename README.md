@@ -24,7 +24,8 @@ From a script, call `plugin.run` with entry `create` and the keys from the table
 
 - Values are exact. Choices are lower case words except the screw sizes and axes: `"type": "helical"`, `"set_screw": "M3"` (not `m3`), `"axis": "Z"`.
 - A field is ignored unless the field that controls it is on. `set_screw` is ignored unless `"hub": true`; `keyway_*` unless `"keyway": true` (which needs a round bore); `nut_trap` unless a set screw is chosen. Send the controlling field too.
-- Passing `gear_id` (for example `"g1"`) rebuilds that gear instead of making a new one. A rebuild keeps the gear's position and axis and ignores `pos_x`, `pos_y`, `pos_z` and `axis`.
+- Passing `gear_id` (for example `"g1"`) rebuilds that gear instead of making a new one. A rebuild keeps the gear's position and axis and ignores `pos_x`, `pos_y`, `pos_z` and `axis`; when they differ from where the gear stands, the reply warns (`placement_ignored`). A gear cannot be moved by editing it.
+- A rebuild that changes the type, module, tooth count or helix angle renames the gear's component to match, for example from `Spur m2 z20` to `Spur m2 z30`.
 
 ### Edit Gear
 
@@ -46,31 +47,31 @@ Lengths are in mm, angles in degrees. "Applies when" says which field must be se
 | `module` | Tooth size (pitch diameter / teeth), mm | 2 | 0.3 to 20 | always |
 | `teeth` | Number of teeth | 20 | 4 to 400 | always |
 | `pressure_angle` | Pressure angle, degrees | 20 | 14.5 to 30 | always |
-| `face_width` | Gear thickness along the axis, mm | 10 | above 0, at most 500 | always |
+| `face_width` | Gear thickness along the axis, mm | 10 | above 0, at most 500; the teeth may twist at most 4 turns over the width (over half the width for herringbone) | always |
 | `helix_angle` | Tooth slant, degrees | 20 | 0 to 45 | `type` is `helical` or `herringbone` |
-| `hand` | `right` or `left` | `right` | | `type` is `helical` |
+| `hand` | `right` or `left` | `right` | | `type` is `helical` or `herringbone` |
 | `profile_shift_mode` | `none`, `auto` or `manual`. Auto shifts the teeth to avoid undercut on small gears | `auto` | | always |
 | `profile_shift` | Shift amount (fraction of module) | 0 | -0.6 to 1 | `profile_shift_mode` is `manual` |
-| `addendum` | Tooth height above the pitch circle, in modules | 1.0 | | always |
-| `dedendum` | Tooth depth below the pitch circle, in modules | 1.25 | | always |
+| `addendum` | Tooth height above the pitch circle, in modules | 1.0 | above 0, at most 1.5; the tip circle must be outside the base circle | always |
+| `dedendum` | Tooth depth below the pitch circle, in modules | 1.25 | at least the addendum + 0.1, at most 2; the root circle must stay outside the centre | always |
 | `bore_type` | `none`, `round`, `d` (D shaft) or `hex` | `round` | | always |
-| `bore_diameter` | Bore size (across flats for hex), mm | 5 | above 0; at least 1 module of material must remain below the root circle | `bore_type` is not `none` |
+| `bore_diameter` | Bore size (across flats for hex), mm | 5 | above 0; the bore plus `bore_oversize` must leave at least 1 module of material below the root circle. A hex bore counts by its corners (across flats + oversize, times 2/√3) in this and every other size rule | `bore_type` is not `none` |
 | `d_flat_depth` | Depth of the flat on a D bore, mm | 0.5 | above 0, below half the bore diameter | `bore_type` is `d` |
 | `keyway` | Cut a keyway | off | | `bore_type` is `round` |
 | `keyway_width` | Keyway width, mm | 2 | above 0, below the bore diameter | `keyway` is on |
-| `keyway_depth` | Keyway depth, mm | 1 | above 0 | `keyway` is on |
+| `keyway_depth` | Keyway depth, mm | 1 | above 0; the keyway must end at least 1 mm inside the hub, or without a hub at least 1 module below the root circle | `keyway` is on |
 | `hub` | Add a hub on one side | off | | always |
 | `hub_diameter` | Hub diameter, mm | 12 | more than bore + 2 mm; at most the root diameter | `hub` is on |
 | `hub_height` | Hub height above the gear, mm | 6 | above 0 | `hub` is on |
 | `set_screw` | `none`, `M3` or `M4` radial hole through the hub | `none` | hub at least screw diameter + 3 mm high | `hub` is on |
-| `nut_trap` | Add a nut pocket for the set screw | off | hub wall at least nut thickness + 2 mm | `set_screw` is `M3` or `M4` |
+| `nut_trap` | Add a nut pocket for the set screw | off | hub wall at least nut thickness + 2 mm, and the nut's slot must stay inside the hub (a wider hub) | `set_screw` is `M3` or `M4` |
 | `body_style` | `solid`, `spokes` or `holes` | `solid` | | always |
 | `body_count` | Number of spokes or holes | 5 | 3 to 12 | `body_style` is `spokes` or `holes` |
-| `rim_thickness` | Rim width outside the pockets, mm | 3 | rim leaves at least 3 mm to the hub or bore | `body_style` is `spokes` or `holes` |
-| `web_thickness` | Solid web left under the pockets, mm (0 = open) | 0 | | `body_style` is `spokes` or `holes` |
+| `rim_thickness` | Rim width outside the pockets, mm | 3 | at least 1 module; leaves at least 3 mm to the hub or bore, and a ring at least 2 mm wide for the pockets | `body_style` is `spokes` or `holes` |
+| `web_thickness` | Solid web left under the pockets, mm (0 = open) | 0 | at least 0, below the face width | `body_style` is `spokes` or `holes` |
 | `backlash` | Print clearance per mesh, mm; each gear's teeth lose half | 0.1 | 0 to 1 | always |
 | `bore_oversize` | Extra bore diameter so a shaft fits a printed hole, mm | 0.2 | 0 to 1 | always |
-| `tooth_chamfer` | Chamfer on the tooth ends, mm | 0 | 0 up to 0.4 module | `type` is `spur` |
+| `tooth_chamfer` | Chamfer on the tooth ends, mm | 0 | at least 0, below 0.4 module and below half the face width | `type` is `spur` |
 | `root_fillet` | Round the tooth roots | on | | always |
 | `pos_x`, `pos_y`, `pos_z` | Gear centre, mm | 0 | | always (ignored by a rebuild) |
 | `axis` | Gear axis: `X`, `Y` or `Z` | `Z` | | always (ignored by a rebuild) |
@@ -83,25 +84,28 @@ The gear is still made; these are hints that it may print badly.
 - **Thin tip**: the tooth tip is under 0.4 mm wide.
 - **Small module**: a module under 0.8 is too fine for most printers.
 - **Thin face**: a face width under 0.4 mm is thinner than a print line.
+- **Placement ignored** (`placement_ignored`): a rebuild was given another position or axis than where the gear stands; the gear stays where it is.
 
 ## Refusals
 
 The plugin refuses to build, and tells you which field to change, when:
 
 - a value is outside the limits in the table;
+- a number is not finite;
 - the teeth would come to a point (too few teeth with a large profile shift);
-- a tooth chamfer is set on a helical or herringbone gear (spur gears only);
+- the root circle would pass the centre, or the tip circle would be inside the base circle (see `addendum` and `dedendum`);
+- a helical or herringbone gear is so wide that its teeth would twist more than 4 turns;
 - the gear would be more than 2000 mm across;
 - the bore, hub, keyway, set screw or nut trap does not fit (see the limits column);
-- the spokes or holes do not fit: the holes would be under 2 mm across, or the spokes would overlap next to the hub or bore. Use fewer, or a thinner rim.
+- the spokes or holes do not fit: the rim is thinner than one module, the ring for the pockets is under 2 mm wide, the holes would be under 2 mm across, or the spokes would overlap next to the hub or bore. Use fewer, or a thinner rim.
 
 ## Things worth knowing
 
-- A herringbone gear takes about 20 seconds for the final run (the two twisted halves are joined). A rebuild with a bore can take twice that. The preview is quick and shows two halves.
+- A herringbone gear takes about 20 seconds for the final run (the two twisted halves are joined). A kept herringbone rebuild with the default bore took 35.5 seconds in testing. The preview is quick and shows two halves.
 - A gear with 200 teeth takes about 15 seconds.
 - Rebuilding a gear that has been turned keeps its angle and its joint.
-- The plugin checks the design each time you use it. If you rename a gear's body, it still finds the gear. If you delete the body by hand, the gear drops out of the list and its id can no longer be edited.
-- A tooth chamfer is only offered on spur gears; the swept helical bodies cannot take it.
+- The plugin checks the design each time you use it, by each gear's component. If you rename a gear's body, it still finds the gear and uses the new name. If you rename a gear's component, the plugin can no longer find it (SolidCraft renames the component's placement with it): the gear drops out of the list and its id can no longer be edited, though its body stays in the design. If you delete the body by hand, the gear drops out the same way.
+- A tooth chamfer is only offered on spur gears; the swept helical and herringbone bodies cannot take it. A `tooth_chamfer` sent from a script for a helical or herringbone gear is ignored, not refused.
 
 ## Build
 
