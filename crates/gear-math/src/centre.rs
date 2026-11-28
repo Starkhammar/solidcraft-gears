@@ -27,8 +27,11 @@ pub fn bore_cut_diameter(bore: &Bore, oversize: f64) -> f64 {
     }
 }
 
-/// Distance from the axis to the bore's wall on the set screw's side, where a D bore's flat is:
-/// the radius of a round bore, the flat of a D bore, the corner radius of a hex; 0 without a bore.
+/// Distance from the axis to the bore's wall on the set screw's side, as the nut trap's slot is
+/// centred from it: the radius of a round bore, the flat of a D bore (which faces the screw), and
+/// for a hex the corner radius, although a flat of the hex faces the screw (its wall there is at
+/// half the across-flats size): like every rule that sizes from a hex bore, the slot counts the
+/// hex by its corners. 0 without a bore.
 pub fn screw_side_wall(bore: &Bore, oversize: f64) -> f64 {
     match *bore {
         Bore::None => 0.0,

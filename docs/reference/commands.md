@@ -338,10 +338,18 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   `component.rename` of `Spur m2 z20` to `Other`).
 - **Stored record.** Each gear's `spec` is its Create Gear parameters as
   `to_params` writes them (`type`, `module`, ..., `pos_x`, `pos_y`, `pos_z`, `axis`; no `gear_id`),
-  read back with `parse_create`; the record also holds `component`, `occurrence`, `body`, `joint`,
+  read back with `read_create` (the same reading, without `GearSpec::validate`, so a gear saved
+  before a rule was tightened still loads; `create` validates what is submitted); the record also holds `component`, `occurrence`, `body`, `joint`,
   `features` and `sketches`. `data_format` stays 1. `Store::load` keeps `format` and
   `plugin_format` from the `storage.get` reply and refuses data whose `format` is higher than
-  `plugin_format`.
+  `plugin_format`. A record that cannot be read (a field of the wrong type, a missing key) is kept
+  aside as its raw JSON: every save writes it back unchanged, reconcile leaves it alone, new ids
+  skip its id, `list` reports it under `unreadable: [{gear, reason}]`, and only `create`/`edit`
+  with its `gear_id` or a pick of its body is refused ("the saved data of gear <id> cannot be
+  read"). Only a document that cannot be read as a whole fails every entry.
+- **Same-named components.** Reconcile takes the bodies of all components sharing a gear's
+  component name together. A renamed body is adopted only if no other gear names it and it is the
+  only such body, or, among several, the one named `<id> ...`; otherwise the stored name stays.
 
 ## Measurement (`inspect.measure`, `solidcraft-cli eval`)
 

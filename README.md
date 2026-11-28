@@ -35,7 +35,7 @@ From a script: edit only works with `gear_id`, for example `{"gear_id": "g1"}`; 
 
 ### List
 
-Lists the gears in the design with their ids and settings. It changes nothing.
+Lists the gears in the design with their ids and settings. It changes nothing. A gear whose saved data cannot be read (damaged, or written in a shape this version does not know) is listed under `unreadable` with the reason; it is kept in the design as it is, the other gears work as usual, and only editing or rebuilding that gear is refused. A gear saved with a value a later version no longer accepts still loads and lists; the limits apply when you apply an edit.
 
 ## Parameters
 

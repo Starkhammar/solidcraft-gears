@@ -2,15 +2,17 @@
 //! plugin made for it, so later commands can find and edit it.
 //!
 //! A gear's specification is stored as its Create Gear parameters (`to_params`, with `pos_*` and
-//! `axis`, without `gear_id`) and read back with `parse_create`, so the stored form is the
-//! plugin's public parameter format, not the shape of its internal types.
+//! `axis`, without `gear_id`) and read back with `read_create` (not validated, so a gear saved
+//! before a rule was tightened still loads), so the stored form is the plugin's public parameter
+//! format, not the shape of its internal types. A record that cannot be read at all is kept aside
+//! as its raw JSON and written back unchanged, so one bad record does not lock the others.
 
 use crate::host::{Host, HostError, HostErrorKind};
-use crate::params::{parse_create, to_params, Placement};
+use crate::params::{read_create, to_params, Placement};
 use gear_math::spec::GearSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One gear: its specification and the names of everything made for it.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,11 +52,20 @@ pub struct Store {
     pub links: Vec<Link>,
     /// Read from the design; not part of the document.
     pub formats: Formats,
+    /// Records whose stored data cannot be read, by id: kept aside and written back as they are.
+    pub unreadable: BTreeMap<String, Unreadable>,
+}
+
+/// A stored record that cannot be read: its JSON as saved, and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unreadable {
+    pub raw: Value,
+    pub reason: String,
 }
 
 impl Default for Store {
     fn default() -> Self {
-        Store { next_id: 1, gears: BTreeMap::new(), links: Vec::new(), formats: Formats::default() }
+        Store { next_id: 1, gears: BTreeMap::new(), links: Vec::new(), formats: Formats::default(), unreadable: BTreeMap::new() }
     }
 }
 
@@ -70,12 +81,26 @@ struct StoredRecord {
     sketches: Vec<String>,
 }
 
-/// The document as `storage.set` writes it.
+/// The document as `storage.set` writes it; each gear is read on its own.
 #[derive(Serialize, Deserialize)]
 struct StoredDocument {
     next_id: u32,
-    gears: BTreeMap<String, StoredRecord>,
+    gears: BTreeMap<String, Value>,
     links: Vec<Link>,
+}
+
+/// Whether `pick`, as a selection names a body, is `body` of a gear in `component`: the first
+/// placement names it plainly ("g1 Gear"), every other one adds the placement
+/// ("g1 Gear (Spur m2 z20:2)").
+fn names_body(pick: &str, body: &str, component: &str) -> bool {
+    pick == body
+        || pick
+            .strip_prefix(body)
+            .and_then(|rest| rest.strip_prefix(" ("))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .and_then(|placement| placement.strip_prefix(component))
+            .and_then(|n| n.strip_prefix(':'))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
 }
 
 /// What [`Store::reconcile`] changed: the gears dropped, and those whose body name was refreshed.
@@ -116,9 +141,18 @@ impl Store {
         let stored: StoredDocument = serde_json::from_value(document.clone())
             .map_err(|e| failed(format!("the gears data in this design cannot be read: {e}")))?;
         let mut gears = BTreeMap::new();
-        for (id, r) in stored.gears {
-            let params = parse_create(&r.spec)
-                .map_err(|e| failed(format!("gear {id} in this design cannot be read: {}: {}", e.field, e.reason)))?;
+        let mut unreadable = BTreeMap::new();
+        for (id, raw) in stored.gears {
+            let read = serde_json::from_value::<StoredRecord>(raw.clone())
+                .map_err(|e| e.to_string())
+                .and_then(|r| read_create(&r.spec).map(|p| (r, p)).map_err(|e| format!("{}: {}", e.field, e.reason)));
+            let (r, params) = match read {
+                Ok(read) => read,
+                Err(reason) => {
+                    unreadable.insert(id, Unreadable { raw, reason });
+                    continue;
+                }
+            };
             let record = GearRecord {
                 spec: params.spec,
                 placement: params.placement,
@@ -131,7 +165,7 @@ impl Store {
             };
             gears.insert(id, record);
         }
-        Ok(Store { next_id: stored.next_id, gears, links: stored.links, formats })
+        Ok(Store { next_id: stored.next_id, gears, links: stored.links, formats, unreadable })
     }
 
     /// Writes the store into the design (one undo step with the rest of the run).
@@ -149,37 +183,64 @@ impl Store {
                     features: r.features.clone(),
                     sketches: r.sketches.clone(),
                 };
-                (id.clone(), stored)
+                (id.clone(), serde_json::to_value(stored))
             })
-            .collect();
+            .chain(self.unreadable.iter().map(|(id, u)| (id.clone(), Ok(u.raw.clone()))))
+            .map(|(id, v)| v.map(|v| (id, v)))
+            .collect::<Result<BTreeMap<String, Value>, _>>()
+            .map_err(|e| failed(format!("the gears data cannot be written: {e}")))?;
         let document = StoredDocument { next_id: self.next_id, gears, links: self.links.clone() };
         let document = serde_json::to_value(document).map_err(|e| failed(format!("the gears data cannot be written: {e}")))?;
         host.run("storage.set", json!({"document": document}))?;
         Ok(())
     }
 
-    /// Checks every gear against its component (`component.list`): a gear whose component is
-    /// gone, or holds no body, is dropped with every link naming it; a gear whose component holds
-    /// its body under another name (the user renamed it) is kept, its `body` refreshed. Nothing
-    /// is saved here.
+    /// Checks every gear against its component (`component.list`; the bodies of components that
+    /// share a name are taken together, since SolidCraft allows that): a gear whose component is
+    /// gone, or holds no body, is dropped with every link naming it. A gear whose body is not in
+    /// its component under the stored name (the user renamed it) is kept; its `body` is refreshed
+    /// to the one body there that no other gear names, or, among several, to the one named
+    /// `<id> ...`; otherwise the stored name stays. Unreadable records are left as they are.
+    /// Nothing is saved here.
     pub fn reconcile(&mut self, host: &mut dyn Host) -> Result<Reconciled, HostError> {
         let reply = host.run("component.list", json!({}))?;
-        let mut bodies: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut bodies: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for c in reply["components"].as_array().into_iter().flatten() {
             if let Some(name) = c["name"].as_str() {
-                let names = c["bodies"].as_array().into_iter().flatten().filter_map(Value::as_str);
-                bodies.entry(name).or_insert_with(|| names.collect());
+                let names = c["bodies"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from);
+                bodies.entry(name.to_string()).or_default().extend(names);
             }
         }
+        let claimed: Vec<(String, String)> = self
+            .gears
+            .iter()
+            .map(|(id, r)| (id.clone(), r.body.clone()))
+            .chain(self.unreadable.iter().filter_map(|(id, u)| Some((id.clone(), u.raw["body"].as_str()?.to_string()))))
+            .collect();
         let mut result = Reconciled::default();
         for (id, record) in self.gears.iter_mut() {
-            match bodies.get(record.component.as_str()).map(Vec::as_slice) {
-                None | Some([]) => result.dropped.push(id.clone()),
-                Some(names) if names.contains(&record.body.as_str()) => {}
-                Some(names) => {
-                    record.body = names[0].to_string();
-                    result.refreshed.push(id.clone());
+            let names = match bodies.get(&record.component) {
+                None => {
+                    result.dropped.push(id.clone());
+                    continue;
                 }
+                Some(names) if names.is_empty() => {
+                    result.dropped.push(id.clone());
+                    continue;
+                }
+                Some(names) if names.contains(&record.body) => continue,
+                Some(names) => names,
+            };
+            let others: BTreeSet<&str> = claimed.iter().filter(|(g, _)| g != id).map(|(_, b)| b.as_str()).collect();
+            let free: Vec<&String> = names.iter().filter(|n| !others.contains(n.as_str())).collect();
+            let prefix = format!("{id} ");
+            let pick = match free.as_slice() {
+                [only] => Some(*only),
+                several => several.iter().find(|n| n.starts_with(&prefix)).copied(),
+            };
+            if let Some(body) = pick {
+                record.body = body.clone();
+                result.refreshed.push(id.clone());
             }
         }
         for id in &result.dropped {
@@ -193,26 +254,29 @@ impl Store {
     /// The first placement of a component names its bodies plainly ("g1 Gear"), every other one
     /// adds the placement ("g1 Gear (Spur m2 z20:2)").
     pub fn find_by_body(&self, body: &str) -> Option<&str> {
-        self.gears
+        self.gears.iter().find(|(_, r)| names_body(body, &r.body, &r.component)).map(|(id, _)| id.as_str())
+    }
+
+    /// The id of the unreadable record whose stored body is `body`, as a selection names it.
+    pub fn find_unreadable_by_body(&self, body: &str) -> Option<&str> {
+        self.unreadable
             .iter()
-            .find(|(_, r)| {
-                body == r.body
-                    || body
-                        .strip_prefix(r.body.as_str())
-                        .and_then(|rest| rest.strip_prefix(" ("))
-                        .and_then(|rest| rest.strip_suffix(')'))
-                        .and_then(|placement| placement.strip_prefix(r.component.as_str()))
-                        .and_then(|n| n.strip_prefix(':'))
-                        .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            .find(|(_, u)| match (u.raw["body"].as_str(), u.raw["component"].as_str()) {
+                (Some(b), component) => names_body(body, b, component.unwrap_or_default()),
+                _ => false,
             })
             .map(|(id, _)| id.as_str())
     }
 
-    /// A fresh gear id: "g1", "g2", ...
+    /// A fresh gear id: "g1", "g2", ..., never one a record already has.
     pub fn new_id(&mut self) -> String {
-        let id = format!("g{}", self.next_id);
-        self.next_id += 1;
-        id
+        loop {
+            let id = format!("g{}", self.next_id);
+            self.next_id += 1;
+            if !self.gears.contains_key(&id) && !self.unreadable.contains_key(&id) {
+                return id;
+            }
+        }
     }
 }
 
@@ -296,16 +360,44 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_record_names_the_gear() {
+    fn an_unreadable_record_is_kept_aside_and_written_back_unchanged() {
         let mut host = FakeHost::default();
         two_gears().save(&mut host).unwrap();
         host.document["gears"]["g2"]["spec"]["teeth"] = json!("many");
-        let e = Store::load(&mut host).unwrap_err();
-        assert_eq!(e.kind, HostErrorKind::CommandFailed);
-        assert!(e.message.contains("gear g2") && e.message.contains("teeth"), "{}", e.message);
+        host.document["gears"]["g3"] = json!({"spec": 7, "odd": [1, 2]});
+        let raw2 = host.document["gears"]["g2"].clone();
+        let raw3 = host.document["gears"]["g3"].clone();
+        let store = Store::load(&mut host).unwrap();
+        assert_eq!(store.gears.keys().collect::<Vec<_>>(), ["g1"]);
+        assert_eq!(store.unreadable.keys().collect::<Vec<_>>(), ["g2", "g3"]);
+        assert!(store.unreadable["g2"].reason.contains("teeth"), "{}", store.unreadable["g2"].reason);
+        store.save(&mut host).unwrap();
+        assert_eq!((&host.document["gears"]["g2"], &host.document["gears"]["g3"]), (&raw2, &raw3));
+        // the whole document unreadable is still an error
         host.document = json!({"gears": 5});
         let e = Store::load(&mut host).unwrap_err();
         assert_eq!(e.kind, HostErrorKind::CommandFailed);
+    }
+
+    #[test]
+    fn a_stored_spec_is_read_without_validation() {
+        let mut host = FakeHost::default();
+        two_gears().save(&mut host).unwrap();
+        host.document["gears"]["g1"]["spec"]["dedendum"] = json!(0.5);
+        let store = Store::load(&mut host).unwrap();
+        assert_eq!(store.gears["g1"].spec.dedendum, 0.5);
+        assert!(store.gears["g1"].spec.validate().is_err());
+        assert!(store.unreadable.is_empty());
+    }
+
+    #[test]
+    fn new_ids_skip_unreadable_records() {
+        let mut host = FakeHost::default();
+        two_gears().save(&mut host).unwrap();
+        host.document["gears"]["g2"]["spec"] = json!("broken");
+        host.document["next_id"] = json!(2);
+        let mut store = Store::load(&mut host).unwrap();
+        assert_eq!(store.new_id(), "g3");
     }
 
     fn three_gears() -> Store {
@@ -372,6 +464,34 @@ mod tests {
         // nothing else changed
         assert_eq!(store.gears["g1"].body, "g1 Gear");
         assert_eq!(store.links.len(), 3);
+    }
+
+    #[test]
+    fn reconcile_merges_same_named_components() {
+        // a user's empty component of the same name, listed first, does not drop the gear
+        let mut store = three_gears();
+        let mut host = design_of(&store);
+        host.parts.insert(0, FakeComponent { name: "Spur m2 z20 (g1)".into(), ..FakeComponent::default() });
+        let r = store.reconcile(&mut host).unwrap();
+        assert_eq!(r, Reconciled::default());
+        assert_eq!(store.gears.len(), 3);
+    }
+
+    #[test]
+    fn reconcile_adopts_only_an_unclaimed_body_it_can_tell_apart() {
+        let mut store = three_gears();
+        let mut host = design_of(&store);
+        // a body the user added beside the renamed gear body: no way to tell which is the gear's
+        host.parts[0].bodies = vec!["Drive gear".into(), "Body1".into()];
+        // another gear's body name is never adopted
+        host.parts[1].bodies = vec!["g3 Gear".into()];
+        // several bodies, one with the gear's prefix: that one
+        host.parts[2].bodies = vec!["Body1".into(), "g3 Gear copy".into()];
+        let r = store.reconcile(&mut host).unwrap();
+        assert_eq!((r.dropped.len(), r.refreshed.as_slice()), (0, ["g3".to_string()].as_slice()));
+        assert_eq!(store.gears["g1"].body, "g1 Gear");
+        assert_eq!(store.gears["g2"].body, "g2 Gear");
+        assert_eq!(store.gears["g3"].body, "g3 Gear copy");
     }
 
     #[test]

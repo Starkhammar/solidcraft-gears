@@ -26,12 +26,14 @@ impl From<HostError> for EntryError {
 }
 
 /// The message SolidCraft shows for a refused parameter, which shows only the reason: the reason
-/// as it is when it already starts with the field (its key, or the key with spaces for
-/// underscores, as a whole word), else the key, a colon and the reason.
+/// as it is when it already starts with the field as a whole word (in any case, `_` and space
+/// alike), else the key, a colon and the reason.
 pub fn refusal_message(e: &SpecError) -> String {
-    let starts_with_field = [e.field.to_string(), e.field.replace('_', " ")].iter().any(|f| {
-        e.reason.strip_prefix(f.as_str()).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
-    });
+    let words = |s: &str| s.to_lowercase().replace('_', " ");
+    let (reason, field) = (words(&e.reason), words(e.field));
+    let starts_with_field = reason
+        .strip_prefix(field.as_str())
+        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric()));
     if starts_with_field {
         e.reason.clone()
     } else {
@@ -85,6 +87,9 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
             (id, record)
         }
         Some(id) => {
+            if store.unreadable.contains_key(id) {
+                return Err(unreadable_gear("gear_id", id));
+            }
             let Some(old) = store.gears.get(id) else {
                 return Err(unknown_gear_id(id));
             };
@@ -166,6 +171,10 @@ fn rebuild(
     })
 }
 
+fn unreadable_gear(field: &'static str, id: &str) -> EntryError {
+    EntryError::Invalid(SpecError { field, reason: format!("the saved data of gear {id} cannot be read") })
+}
+
 fn unknown_gear_id(id: &str) -> EntryError {
     EntryError::Invalid(SpecError { field: "gear_id", reason: format!("there is no gear {id} in this design") })
 }
@@ -190,7 +199,8 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
         })
         .collect();
     let links: Vec<Value> = store.links.iter().map(|l| json!({"a": l.a, "b": l.b, "kind": l.kind})).collect();
-    Ok(json!({"gears": gears, "links": links, "dropped": dropped}))
+    let unreadable: Vec<Value> = store.unreadable.iter().map(|(id, u)| json!({"gear": id, "reason": u.reason})).collect();
+    Ok(json!({"gears": gears, "links": links, "dropped": dropped, "unreadable": unreadable}))
 }
 
 const EDIT_NOTE: &str = "call gears.create with these params and gear_id to change the gear";
@@ -220,7 +230,12 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let mut store = Store::load(host)?;
     let reconciled = store.reconcile(host)?;
     let id = match (body, gear_id) {
-        (Some(body), _) => store.find_by_body(body).ok_or_else(|| invalid("gear", format!("{body} was not made by Gears")))?,
+        (Some(body), _) => match (store.find_by_body(body), store.find_unreadable_by_body(body)) {
+            (Some(id), _) => id,
+            (None, Some(id)) => return Err(unreadable_gear("gear", id)),
+            (None, None) => return Err(invalid("gear", format!("{body} was not made by Gears"))),
+        },
+        (None, Some(id)) if store.unreadable.contains_key(id) => return Err(unreadable_gear("gear_id", id)),
         (None, Some(id)) => store.gears.get_key_value(id).map(|(k, _)| k.as_str()).ok_or_else(|| unknown_gear_id(id))?,
         (None, None) => unreachable!("refused above"),
     };
@@ -424,6 +439,7 @@ mod tests {
                            "spec": to_params(&record.spec, &record.placement, None)}],
                 "links": [],
                 "dropped": ["g1"],
+                "unreadable": [],
             })
         );
         assert_eq!(reply["gears"][0]["spec"]["teeth"], 31);
@@ -597,6 +613,159 @@ mod tests {
         assert!(codes(&mut host, params).is_empty());
     }
 
+    /// g1 readable, g2 whose stored spec cannot be read.
+    fn one_unreadable() -> FakeHost {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "create", &json!({"pos_x": 50})).unwrap();
+        host.document["gears"]["g2"]["spec"]["teeth"] = json!("many");
+        host.calls.clear();
+        host
+    }
+
+    #[test]
+    fn list_reports_an_unreadable_record_beside_the_good_gears() {
+        let mut host = one_unreadable();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(reply["gears"].as_array().unwrap().len(), 1);
+        assert_eq!(reply["gears"][0]["gear"], "g1");
+        assert_eq!(reply["dropped"], json!([]));
+        assert_eq!(reply["unreadable"].as_array().unwrap().len(), 1);
+        assert_eq!(reply["unreadable"][0]["gear"], "g2");
+        assert!(reply["unreadable"][0]["reason"].as_str().unwrap().contains("teeth"), "{reply}");
+    }
+
+    #[test]
+    fn create_keeps_an_unreadable_record_unchanged() {
+        let mut host = one_unreadable();
+        let raw = host.document["gears"]["g2"].clone();
+        let reply = execute(&mut host, "create", &json!({"pos_x": 100})).unwrap();
+        assert_eq!(reply["gear"], "g3");
+        assert_eq!(host.document["gears"]["g2"], raw);
+        assert_eq!(host.document["gears"].as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn an_entry_addressing_an_unreadable_gear_is_refused() {
+        let mut host = one_unreadable();
+        let reason = "the saved data of gear g2 cannot be read";
+        let e = invalid_field(execute(&mut host, "edit", &json!({"gear_id": "g2"})));
+        assert_eq!((e.field, e.reason.as_str()), ("gear_id", reason));
+        let e = invalid_field(execute(&mut host, "create", &json!({"gear_id": "g2"})));
+        assert_eq!((e.field, e.reason.as_str()), ("gear_id", reason));
+        let e = invalid_field(execute(&mut host, "edit", &body_pick("g2 Gear")));
+        assert_eq!((e.field, e.reason.as_str()), ("gear", reason));
+        assert!(host.forms.is_empty());
+        // nothing was built or saved
+        assert!(commands(&host).iter().all(|c| !c.starts_with("solid.") && *c != "storage.set"), "{:?}", host.calls);
+        // the readable gear is still editable
+        execute(&mut host, "edit", &json!({"gear_id": "g1"})).unwrap();
+    }
+
+    #[test]
+    fn a_stored_spec_that_fails_validation_still_loads_and_rebuilds() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        host.document["gears"]["g1"]["spec"]["dedendum"] = json!(0.5);
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!((&reply["gears"][0]["gear"], &reply["gears"][0]["spec"]["dedendum"]), (&json!("g1"), &json!(0.5)));
+        let reply = execute(&mut host, "edit", &json!({"gear_id": "g1"})).unwrap();
+        assert_eq!(reply["params"]["dedendum"], 0.5);
+        // the edit applied with the stored params is refused; corrected, it rebuilds
+        let bad = invalid_field(execute(&mut host, "create", &reply["params"]));
+        assert_eq!(bad.field, "dedendum");
+        let mut fixed = reply["params"].clone();
+        fixed["dedendum"] = json!(1.25);
+        assert_eq!(execute(&mut host, "create", &fixed).unwrap()["gear"], "g1");
+        assert_eq!(Store::load(&mut host).unwrap().gears["g1"].spec.dedendum, 1.25);
+    }
+
+    /// Every field `parse_create` and `validate` report, each with params that make it refuse.
+    fn refusals() -> Vec<(&'static str, Value)> {
+        let mut out: Vec<(&'static str, Value)> = Vec::new();
+        // a value of the wrong type, for every key parse_create reads
+        for key in [
+            "type", "module", "teeth", "pressure_angle", "face_width", "helix_angle", "hand", "profile_shift_mode",
+            "profile_shift", "addendum", "dedendum", "bore_type", "bore_diameter", "d_flat_depth", "keyway", "keyway_width",
+            "keyway_depth", "hub", "hub_diameter", "hub_height", "set_screw", "nut_trap", "body_style", "body_count",
+            "rim_thickness", "web_thickness", "backlash", "bore_oversize", "tooth_chamfer", "root_fillet", "pos_x", "pos_y",
+            "pos_z", "axis", "gear_id",
+        ] {
+            out.push((key, json!({key: [1]})));
+        }
+        // an unknown choice
+        for key in ["type", "hand", "profile_shift_mode", "bore_type", "set_screw", "body_style", "axis"] {
+            out.push((key, json!({key: "nonsense"})));
+        }
+        // every rule of validate
+        let holes = |extra: Value| {
+            let mut p = json!({"body_style": "holes"});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p
+        };
+        out.extend([
+            ("module", json!({"module": 0.1})),
+            ("module", json!({"module": 20, "teeth": 400})),
+            ("teeth", json!({"teeth": 2})),
+            ("teeth", json!({"teeth": 4, "profile_shift_mode": "auto", "bore_type": "none"})),
+            ("pressure_angle", json!({"pressure_angle": 40})),
+            ("face_width", json!({"face_width": 0})),
+            ("face_width", json!({"type": "helical", "module": 0.3, "teeth": 4, "helix_angle": 45, "face_width": 50, "bore_type": "none"})),
+            ("helix_angle", json!({"type": "helical", "helix_angle": 50})),
+            ("profile_shift", json!({"profile_shift_mode": "manual", "profile_shift": 2})),
+            ("profile_shift", json!({"profile_shift_mode": "manual", "profile_shift": 0.8, "teeth": 6, "bore_type": "none"})),
+            ("addendum", json!({"addendum": 2})),
+            ("addendum", json!({"teeth": 4, "profile_shift_mode": "manual", "profile_shift": -0.6, "addendum": 0.1, "dedendum": 0.2, "bore_type": "none"})),
+            ("dedendum", json!({"dedendum": 3})),
+            ("dedendum", json!({"teeth": 4, "profile_shift_mode": "manual", "profile_shift": -0.6, "dedendum": 2, "bore_type": "none"})),
+            ("backlash", json!({"backlash": 2})),
+            ("bore_oversize", json!({"bore_oversize": 2})),
+            ("bore_diameter", json!({"bore_diameter": 0})),
+            ("bore_diameter", json!({"bore_diameter": 40})),
+            ("d_flat_depth", json!({"bore_type": "d", "d_flat_depth": 0})),
+            ("keyway_width", json!({"keyway": true, "keyway_width": 9})),
+            ("keyway_depth", json!({"keyway": true, "keyway_depth": 0})),
+            ("keyway_depth", json!({"keyway": true, "keyway_depth": 20})),
+            ("hub_diameter", json!({"hub": true, "hub_diameter": 6})),
+            ("hub_diameter", json!({"hub": true, "hub_diameter": 40})),
+            ("hub_height", json!({"hub": true, "hub_height": 0})),
+            ("set_screw", json!({"hub": true, "hub_height": 3, "set_screw": "M3"})),
+            ("nut_trap", json!({"hub": true, "hub_height": 8, "set_screw": "M3", "nut_trap": true})),
+            ("nut_trap", json!({"bore_type": "none", "hub": true, "hub_diameter": 10.4, "hub_height": 10, "set_screw": "M4", "nut_trap": true})),
+            ("body_count", holes(json!({"body_count": 13}))),
+            ("body_count", holes(json!({"body_count": 12, "rim_thickness": 4}))),
+            ("body_count", json!({"module": 10, "bore_diameter": 8, "body_style": "spokes", "rim_thickness": 10})),
+            ("rim_thickness", holes(json!({"rim_thickness": 1}))),
+            ("rim_thickness", holes(json!({"rim_thickness": 12}))),
+            ("rim_thickness", holes(json!({"rim_thickness": 10.1}))),
+            ("web_thickness", holes(json!({"web_thickness": 10}))),
+            ("tooth_chamfer", json!({"tooth_chamfer": 1})),
+            ("tooth_chamfer", json!({"tooth_chamfer": 0.7, "face_width": 1})),
+        ]);
+        out
+    }
+
+    #[test]
+    fn every_refusal_names_its_field_once() {
+        let words = |s: &str| s.to_lowercase().replace('_', " ");
+        let mut fields = std::collections::BTreeSet::new();
+        for (field, params) in refusals() {
+            let e = parse_create(&params).unwrap_err();
+            assert_eq!(e.field, field, "{params}: {}", e.reason);
+            fields.insert(field);
+            let m = refusal_message(&e);
+            assert!(m.contains(field) || words(&m).starts_with(&words(field)), "{m}");
+            let named_twice = m.strip_prefix(&format!("{field}: ")).is_some_and(|rest| words(rest).starts_with(&words(field)));
+            assert!(!named_twice, "{field} named twice: {m}");
+        }
+        // the finiteness rule of validate, which JSON cannot reach
+        let mut spec = GearSpec::default();
+        spec.centre.bore = gear_math::spec::Bore::D { d: 6.0, flat_depth: f64::NAN };
+        let e = spec.validate().unwrap_err();
+        assert_eq!(refusal_message(&e), "d flat depth must be a finite number");
+        assert!(fields.len() >= 35, "{fields:?}");
+    }
+
     #[test]
     fn refusal_messages_name_the_field_once() {
         let msg = |field, reason: &str| refusal_message(&SpecError { field, reason: reason.into() });
@@ -604,6 +773,8 @@ mod tests {
         assert_eq!(msg("teeth", "teeth must be between 4 and 400"), "teeth must be between 4 and 400");
         assert_eq!(msg("pressure_angle", "pressure angle must be between 14.5 and 30 degrees"), "pressure angle must be between 14.5 and 30 degrees");
         assert_eq!(msg("set_screw", "set_screw: unknown value \"m3\""), "set_screw: unknown value \"m3\"");
+        // case and underscores do not matter
+        assert_eq!(msg("d_flat_depth", "D flat depth must be above 0"), "D flat depth must be above 0");
         // any other reason is prefixed with the field's key
         assert_eq!(msg("bore_diameter", "bore must leave at least 1 module of material below the root circle"), "bore_diameter: bore must leave at least 1 module of material below the root circle");
         assert_eq!(msg("gear_id", "there is no gear g9 in this design"), "gear_id: there is no gear g9 in this design");
@@ -633,10 +804,10 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        // unreadable gears data
-        host.document["gears"]["g1"]["spec"] = json!({"teeth": "many"});
+        // gears data that cannot be read as a whole (one bad record is kept aside instead)
+        host.document["gears"] = json!(5);
         match execute(&mut host, "list", &json!({})) {
-            Err(EntryError::Host(e)) => assert_eq!((e.kind, e.message.contains("gear g1")), (HostErrorKind::CommandFailed, true), "{}", e.message),
+            Err(EntryError::Host(e)) => assert_eq!((e.kind, e.message.contains("cannot be read")), (HostErrorKind::CommandFailed, true), "{}", e.message),
             other => panic!("{other:?}"),
         }
     }

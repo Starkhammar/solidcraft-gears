@@ -71,6 +71,15 @@ impl Reader<'_> {
 
 /// Reads the Create Gear parameters, applies the dialog's defaults and validates the result.
 pub fn parse_create(params: &Value) -> Result<CreateParams, SpecError> {
+    let p = read_create(params)?;
+    p.spec.validate()?;
+    Ok(p)
+}
+
+/// Reads the Create Gear parameters and applies the dialog's defaults, without validating the
+/// spec: a key of the wrong type or an unknown choice is still an error. Stored gears are read
+/// with this, so a gear saved before a rule was tightened still loads.
+pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
     let Some(map) = params.as_object() else {
         return Err(SpecError { field: "params", reason: "the parameters must be an object".into() });
     };
@@ -172,7 +181,6 @@ pub fn parse_create(params: &Value) -> Result<CreateParams, SpecError> {
             root_fillet,
         },
     };
-    spec.validate()?;
     Ok(CreateParams { spec, placement: Placement { origin, axis }, gear_id })
 }
 
