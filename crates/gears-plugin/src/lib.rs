@@ -3,6 +3,7 @@
 pub mod build;
 pub mod frame;
 pub mod host;
+pub mod params;
 
 use build::centre::build_centre;
 use build::teeth::build_teeth;
@@ -38,7 +39,7 @@ pub fn create(host: &mut dyn Host, params: &Value) -> Result<Value, HostError> {
         "holes" => BodyStyle::Holes { count },
         other => return Err(invalid(format!("body_style: unknown body style {other}"))),
     };
-    let set_screw = match text("set_screw", "none").as_str() {
+    let set_screw = match text("set_screw", "none").to_lowercase().as_str() {
         "none" => SetScrew::None,
         "m3" => SetScrew::M3,
         "m4" => SetScrew::M4,

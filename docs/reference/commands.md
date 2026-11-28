@@ -131,3 +131,15 @@ Not tried on spur or herringbone, since none works on helical. `build/teeth.rs` 
 - A case's top-level keys are `entry`, `description`, `params`, `design`, `file`, `grants`,
   `expect`; anything else (such as `note`) is refused. Notes go in `description`.
 - There is no range assertion: only a value with `expect.tolerance`.
+
+## Create dialog schema (Task 7)
+
+- With any `x-solidcraft-visible-when` in the schema, SolidCraft checks the input strictly: a key the
+  schema does not declare fails with `<Plugin name>: is not an input of this entry` (no key named),
+  in `plugin test` cases too. A key kept for the plugin but not drawn (`gear_id`) needs
+  `"additionalProperties": true` on the root `input_schema`; `plugin check` is happy either way.
+- A hidden field's key is dropped before the plugin runs, also from test cases: a case that sends
+  `keyway_width` without `keyway: true` runs with no keyway. Cases must send the controlling fields.
+- Dropdown values are exact: `oneOf` constants `M3`/`M4` reject `m3`.
+- `plugin check` accepts `unit` as free text (`"module"` on addendum) and lists fields alphabetically,
+  not in declared order; the declared order is only used by the dialog.

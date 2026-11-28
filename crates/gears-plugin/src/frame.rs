@@ -1,6 +1,8 @@
 //! Where a gear sits: an origin and a right-handed set of axes, z along the gear axis.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Axis {
     X,
     Y,

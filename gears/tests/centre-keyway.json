@@ -1,6 +1,6 @@
 {
   "description": "spur-teeth gear (V0 = 12261.057) with a round bore of 8 and a keyway 3 wide reaching 4 + 1.4 = 5.4 from the centre, no oversize. Outline area = circle + slot outside the circle: the slot's sides meet the circle at x = sqrt(4^2 - 1.5^2) = 3.70810; slot rectangle 3 * (5.4 - 3.70810) = 5.07570; the circle segment beyond that chord, 16*acos(3.70810/4) - 3.70810*1.5 = 0.58820, is already in the circle: area = 16*pi + 5.07570 - 0.58820 = 54.75299. V0 - 10 * 54.75299 = 11713.527. Tolerance 1e-4 (1.2 mm3): a missing keyway (+44.9 mm3) fails.",
   "entry": "create",
-  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "bore": "round", "bore_diameter": 8, "keyway_width": 3, "keyway_depth": 1.4},
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "bore": "round", "bore_diameter": 8, "keyway_width": 3, "keyway_depth": 1.4, "bore_type": "round", "keyway": true},
   "expect": {"model": {"body_count": 1, "total": {"volume_mm3": 11713.527}}, "tolerance": 0.0001}
 }

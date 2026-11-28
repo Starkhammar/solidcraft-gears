@@ -1,6 +1,6 @@
 {
   "description": "spur-teeth gear (V0 = 12261.06) with a hex bore 8 across flats, no oversize: hex area 2*sqrt(3)*4^2, V0 - 2*sqrt(3)*4^2*10 = 11706.80.",
   "entry": "create",
-  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "bore": "hex", "bore_diameter": 8},
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "bore": "hex", "bore_diameter": 8, "bore_type": "hex"},
   "expect": {"model": {"body_count": 1, "total": {"volume_mm3": 11706.80}}, "tolerance": 0.001}
 }

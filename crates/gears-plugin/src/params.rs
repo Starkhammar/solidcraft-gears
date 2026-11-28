@@ -1,0 +1,498 @@
+//! The parameters of the Create Gear command: reading the dialog's JSON into a validated spec,
+//! and writing a spec back.
+//!
+//! SolidCraft leaves out the keys of hidden fields, so each optional feature is derived from the
+//! field that controls it (`hub`, `bore_type`, `keyway`, ...), never from the presence of the
+//! fields that depend on it. A key that is present with the wrong JSON type, or an unknown choice,
+//! is an error naming the key; an absent key takes the dialog's default.
+
+use crate::frame::Axis;
+use gear_math::spec::{BodyStyle, Bore, Centre, GearSpec, GearType, Hand, Print, SetScrew, ShiftMode, SpecError};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Where the gear sits: the centre of its face and the direction of its axis.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Placement {
+    pub origin: [f64; 3],
+    pub axis: Axis,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreateParams {
+    pub spec: GearSpec,
+    pub placement: Placement,
+    pub gear_id: Option<String>,
+}
+
+/// A reader over the parameter object. Every getter returns the default for an absent key and a
+/// `SpecError` naming the key for a value of the wrong type.
+struct Reader<'a>(&'a serde_json::Map<String, Value>);
+
+impl Reader<'_> {
+    fn wrong(key: &'static str, expected: &str) -> SpecError {
+        SpecError { field: key, reason: format!("{key} must be {expected}") }
+    }
+
+    fn number(&self, key: &'static str, default: f64) -> Result<f64, SpecError> {
+        match self.0.get(key) {
+            None => Ok(default),
+            Some(v) => v.as_f64().ok_or_else(|| Self::wrong(key, "a number")),
+        }
+    }
+
+    fn integer(&self, key: &'static str, default: u32) -> Result<u32, SpecError> {
+        let Some(v) = self.0.get(key) else { return Ok(default) };
+        let whole = v.as_f64().filter(|n| n.fract() == 0.0).ok_or_else(|| Self::wrong(key, "a whole number"))?;
+        if !(0.0..=f64::from(u32::MAX)).contains(&whole) {
+            return Err(SpecError { field: key, reason: format!("{key} is out of range") });
+        }
+        Ok(whole as u32)
+    }
+
+    fn boolean(&self, key: &'static str, default: bool) -> Result<bool, SpecError> {
+        match self.0.get(key) {
+            None => Ok(default),
+            Some(v) => v.as_bool().ok_or_else(|| Self::wrong(key, "true or false")),
+        }
+    }
+
+    /// The value of a choice, which must be one of `options`.
+    fn choice(&self, key: &'static str, default: &'static str, options: &[&'static str]) -> Result<&'static str, SpecError> {
+        let Some(v) = self.0.get(key) else { return Ok(default) };
+        let text = v.as_str().ok_or_else(|| Self::wrong(key, "text"))?;
+        options
+            .iter()
+            .find(|o| **o == text)
+            .copied()
+            .ok_or_else(|| SpecError { field: key, reason: format!("{key}: unknown value {text:?}") })
+    }
+}
+
+/// Reads the Create Gear parameters, applies the dialog's defaults and validates the result.
+pub fn parse_create(params: &Value) -> Result<CreateParams, SpecError> {
+    let Some(map) = params.as_object() else {
+        return Err(SpecError { field: "params", reason: "the parameters must be an object".into() });
+    };
+    let r = Reader(map);
+
+    // Read every key first, so a wrongly typed one is an error even when its controller hides it.
+    let gear_type = r.choice("type", "spur", &["spur", "helical", "herringbone"])?;
+    let module = r.number("module", 2.0)?;
+    let teeth = r.integer("teeth", 20)?;
+    let pressure_angle = r.number("pressure_angle", 20.0)?;
+    let face_width = r.number("face_width", 10.0)?;
+    let helix_angle = r.number("helix_angle", 20.0)?;
+    let hand = r.choice("hand", "right", &["right", "left"])?;
+    let shift_mode = r.choice("profile_shift_mode", "auto", &["none", "auto", "manual"])?;
+    let profile_shift = r.number("profile_shift", 0.0)?;
+    let addendum = r.number("addendum", 1.0)?;
+    let dedendum = r.number("dedendum", 1.25)?;
+
+    let bore_type = r.choice("bore_type", "round", &["none", "round", "d", "hex"])?;
+    let bore_diameter = r.number("bore_diameter", 5.0)?;
+    let d_flat_depth = r.number("d_flat_depth", 0.5)?;
+    let keyway = r.boolean("keyway", false)?;
+    let keyway_width = r.number("keyway_width", 2.0)?;
+    let keyway_depth = r.number("keyway_depth", 1.0)?;
+    let hub = r.boolean("hub", false)?;
+    let hub_diameter = r.number("hub_diameter", 12.0)?;
+    let hub_height = r.number("hub_height", 6.0)?;
+    let set_screw = r.choice("set_screw", "none", &["none", "M3", "M4"])?;
+    let nut_trap = r.boolean("nut_trap", false)?;
+    let body_style = r.choice("body_style", "solid", &["solid", "spokes", "holes"])?;
+    let body_count = r.integer("body_count", 5)?;
+    let rim_thickness = r.number("rim_thickness", 3.0)?;
+    let web_thickness = r.number("web_thickness", 0.0)?;
+
+    let backlash = r.number("backlash", 0.1)?;
+    let bore_oversize = r.number("bore_oversize", 0.2)?;
+    let tooth_chamfer = r.number("tooth_chamfer", 0.0)?;
+    let root_fillet = r.boolean("root_fillet", true)?;
+
+    let origin = [r.number("pos_x", 0.0)?, r.number("pos_y", 0.0)?, r.number("pos_z", 0.0)?];
+    let axis = match r.choice("axis", "Z", &["X", "Y", "Z"])? {
+        "X" => Axis::X,
+        "Y" => Axis::Y,
+        _ => Axis::Z,
+    };
+    let gear_id = match map.get("gear_id") {
+        None => None,
+        Some(v) => Some(v.as_str().ok_or_else(|| Reader::wrong("gear_id", "text"))?.to_string()),
+    };
+
+    // Then derive each feature from its controlling field.
+    let spur = gear_type == "spur";
+    let spec = GearSpec {
+        gear_type: match gear_type {
+            "helical" => GearType::Helical,
+            "herringbone" => GearType::Herringbone,
+            _ => GearType::Spur,
+        },
+        module,
+        teeth,
+        pressure_angle_deg: pressure_angle,
+        face_width,
+        helix_angle_deg: if spur { 20.0 } else { helix_angle },
+        hand: if gear_type == "helical" && hand == "left" { Hand::Left } else { Hand::Right },
+        shift: match shift_mode {
+            "none" => ShiftMode::None,
+            "manual" => ShiftMode::Manual(profile_shift),
+            _ => ShiftMode::Auto,
+        },
+        addendum,
+        dedendum,
+        centre: Centre {
+            bore: match bore_type {
+                "round" => Bore::Round { d: bore_diameter },
+                "d" => Bore::D { d: bore_diameter, flat_depth: d_flat_depth },
+                "hex" => Bore::Hex { across_flats: bore_diameter },
+                _ => Bore::None,
+            },
+            keyway: (bore_type == "round" && keyway).then_some((keyway_width, keyway_depth)),
+            hub: hub.then_some((hub_diameter, hub_height)),
+            set_screw: match (hub, set_screw) {
+                (true, "M3") => SetScrew::M3,
+                (true, "M4") => SetScrew::M4,
+                _ => SetScrew::None,
+            },
+            nut_trap: hub && set_screw != "none" && nut_trap,
+            body: match body_style {
+                "spokes" => BodyStyle::Spokes { count: body_count },
+                "holes" => BodyStyle::Holes { count: body_count },
+                _ => BodyStyle::Solid,
+            },
+            rim_thickness: if body_style == "solid" { 0.0 } else { rim_thickness },
+            web_thickness: if body_style == "solid" { 0.0 } else { web_thickness },
+        },
+        print: Print {
+            backlash,
+            bore_oversize,
+            tooth_chamfer: if spur { tooth_chamfer } else { 0.0 },
+            root_fillet,
+        },
+    };
+    spec.validate()?;
+    Ok(CreateParams { spec, placement: Placement { origin, axis }, gear_id })
+}
+
+/// The inverse of [`parse_create`]: the parameters that give `spec` and `placement` back. Like
+/// SolidCraft, it leaves out the keys of hidden fields.
+pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) -> Value {
+    let mut p = serde_json::Map::new();
+    let mut put = |key: &str, value: Value| {
+        p.insert(key.to_string(), value);
+    };
+    put(
+        "type",
+        match spec.gear_type {
+            GearType::Spur => "spur",
+            GearType::Helical => "helical",
+            GearType::Herringbone => "herringbone",
+        }
+        .into(),
+    );
+    put("module", spec.module.into());
+    put("teeth", spec.teeth.into());
+    put("pressure_angle", spec.pressure_angle_deg.into());
+    put("face_width", spec.face_width.into());
+    if spec.gear_type != GearType::Spur {
+        put("helix_angle", spec.helix_angle_deg.into());
+    }
+    if spec.gear_type == GearType::Helical {
+        put("hand", if spec.hand == Hand::Left { "left" } else { "right" }.into());
+    }
+    match spec.shift {
+        ShiftMode::None => put("profile_shift_mode", "none".into()),
+        ShiftMode::Auto => put("profile_shift_mode", "auto".into()),
+        ShiftMode::Manual(x) => {
+            put("profile_shift_mode", "manual".into());
+            put("profile_shift", x.into());
+        }
+    }
+    put("addendum", spec.addendum.into());
+    put("dedendum", spec.dedendum.into());
+
+    let c = &spec.centre;
+    match c.bore {
+        Bore::None => put("bore_type", "none".into()),
+        Bore::Round { d } => {
+            put("bore_type", "round".into());
+            put("bore_diameter", d.into());
+            put("keyway", c.keyway.is_some().into());
+        }
+        Bore::D { d, flat_depth } => {
+            put("bore_type", "d".into());
+            put("bore_diameter", d.into());
+            put("d_flat_depth", flat_depth.into());
+        }
+        Bore::Hex { across_flats } => {
+            put("bore_type", "hex".into());
+            put("bore_diameter", across_flats.into());
+        }
+    }
+    if let Some((width, depth)) = c.keyway {
+        put("keyway_width", width.into());
+        put("keyway_depth", depth.into());
+    }
+    put("hub", c.hub.is_some().into());
+    if let Some((d, h)) = c.hub {
+        put("hub_diameter", d.into());
+        put("hub_height", h.into());
+        let screw = match c.set_screw {
+            SetScrew::None => "none",
+            SetScrew::M3 => "M3",
+            SetScrew::M4 => "M4",
+        };
+        put("set_screw", screw.into());
+        if c.set_screw != SetScrew::None {
+            put("nut_trap", c.nut_trap.into());
+        }
+    }
+    let (style, count) = match c.body {
+        BodyStyle::Solid => ("solid", None),
+        BodyStyle::Spokes { count } => ("spokes", Some(count)),
+        BodyStyle::Holes { count } => ("holes", Some(count)),
+    };
+    put("body_style", style.into());
+    if let Some(count) = count {
+        put("body_count", count.into());
+        put("rim_thickness", c.rim_thickness.into());
+        put("web_thickness", c.web_thickness.into());
+    }
+
+    put("backlash", spec.print.backlash.into());
+    put("bore_oversize", spec.print.bore_oversize.into());
+    if spec.gear_type == GearType::Spur {
+        put("tooth_chamfer", spec.print.tooth_chamfer.into());
+    }
+    put("root_fillet", spec.print.root_fillet.into());
+
+    let [x, y, z] = placement.origin;
+    put("pos_x", x.into());
+    put("pos_y", y.into());
+    put("pos_z", z.into());
+    put("axis", format!("{:?}", placement.axis).into());
+    if let Some(id) = gear_id {
+        put("gear_id", id.into());
+    }
+    Value::Object(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parse(v: Value) -> Result<CreateParams, SpecError> {
+        parse_create(&v)
+    }
+
+    fn bad(v: Value, field: &str) {
+        let e = parse(v.clone()).unwrap_err();
+        assert_eq!(e.field, field, "{v}: {}", e.reason);
+    }
+
+    /// The dialog's defaults: GearSpec::default() plus a round 5 mm bore and Auto shift.
+    fn dialog_default() -> GearSpec {
+        let base = GearSpec::default();
+        GearSpec {
+            shift: ShiftMode::Auto,
+            centre: Centre { bore: Bore::Round { d: 5.0 }, ..base.centre.clone() },
+            ..base
+        }
+    }
+
+    #[test]
+    fn empty_params_give_the_dialog_defaults() {
+        let p = parse(json!({})).unwrap();
+        assert_eq!(p.spec, dialog_default());
+        assert_eq!(p.placement, Placement { origin: [0.0; 3], axis: Axis::Z });
+        assert_eq!(p.gear_id, None);
+    }
+
+    #[test]
+    fn dialog_defaults_in_detail() {
+        let s = parse(json!({})).unwrap().spec;
+        assert_eq!(s.print, Print { backlash: 0.1, bore_oversize: 0.2, tooth_chamfer: 0.0, root_fillet: true });
+        assert_eq!((s.module, s.teeth, s.pressure_angle_deg, s.face_width), (2.0, 20, 20.0, 10.0));
+        assert_eq!((s.addendum, s.dedendum), (1.0, 1.25));
+    }
+
+    #[test]
+    fn explicit_values_are_read() {
+        let p = parse(json!({
+            "type": "helical", "module": 1.5, "teeth": 30, "pressure_angle": 25, "face_width": 12,
+            "helix_angle": 15, "hand": "left", "profile_shift_mode": "manual", "profile_shift": 0.3,
+            "addendum": 1.1, "dedendum": 1.3, "backlash": 0.2, "bore_oversize": 0.1, "root_fillet": false,
+            "pos_x": 1, "pos_y": 2.5, "pos_z": -3, "axis": "Y", "gear_id": "g7",
+        })).unwrap();
+        let s = p.spec;
+        assert_eq!(s.gear_type, GearType::Helical);
+        assert_eq!((s.module, s.teeth, s.pressure_angle_deg, s.face_width), (1.5, 30, 25.0, 12.0));
+        assert_eq!((s.helix_angle_deg, s.hand), (15.0, Hand::Left));
+        assert_eq!(s.shift, ShiftMode::Manual(0.3));
+        assert_eq!((s.addendum, s.dedendum), (1.1, 1.3));
+        assert!(!s.print.root_fillet && s.print.backlash == 0.2 && s.print.bore_oversize == 0.1);
+        assert_eq!(p.placement, Placement { origin: [1.0, 2.5, -3.0], axis: Axis::Y });
+        assert_eq!(p.gear_id.as_deref(), Some("g7"));
+    }
+
+    #[test]
+    fn round_trip_with_every_centre_feature() {
+        let spec = GearSpec {
+            teeth: 40,
+            shift: ShiftMode::Manual(0.2),
+            centre: Centre {
+            bore: Bore::Round { d: 6.0 },
+            keyway: Some((2.0, 1.0)),
+            hub: Some((16.0, 8.0)),
+            set_screw: SetScrew::M3,
+            nut_trap: true,
+            body: BodyStyle::Holes { count: 6 },
+            rim_thickness: 3.0,
+            web_thickness: 2.0,
+            },
+            ..GearSpec::default()
+        };
+        assert_eq!(spec.validate(), Ok(()));
+        let placement = Placement { origin: [1.0, 2.0, 3.0], axis: Axis::X };
+        let back = parse(to_params(&spec, &placement, Some("g2"))).unwrap();
+        assert_eq!(back, CreateParams { spec, placement, gear_id: Some("g2".into()) });
+    }
+
+    #[test]
+    fn round_trip_of_other_variants() {
+        let placement = Placement { origin: [0.0; 3], axis: Axis::Z };
+        for mutate in [
+            (|s: &mut GearSpec| s.centre.bore = Bore::D { d: 6.0, flat_depth: 1.0 }) as fn(&mut GearSpec),
+            |s| s.centre.bore = Bore::Hex { across_flats: 8.0 },
+            |s| s.centre.bore = Bore::None,
+            |s| s.centre.set_screw = SetScrew::None,
+            |s| {
+                s.gear_type = GearType::Herringbone;
+                s.helix_angle_deg = 30.0;
+            },
+            |s| {
+                s.gear_type = GearType::Helical;
+                s.hand = Hand::Left;
+            },
+            |s| s.shift = ShiftMode::None,
+            |s| s.print.tooth_chamfer = 0.3,
+            |s| {
+                s.centre.body = BodyStyle::Spokes { count: 4 };
+                s.centre.rim_thickness = 3.0;
+            },
+        ] {
+            let mut spec = dialog_default();
+            mutate(&mut spec);
+            assert_eq!(spec.validate(), Ok(()));
+            let back = parse(to_params(&spec, &placement, None)).unwrap();
+            assert_eq!(back.spec, spec);
+        }
+    }
+
+    #[test]
+    fn hidden_defaults_do_not_trip_validation() {
+        // bore_diameter and the rest are omitted by SolidCraft when their controller hides them
+        let s = parse(json!({"bore_type": "none"})).unwrap().spec;
+        assert_eq!(s.centre.bore, Bore::None);
+        let s = parse(json!({"bore_type": "none", "bore_diameter": 500, "hub": false, "hub_diameter": 1})).unwrap().spec;
+        assert_eq!((s.centre.bore, s.centre.hub), (Bore::None, None));
+    }
+
+    #[test]
+    fn controlling_field_decides_the_feature() {
+        let c = |v: Value| parse(v).unwrap().spec.centre;
+        assert_eq!(c(json!({"hub": false, "hub_diameter": 14, "hub_height": 7})).hub, None);
+        assert_eq!(c(json!({"hub": true})).hub, Some((12.0, 6.0)));
+        assert_eq!(c(json!({"hub": true, "hub_diameter": 14, "hub_height": 7})).hub, Some((14.0, 7.0)));
+        assert_eq!(c(json!({"keyway": false, "keyway_width": 2, "keyway_depth": 1})).keyway, None);
+        assert_eq!(c(json!({"keyway": true})).keyway, Some((2.0, 1.0)));
+        // keyway is hidden unless the bore is round
+        assert_eq!(c(json!({"bore_type": "hex", "keyway": true})).keyway, None);
+        // set screw and nut trap need their controllers
+        assert_eq!(c(json!({"set_screw": "M4"})).set_screw, SetScrew::None);
+        assert_eq!(c(json!({"hub": true, "hub_height": 8, "set_screw": "M4"})).set_screw, SetScrew::M4);
+        assert!(!c(json!({"hub": true, "nut_trap": true})).nut_trap);
+        assert!(c(json!({"hub": true, "hub_diameter": 20, "set_screw": "M3", "nut_trap": true})).nut_trap);
+        // body count and rim only matter for spokes and holes
+        let solid = c(json!({"body_style": "solid", "body_count": 7, "rim_thickness": 5, "web_thickness": 1}));
+        assert_eq!((solid.body, solid.rim_thickness, solid.web_thickness), (BodyStyle::Solid, 0.0, 0.0));
+        let holes = c(json!({"body_style": "holes"}));
+        assert_eq!((holes.body, holes.rim_thickness), (BodyStyle::Holes { count: 5 }, 3.0));
+        // d flat depth only for D bores
+        assert_eq!(c(json!({"bore_type": "round", "d_flat_depth": 9})).bore, Bore::Round { d: 5.0 });
+        assert_eq!(c(json!({"bore_type": "d"})).bore, Bore::D { d: 5.0, flat_depth: 0.5 });
+    }
+
+    #[test]
+    fn type_and_shift_controllers() {
+        let s = parse(json!({"type": "spur", "helix_angle": 99, "hand": "left"})).unwrap().spec;
+        assert_eq!((s.helix_angle_deg, s.hand), (20.0, Hand::Right));
+        let s = parse(json!({"type": "herringbone", "hand": "left"})).unwrap().spec;
+        assert_eq!(s.hand, Hand::Right);
+        let s = parse(json!({"type": "helical"})).unwrap().spec;
+        assert_eq!((s.helix_angle_deg, s.hand), (20.0, Hand::Right));
+        let s = parse(json!({"profile_shift_mode": "auto", "profile_shift": 5})).unwrap().spec;
+        assert_eq!(s.shift, ShiftMode::Auto);
+        let s = parse(json!({"profile_shift_mode": "none", "profile_shift": 5})).unwrap().spec;
+        assert_eq!(s.shift, ShiftMode::None);
+        let s = parse(json!({"profile_shift_mode": "manual"})).unwrap().spec;
+        assert_eq!(s.shift, ShiftMode::Manual(0.0));
+        // chamfer is hidden for helical and herringbone, so a stray value is dropped
+        let s = parse(json!({"type": "helical", "tooth_chamfer": 0.3})).unwrap().spec;
+        assert_eq!(s.print.tooth_chamfer, 0.0);
+    }
+
+    #[test]
+    fn wrong_types_are_errors_naming_the_key() {
+        bad(json!({"backlash": "x"}), "backlash");
+        bad(json!({"teeth": 2.5}), "teeth");
+        bad(json!({"teeth": "20"}), "teeth");
+        bad(json!({"hub": "yes"}), "hub");
+        bad(json!({"root_fillet": 1}), "root_fillet");
+        bad(json!({"module": null}), "module");
+        bad(json!({"gear_id": 5}), "gear_id");
+        bad(json!({"pos_y": "0"}), "pos_y");
+        bad(json!({"body_count": 4.5}), "body_count");
+        // a wrongly typed key is an error even when its controller hides it
+        bad(json!({"hub": false, "hub_diameter": "wide"}), "hub_diameter");
+        bad(json!({"type": "spur", "helix_angle": "steep"}), "helix_angle");
+        assert_eq!(parse_create(&json!([1])).unwrap_err().field, "params");
+    }
+
+    #[test]
+    fn unknown_choices_are_errors_naming_the_key() {
+        bad(json!({"type": "bevel"}), "type");
+        bad(json!({"hand": "up"}), "hand");
+        bad(json!({"profile_shift_mode": "x"}), "profile_shift_mode");
+        bad(json!({"bore_type": "star"}), "bore_type");
+        bad(json!({"set_screw": "M5"}), "set_screw");
+        bad(json!({"set_screw": "m3"}), "set_screw");
+        bad(json!({"body_style": "web"}), "body_style");
+        bad(json!({"axis": "W"}), "axis");
+        bad(json!({"axis": "z"}), "axis");
+    }
+
+    #[test]
+    fn validation_errors_name_the_field() {
+        bad(json!({"teeth": 2}), "teeth");
+        bad(json!({"teeth": -3}), "teeth");
+        bad(json!({"module": 0.1}), "module");
+        bad(json!({"type": "spur", "tooth_chamfer": 0.3, "face_width": 0}), "face_width");
+        bad(json!({"hub": true, "hub_diameter": 6}), "hub_diameter");
+    }
+
+    #[test]
+    fn integers_may_be_written_with_a_zero_fraction() {
+        assert_eq!(parse(json!({"teeth": 24.0})).unwrap().spec.teeth, 24);
+    }
+
+    #[test]
+    fn placement_round_trips_through_json() {
+        let p = Placement { origin: [1.0, 2.0, 3.0], axis: Axis::Y };
+        let back: Placement = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
+    }
+}

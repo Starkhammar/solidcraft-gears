@@ -1,6 +1,6 @@
 {
   "description": "spur-teeth gear (V0 = 12261.06) with a D bore of 8, flat depth 1, no oversize: the flat is a chord at 3 from the centre; the circle segment beyond it is 16*acos(0.75) - 3*sqrt(7) = 3.6266, so V0 - 10*(pi*16 - 3.6266) = 11794.67.",
   "entry": "create",
-  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "bore": "d", "bore_diameter": 8, "d_flat_depth": 1},
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "bore": "d", "bore_diameter": 8, "d_flat_depth": 1, "bore_type": "d"},
   "expect": {"model": {"body_count": 1, "total": {"volume_mm3": 11794.67}}, "tolerance": 0.001}
 }

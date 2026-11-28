@@ -1,6 +1,7 @@
 //! Gear specification types and validation. Lengths in mm, angles in degrees.
 
 use crate::dims::cyl_dims;
+use crate::pockets::{hole_diameter, pocket_radii, spoke_span, MIN_HOLE_DIAMETER};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -156,6 +157,9 @@ impl GearSpec {
         if !(self.print.tooth_chamfer >= 0.0 && self.print.tooth_chamfer < 0.4 * self.module) {
             return err("tooth_chamfer", "tooth chamfer must be at least 0 and below 0.4 module");
         }
+        if self.print.tooth_chamfer > 0.0 && self.gear_type != GearType::Spur {
+            return err("tooth_chamfer", "a tooth chamfer is only available on spur gears");
+        }
         if cyl_dims(self).tip_land <= 0.0 {
             let field = if matches!(self.shift, ShiftMode::Manual(_)) { "profile_shift" } else { "teeth" };
             return err(field, "the teeth come to a point at this tooth count and profile shift");
@@ -192,6 +196,17 @@ impl GearSpec {
             let inner_r = c.hub.map_or(bore_size / 2.0, |(hub_d, _)| hub_d / 2.0);
             if root_r - c.rim_thickness < inner_r + 3.0 {
                 return err("rim_thickness", "rim must leave at least 3 mm between the rim and the hub or bore");
+            }
+            let hub_d = c.hub.map_or(0.0, |(d, _)| d);
+            let (r_in, r_out) = pocket_radii(bore_size, hub_d, root_r, c.rim_thickness);
+            match c.body {
+                BodyStyle::Holes { .. } if hole_diameter(r_in, r_out, count) < MIN_HOLE_DIAMETER => {
+                    return err("body_count", "the holes would be under 2 mm across; use fewer holes or a thinner rim");
+                }
+                BodyStyle::Spokes { .. } if spoke_span(r_in, self.module, count) <= 0.0 => {
+                    return err("body_count", "the spokes would overlap next to the hub or bore; use fewer spokes");
+                }
+                _ => {}
             }
         }
         Ok(())
@@ -444,6 +459,53 @@ mod tests {
         bad(|s| { s.teeth = 6; s.shift = ShiftMode::Manual(0.8) }, "profile_shift");
         ok(|s| s.shift = ShiftMode::Manual(1.0));
         ok(|s| { s.teeth = 10; s.shift = ShiftMode::Auto });
+    }
+
+    #[test]
+    fn tooth_chamfer_is_spur_only() {
+        bad(|s| { s.gear_type = GearType::Helical; s.print.tooth_chamfer = 0.2 }, "tooth_chamfer");
+        bad(|s| { s.gear_type = GearType::Herringbone; s.print.tooth_chamfer = 0.2 }, "tooth_chamfer");
+        ok(|s| { s.gear_type = GearType::Helical; s.print.tooth_chamfer = 0.0 });
+        ok(|s| s.print.tooth_chamfer = 0.2);
+    }
+
+    #[test]
+    fn holes_must_be_at_least_2_mm() {
+        // root_r 17.5, bore 5 (r_in 5.5); rim 12 leaves r_out 5.5: no ring at all
+        bad(|s| {
+            s.centre.bore = Bore::Round { d: 5.0 };
+            s.centre.body = BodyStyle::Holes { count: 5 };
+            s.centre.rim_thickness = 12.0;
+        }, "body_count");
+        // ring 3 wide: holes 3 mm
+        ok(|s| {
+            s.centre.bore = Bore::Round { d: 5.0 };
+            s.centre.body = BodyStyle::Holes { count: 5 };
+            s.centre.rim_thickness = 9.0;
+        });
+        // ring 1.9 wide
+        bad(|s| {
+            s.centre.bore = Bore::Round { d: 5.0 };
+            s.centre.body = BodyStyle::Holes { count: 5 };
+            s.centre.rim_thickness = 10.1;
+        }, "body_count");
+    }
+
+    #[test]
+    fn spoke_pockets_must_have_a_span() {
+        // module 10: spoke half-width 7.5, wider than the 7 mm inner radius of an 8 mm bore
+        bad(|s| {
+            s.module = 10.0;
+            s.centre.bore = Bore::Round { d: 8.0 };
+            s.centre.body = BodyStyle::Spokes { count: 5 };
+            s.centre.rim_thickness = 3.0;
+        }, "body_count");
+        ok(|s| {
+            s.module = 10.0;
+            s.centre.bore = Bore::Round { d: 40.0 };
+            s.centre.body = BodyStyle::Spokes { count: 5 };
+            s.centre.rim_thickness = 3.0;
+        });
     }
 
     // Root-circle rules. Default gear: module 2, 20 teeth, root radius 17.5 mm.

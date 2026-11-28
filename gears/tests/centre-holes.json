@@ -1,6 +1,6 @@
 {
   "description": "40 teeth (module 2, backlash 0, no fillet), bore 8 (no oversize), 5 holes, rim 3. The same gear without holes measures 49325.211 (plugin test, this case without body_style). root_r = 40 - 2.5 = 37.5; r_in = 4 + 3 = 7; r_out = 37.5 - 3 = 34.5; r_mid = 20.75; hole diameter = min(27.5, 2*20.75*sin(36 deg) - 3) = 21.39309; 5 holes * pi/4 * 21.39309^2 * 10 = 17972.432 through the 10 mm width. 49325.211 - 17972.432 = 31352.779. Tolerance 1e-4 (3.1 mm3).",
   "entry": "create",
-  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "teeth": 40, "bore": "round", "bore_diameter": 8, "body_style": "holes", "body_count": 5, "rim_thickness": 3},
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "teeth": 40, "bore": "round", "bore_diameter": 8, "body_style": "holes", "body_count": 5, "rim_thickness": 3, "bore_type": "round"},
   "expect": {"model": {"body_count": 1, "total": {"volume_mm3": 31352.779}}, "tolerance": 0.0001}
 }

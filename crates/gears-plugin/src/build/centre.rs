@@ -5,6 +5,7 @@ use super::teeth::{created_curves, plane, Built};
 use crate::frame::Frame;
 use crate::host::{Host, HostError};
 use gear_math::dims::CylDims;
+use gear_math::pockets::{hole_diameter, pocket_radii, spoke_half_width};
 use gear_math::spec::{BodyStyle, Bore, GearSpec, SetScrew};
 use serde_json::{json, Value};
 use std::f64::consts::PI;
@@ -12,8 +13,6 @@ use std::f64::consts::PI;
 /// How far a cutting tool reaches past the faces it opens, so no face of it lies on one of the
 /// gear's own, in mm.
 const OVERREACH: f64 = 1.0;
-/// Space left between a pocket and the hub or bore, in mm.
-const POCKET_CLEARANCE: f64 = 3.0;
 
 /// A set screw's hole diameter (the screw cuts its own thread in plastic) and its nut's width
 /// across flats and thickness, in mm.
@@ -166,8 +165,7 @@ fn pockets(
         Bore::Hex { across_flats } => across_flats,
     };
     let hub_d = c.hub.map_or(0.0, |(d, _)| d);
-    let r_in = hub_d.max(bore_size) / 2.0 + POCKET_CLEARANCE;
-    let r_out = dims.root_r - c.rim_thickness;
+    let (r_in, r_out) = pocket_radii(bore_size, hub_d, dims.root_r, c.rim_thickness);
     let count = match c.body {
         BodyStyle::Solid => return Ok(()),
         BodyStyle::Holes { count } | BodyStyle::Spokes { count } => count,
@@ -177,14 +175,14 @@ fn pockets(
     let entities = match c.body {
         BodyStyle::Holes { .. } => {
             let r_mid = (r_in + r_out) / 2.0;
-            let diameter = (r_out - r_in).min(2.0 * r_mid * (PI / count as f64).sin() - 3.0);
+            let diameter = hole_diameter(r_in, r_out, count);
             let reply = host.run("sketch.circle.center", json!({"center": [r_mid, 0.0], "diameter": diameter}))?;
             created_curves("sketch.circle.center", &reply)?
         }
         _ => {
             // The pocket between the spoke along x and the next one, 2 pi / count further on.
             // Each straight side is parallel to its spoke's centre line, half a spoke away.
-            let half = (3.0f64).max(1.5 * spec.module) / 2.0;
+            let half = spoke_half_width(spec.module);
             let step = 2.0 * PI / count as f64;
             let on_spoke = |r: f64, angle: f64, side: f64| {
                 let (x, y) = ((r * r - half * half).sqrt(), side * half);
