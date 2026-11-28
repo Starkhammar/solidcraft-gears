@@ -1,0 +1,7 @@
+{
+  "description": "deleted-spur.sc: g1's body was deleted natively. edit reconciles first, so g1 is gone and editing it by gear_id is refused, naming gear_id.",
+  "entry": "edit",
+  "params": {"gear_id": "g1"},
+  "design": "deleted-spur.sc",
+  "expect": {"error": "invalid_input", "message": "gear_id"}
+}

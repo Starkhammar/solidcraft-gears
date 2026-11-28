@@ -147,8 +147,13 @@ impl Host for FakeHost {
                 json!({"joint": self.features, "name": params["name"]})
             }
             "component.activate" => {
-                self.active = self.parts.iter().position(|p| params["component"] == p.name.as_str());
-                json!({"active": self.active.map_or(0, |i| i + 1)})
+                let Some(i) = self.parts.iter().position(|p| params["component"] == p.name.as_str()) else {
+                    let message = format!("component.activate: no component {}", params["component"]);
+                    self.calls.push((command.to_string(), params));
+                    return Err(HostError { kind: HostErrorKind::CommandFailed, message });
+                };
+                self.active = Some(i);
+                json!({"active": i + 1})
             }
             "component.activate.parent" => {
                 self.active = None;

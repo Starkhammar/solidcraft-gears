@@ -70,8 +70,16 @@ pub fn component_frame(host: &mut dyn Host, record: &GearRecord) -> Result<Frame
 /// component is deleted, so a feature the user deleted by hand does not fail the rebuild.
 pub fn remove_geometry(host: &mut dyn Host, record: &GearRecord) -> Result<(), HostError> {
     let reply = host.run("component.list", json!({}))?;
-    let part = reply["components"].as_array().into_iter().flatten().find(|c| c["name"] == record.component.as_str());
-    let has = |key: &str, name: &str| part.and_then(|p| p[key].as_array()).is_some_and(|names| names.iter().any(|n| n == name));
+    let part = reply["components"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c["name"] == record.component.as_str())
+        .ok_or_else(|| HostError {
+            kind: HostErrorKind::Other,
+            message: format!("the component {} of gear {} is not in the design", record.component, record.body),
+        })?;
+    let has = |key: &str, name: &str| part[key].as_array().is_some_and(|names| names.iter().any(|n| n == name));
     // A name shared by a sketch and its feature ("g1 Bore") is listed twice and both go.
     let names: Vec<&String> = record
         .features
@@ -138,6 +146,14 @@ mod tests {
 
         let mut host = design(&[], &[]);
         remove_geometry(&mut host, &record()).unwrap();
+        assert_eq!(host.calls.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(), ["component.list"]);
+    }
+
+    #[test]
+    fn remove_geometry_refuses_a_missing_component() {
+        let mut host = design(&["g1 Teeth"], &["g1 Profile"]);
+        host.parts.retain(|p| p.name != "Spur m2 z20");
+        assert!(remove_geometry(&mut host, &record()).is_err());
         assert_eq!(host.calls.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(), ["component.list"]);
     }
 }
