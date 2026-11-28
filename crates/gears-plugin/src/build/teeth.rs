@@ -26,8 +26,8 @@ pub struct Built {
 }
 
 /// Builds the toothed body of `spec` in `frame`, naming everything `<id> <role>`.
-/// The number of SolidCraft commands does not depend on the tooth count: one tooth is drawn and
-/// patterned in the sketch. Assumes `spec` is valid.
+/// One tooth is drawn and copied round the sketch by doubling (see [`copy_round`]), so the number
+/// of SolidCraft commands grows only with log2 of the tooth count. Assumes `spec` is valid.
 ///
 /// In `preview` the slow steps are left out: a herringbone's halves are not joined (about 17 s for
 /// the default gear) and the tooth chamfer is not cut.
@@ -53,7 +53,7 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
         };
         entities.extend(created_curves(command, &host.run(command, params)?)?);
     }
-    host.run("sketch.pattern.circular", json!({"entities": entities, "center": [0.0, 0.0], "count": spec.teeth}))?;
+    copy_round(host, entities, spec.teeth)?;
     host.run("sketch.finish", json!({}))?;
 
     let width = spec.face_width;
@@ -93,6 +93,37 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
         chamfer(host, id, frame, &mut built, d.tip_r, width, spec.print.tooth_chamfer)?;
     }
     Ok(built)
+}
+
+/// Copies one tooth's curves round the sketch origin until there are `teeth` of them, with plain
+/// copies (`sketch.move` with `copy: true`) rather than `sketch.pattern.circular`: a pattern ties
+/// its copies together with constraints, and the solver refuses a group of more than 4000
+/// unknowns (from about 31 teeth at module 20 and 80 at module 1). The copies double the teeth
+/// drawn so far (1, 2, 4, ...) and then add the rest one binary digit at a time, each copy taken
+/// from teeth 0 .. 2^j, so the outline costs at most 2 * floor(log2(teeth)) commands.
+fn copy_round(host: &mut dyn Host, tooth: Vec<Value>, teeth: u32) -> Result<(), HostError> {
+    let pitch = 360.0 / teeth as f64;
+    let copy = |host: &mut dyn Host, entities: &[Value], offset: u32| -> Result<Vec<Value>, HostError> {
+        let params = json!({"entities": entities, "angle": offset as f64 * pitch, "center": [0.0, 0.0], "copy": true});
+        created_curves("sketch.move", &host.run("sketch.move", params)?)
+    };
+    // first[j]: the curves of teeth 0 .. 2^j
+    let mut first = vec![tooth];
+    let mut drawn = 1;
+    while drawn * 2 <= teeth {
+        let copies = copy(host, first.last().unwrap(), drawn)?;
+        let doubled = first.last().unwrap().iter().cloned().chain(copies).collect();
+        first.push(doubled);
+        drawn *= 2;
+    }
+    for (j, block) in first.iter().enumerate().rev() {
+        let size = 1 << j;
+        if drawn + size <= teeth {
+            copy(host, block, drawn)?;
+            drawn += size;
+        }
+    }
+    Ok(())
 }
 
 /// An explicit sketch plane.
@@ -224,17 +255,36 @@ mod tests {
         assert_eq!(built.sketches, vec!["g1 Profile"]);
     }
 
+    /// The tooth index of every copy: `sketch.move` turns its entities by a whole number of
+    /// tooth pitches, and every tooth from 0 to teeth - 1 is drawn exactly once.
+    fn placed_teeth(calls: &[(String, Value)], teeth: u32, per_tooth: usize) -> Vec<u32> {
+        let pitch = 360.0 / teeth as f64;
+        let mut placed = vec![0];
+        for m in find(calls, "sketch.move") {
+            assert_eq!(m["copy"], true);
+            assert_eq!(m["center"], serde_json::json!([0.0, 0.0]));
+            let offset = (m["angle"].as_f64().unwrap() / pitch).round() as u32;
+            let copied = m["entities"].as_array().unwrap().len();
+            assert_eq!(copied % per_tooth, 0);
+            // the copied teeth are always the first ones, 0 .. copied / per_tooth
+            placed.extend((0..(copied / per_tooth) as u32).map(|t| t + offset));
+        }
+        placed.sort();
+        placed
+    }
+
     #[test]
-    fn profile_is_one_tooth_patterned_by_tooth_count() {
-        let (_, calls) = run(&GearSpec::default(), &origin_z());
-        let pattern = find(&calls, "sketch.pattern.circular");
-        assert_eq!(pattern.len(), 1);
-        assert_eq!(pattern[0]["count"], 20);
-        assert_eq!(pattern[0]["center"], serde_json::json!([0.0, 0.0]));
-        let drawn = find(&calls, "sketch.spline.fit_tolerance").len()
-            + find(&calls, "sketch.arc.center_point").len()
-            + find(&calls, "sketch.line").len();
-        assert_eq!(pattern[0]["entities"].as_array().unwrap().len(), drawn);
+    fn profile_is_one_tooth_copied_round_by_doubling() {
+        for teeth in [4, 20, 37, 200, 255, 256, 383, 400] {
+            let spec = GearSpec { teeth, ..GearSpec::default() };
+            let (_, calls) = run(&spec, &origin_z());
+            assert!(find(&calls, "sketch.pattern.circular").is_empty());
+            let per_tooth = tooth_segments(&cyl_dims(&spec), teeth, spec.print.root_fillet).len();
+            assert_eq!(placed_teeth(&calls, teeth, per_tooth), (0..teeth).collect::<Vec<_>>(), "{teeth}");
+            // doublings plus one copy per further binary digit
+            let copies = find(&calls, "sketch.move").len() as u32;
+            assert_eq!(copies, (31 - teeth.leading_zeros()) + teeth.count_ones() - 1, "{teeth}");
+        }
     }
 
     #[test]
@@ -282,20 +332,31 @@ mod tests {
         assert_eq!(built.features, vec!["g1 Teeth", "g1 Mirror"]);
     }
 
-    /// The calls are a fixed number plus one per segment of one tooth. 12 teeth have their root
-    /// circle below the base circle, so each tooth has two radial lines more than at 200 teeth
-    /// (Task 4's outline); from 42 teeth on the tooth shape, and so the count, is the same.
+    /// The calls are a fixed number, plus one per segment of one tooth, plus the copies, which
+    /// grow with log2 of the tooth count: floor(log2(teeth)) doublings and one copy per further
+    /// binary digit, so at most 2 * floor(log2(teeth)), and at most 15 up to 400 teeth (383).
+    /// 12 teeth have their root circle below the base circle, so each tooth has two radial lines
+    /// more than at 200 teeth (Task 4's outline); from 42 teeth on the tooth shape is the same.
     #[test]
-    fn command_count_is_independent_of_teeth() {
+    fn command_count_grows_only_with_log_of_teeth() {
         for gear_type in [GearType::Spur, GearType::Helical, GearType::Herringbone] {
             let spec = |teeth| GearSpec { teeth, ..of_type(gear_type.clone()) };
-            let count = |teeth| run(&spec(teeth), &origin_z()).1.len();
+            let calls = |teeth| run(&spec(teeth), &origin_z()).1;
             let segments = |teeth| {
                 let s = spec(teeth);
                 tooth_segments(&cyl_dims(&s), teeth, s.print.root_fillet).len()
             };
-            assert_eq!(count(12) - segments(12), count(200) - segments(200), "{gear_type:?}");
-            assert_eq!(count(50), count(200), "{gear_type:?}");
+            let fixed = |teeth| {
+                let c = calls(teeth);
+                c.len() - segments(teeth) - find(&c, "sketch.move").len()
+            };
+            assert_eq!(fixed(12), fixed(400), "{gear_type:?}");
+            assert_eq!(fixed(50), fixed(200), "{gear_type:?}");
+            for teeth in 4..=400 {
+                let copies = find(&calls(teeth), "sketch.move").len() as u32;
+                let log2 = 31 - teeth.leading_zeros();
+                assert!(copies <= 2 * log2 && copies <= 15, "{gear_type:?} {teeth}: {copies}");
+            }
             assert!(segments(12) <= 8, "{gear_type:?}");
         }
     }

@@ -1,0 +1,9 @@
+{
+  "description": "200 teeth at module 1 (pitch diameter 200): an associative sketch pattern would need 9602 solver unknowns (> 4000); the tooth is copied by doubling instead (7 doublings + 2 copies), so the command count grows only with log2 of the tooth count.",
+  "entry": "create",
+  "params": {"teeth": 200, "module": 1},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "dims": {"pitch_diameter": 200}}},
+    "model": {"body_count": 1}
+  }
+}

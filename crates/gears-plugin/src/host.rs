@@ -80,6 +80,19 @@ impl Host for FakeHost {
                 let points = params["points"].as_array().map_or(2, Vec::len);
                 self.new_curves("l", points.saturating_sub(1).max(1))
             }
+            "sketch.move" if params["copy"] == true => {
+                let mut ids = Vec::new();
+                for entity in params["entities"].as_array().into_iter().flatten() {
+                    let prefix = match entity.as_str().and_then(|e| e.chars().next()) {
+                        Some('s') => "s",
+                        Some('a') => "a",
+                        Some('c') => "c",
+                        _ => "l",
+                    };
+                    ids.extend(self.new_curves(prefix, 1)["created"]["curves"].as_array().unwrap().clone());
+                }
+                json!({"created": {"curves": ids}})
+            }
             "sketch.pattern.circular" => json!({"pattern": "pat1", "created": {"curves": []}}),
             "sketch.finish" => json!({"profiles": 1, "sketch": self.sketches}),
             "plugin.preview" => json!({"preview": self.preview}),

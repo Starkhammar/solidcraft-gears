@@ -1,0 +1,9 @@
+{
+  "description": "Module 20, pressure angle 14.5, 40 teeth, no bore (defaults otherwise: backlash 0.1, root fillet, width 10). One tooth costs 128 solver unknowns here, so an associative sketch pattern would need about 5100 (> 4000) and fail; the plain copies by doubling (5 doublings + 1, 6 sketch.move) do not. Expected volume = outline area x 10: the outline is 40 copies of one tooth's chain, whose area by Green's theorem (arcs exact, each fitted spline as a natural cubic through its 41 fit points, 400 steps per span) is 12426.93179 per tooth sector, 497077.271 in all, so 4970772.71 mm3. The same method gives 313585.68 for 200 teeth module 1 against 313585.81 measured (4e-7) and 3054.65 for 20 teeth module 1 against 3054.76 (3.3e-5). Tolerance 1e-4.",
+  "entry": "create",
+  "params": {"teeth": 40, "module": 20, "pressure_angle": 14.5, "bore_type": "none"},
+  "expect": {
+    "model": {"body_count": 1, "total": {"volume_mm3": 4970772.71}},
+    "tolerance": 0.0001
+  }
+}

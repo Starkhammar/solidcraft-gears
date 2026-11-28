@@ -18,6 +18,7 @@ plugin reads, or that a test asserts, are listed; replies hold more.
 | `sketch.line` | `points: [[x,y],...]` (a polyline: n points make n-1 lines) | `{"created": {"curves": ["l1", ...], ...}, "curves": [...], "sketch": {...}}` |
 | `sketch.circle.center` | `center: [x,y]`, `diameter` | `{"created": {"curves": ["c1"], "points": ["c1.center"], ...}, "curves": ["c1"], ...}` |
 | `sketch.polygon.circumscribed` | `center`, `diameter` (across flats), `sides: 6`, `angle` (direction of the first side's middle, deg from sketch x; default 90) | `"curves": ["l1".."l6"]`, `"support_circle": "c3"`; `created.curves` also lists the construction circles (`c3`, `c4`) |
+| `sketch.move` | `entities`, `angle` (deg), `center: [0,0]`, `copy: true` | `{"created": {"curves": [copies, in the order of entities]}}`; plain copies, no pattern constraints |
 | `sketch.pattern.circular` | `entities: [ids]`, `center: [0,0]`, `count` (original included) | `{"pattern": "pat1", "center": "p4", "created": {"curves": [copies, e.g. "s2","a2","l2",...]}}` |
 | `sketch.finish` | `{}` | `{"profiles": 1, "sketch": 1}` |
 
@@ -172,12 +173,49 @@ angle or a root fillet (`plugin test`, `bore_type: "none"`):
 | 42 | 20 | fillet, pressure angle 30 | 4034 | 96 |
 
 Module 20 passes at 30 teeth for pressure angles 14.5, 20 and 30; 41 teeth passes only at 30.
-So no single tooth count is the switch for every spec: about 31 teeth is safe for module 20 and
-pressure angle 14.5, about 83 for module 1 with a fillet.
+Module 1 with a fillet also fails at 80 teeth (4482 unknowns, 56 per tooth: the count per tooth
+changes with the tooth shape too). No tooth count is the switch for every spec.
 
-The route that avoids the sketch pattern (one closed tooth, its root closed at root_r - 0.5 mm,
-on a `solid.cylinder` of the root diameter), tried by script for 200 teeth, module 1, fillet,
-width 10:
+### The outline by plain copies (what `build_teeth` does)
+
+`sketch.move {entities, angle, center: [0, 0], copy: true}` copies curves without pattern
+constraints. `build_teeth` draws one tooth and doubles it (1, 2, 4, ... teeth, each copy turned
+by the teeth drawn so far x 360/z), then adds the rest one binary digit at a time from the first
+2^j teeth: floor(log2 z) + popcount(z) - 1 copies, at most 2 floor(log2 z), 15 for z <= 400
+(383 teeth), 9 for 200. The copies' curve ids come in `created.curves`, in the order of
+`entities`. The ends of the copies meet their neighbours' to a few ulps, and the profile closes
+(`sketch.solve`: `"profiles": 1`). It is the only route, at every tooth count: at 20 teeth it is
+as fast as the pattern, with the same body.
+
+| Gear (script: sketch, `sketch.solve`, extrude 10) | Copies | `sketch.solve` dof | Profiles | Run | Volume |
+|---|---|---|---|---|---|
+| 20 teeth, module 1 | 5 | | 1 | 517 ms (pattern route 575 ms) | 3054.756 (pattern route 3054.756), 162 faces |
+| 80 teeth, module 1 (pattern route fails) | 7 | | 1 | 2310 ms | 50020.988, 482 faces |
+| 200 teeth, module 1 | 9 | 9196 | 1 | 10144 ms: copies 100-2272 ms each, extrude 2338-4358 | 313585.809, 1202 faces (same as the cylinder + `solid.pattern.circular` route) |
+| 40 teeth, module 20, pressure angle 14.5 | 6 | 5036 | 1 | | |
+| 400 teeth, module 1 / module 0.3 | 10 | 15196 | 1 | | |
+| 400 teeth, module 1 / 5, pressure angle 14.5 | 10 | 18396 / 24796 | 1 | | |
+| 200 teeth, module 20, pressure angle 14.5 | 9 | 18796 | 1 | | |
+| 300 teeth, module 20 (root r 2975) | 11 | 28196 | 1 | | |
+| 400 teeth, module 20, pressure angle 14.5 | 10 | 37596 | **0** | | |
+
+`dof` is not the pattern's "unknowns": 200 teeth at module 1 has dof 9196 but 9602 unknowns.
+
+`plugin test` of the whole `create` (default bore and fillet unless stated): 200 teeth module 1
+15.0-15.2 s; 40 teeth module 20 pressure angle 14.5, no bore, 2.4-3.0 s.
+
+**Known limit: very large gears.** 350 teeth module 20 pressure angle 14.5 (root r about 3475),
+400 teeth module 20 (pressure angle 14.5 or 20) fail with `solid.extrude failed: g1 Profile has
+no closed profiles`. A circle of diameter 8400 extrudes, so size alone is not the cause. The
+ends of copies meet to 2e-13 at r 199, 2.3e-12 at r 1975 and 4.5e-12 at r 2975 (`2975` closes),
+which points at an absolute tolerance for closing a profile of about 5e-12 mm. No sketch command
+welds near points in one call (`sketch.constraint.coincident` takes one pair). Gears up to a
+root radius of 2975 mm are verified to close.
+
+### Rejected: one tooth body on a root cylinder
+
+One closed tooth (root closed at root_r - 0.5 mm) on a `solid.cylinder` of the root diameter, then
+`solid.pattern.circular`, tried by script for 200 teeth, module 1, fillet, width 10:
 
 | Route | Slow step | Run | Result |
 |---|---|---|---|
@@ -185,7 +223,7 @@ width 10:
 | Tooth extruded as a new body, `solid.pattern.circular {bodies}` (199 copies `g1 Tooth (2)`..), `solid.combine` join into the cylinder | combine 21886 ms | 21.9 s | the same body |
 | Helical: tooth `solid.sweep` (twist 1.96 deg) as a new body, pattern, `solid.combine` | combine 59945 ms | 60.1 s | |
 
-The union of the teeth with the cylinder is the cost (as with the herringbone halves).
+The union of the teeth with the cylinder is the cost.
 
 ## Measurement (`inspect.measure`, `solidcraft-cli eval`)
 
