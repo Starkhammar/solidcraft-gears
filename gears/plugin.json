@@ -1,0 +1,19 @@
+{
+  "id": "gears",
+  "name": "Gears",
+  "version": "0.1.0",
+  "description": "Parametric spur and helical gears.",
+  "capabilities": ["commands@0.2", "storage@0.1", "forms@0.1"],
+  "runtime": {
+    "module": "gears.wasm",
+    "data_format": 1,
+    "commands": ["solid.cylinder", "plugin.preview"],
+    "entries": [{
+      "name": "create",
+      "effect": "edit",
+      "input_schema": {"type": "object", "properties": {}},
+      "slots": [{"kind": "ribbon", "name": "Model"}]
+    }],
+    "limits": {"fuel": 5000000000, "memory_mib": 64, "deadline_ms": 5000, "host_calls": 256}
+  }
+}
