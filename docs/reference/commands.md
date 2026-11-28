@@ -332,3 +332,16 @@ The union of the teeth with the cylinder is the cost.
 - Dropdown values are exact: `oneOf` constants `M3`/`M4` reject `m3`.
 - `plugin check` accepts `unit` as free text (`"module"` on addendum) and lists fields alphabetically,
   not in declared order; the declared order is only used by the dialog.
+
+## Icons and the package (Task 10)
+
+- `plugin check` reads every `x-solidcraft-icon` and warns (not errors) about an image the app would
+  leave out, e.g. `image "icons/spur.svg": colour red is not a palette colour` with the path of the
+  annotation. The gears icons draw with `fill="none"`, `stroke="currentColor"`, a 64 x 64 `viewBox`,
+  and only `<path>` (absolute `M L Z`) and `<circle>`; `plugin check` reports no problems for them.
+  The `type` pictures only show when all three options name an image that passes.
+- `just zip` makes `gears.zip` with `plugin.json`, `gears.wasm` and `icons/`; `plugin check gears.zip`
+  accepts it.
+- Install into a scratch folder: `solidcraft-cli --plugins-dir DIR exec plugin.install
+  '{"path": "<abs>/gears.zip", "dry_run": true}'` (writes nothing, returns `approval` and `archive`), then
+  the same without `dry_run` and with both hashes: `"installed": true`, `DIR/gears/` holds the files.

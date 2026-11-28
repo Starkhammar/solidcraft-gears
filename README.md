@@ -1,0 +1,115 @@
+# Gears for SolidCraft
+
+A SolidCraft plugin that makes **spur, helical and herringbone gears** for 3D printing. You choose the module, tooth count and width, add a bore, hub, set screw or spokes, and the plugin builds the gear as its own component with a revolute joint on its axis, so you can drive it and see it turn. Settings are saved with the design, so you can change a gear later.
+
+Version 0.1.0, for SolidCraft 0.51.2.
+
+**Limits of this version.** Gears are single, free-standing parts. Meshing pairs, ring gears, racks, bevel gears and worm gears are not in this version.
+
+## Install
+
+1. Get `gears.zip` (see "Build" at the end to make it).
+2. In SolidCraft open **Preferences > Plugins** and choose **Install plugin...**, then pick `gears.zip`.
+3. Read the confirmation screen and click **Install**. No restart is needed.
+
+The commands then appear in the **Model** ribbon tab, in the Plugins group, and in the Plugins menu.
+
+## The three commands
+
+### Create Gear
+
+Opens a dialog. Fill it in and run it; the gear appears in a new component named like `Spur m2 z20`. The dialog shows the preview while you work. A herringbone preview is shown as two halves (two bodies); the final run joins them into one body.
+
+From a script, call `plugin.run` with entry `create` and the keys from the table below. Notes:
+
+- Values are exact. Choices are lower case words except the screw sizes and axes: `"type": "helical"`, `"set_screw": "M3"` (not `m3`), `"axis": "Z"`.
+- A field is ignored unless the field that controls it is on. `set_screw` is ignored unless `"hub": true`; `keyway_*` unless `"keyway": true` (which needs a round bore); `nut_trap` unless a set screw is chosen. Send the controlling field too.
+- Passing `gear_id` (for example `"g1"`) rebuilds that gear instead of making a new one. A rebuild keeps the gear's position and axis and ignores `pos_x`, `pos_y`, `pos_z` and `axis`.
+
+### Edit Gear
+
+In the app: pick the gear's body (click it in the model, then run Edit Gear). The dialog opens with that gear's settings; change them and the gear is rebuilt in place, keeping its component, joint and position.
+
+From a script: edit only works with `gear_id`, for example `{"gear_id": "g1"}`; a pick works only in the app. The script form only replies with the gear's saved settings and a note; to change a gear from a script, run `create` with `gear_id` and the new values.
+
+### List
+
+Lists the gears in the design with their ids and settings. It changes nothing.
+
+## Parameters
+
+Lengths are in mm, angles in degrees. "Applies when" says which field must be set for the field to count.
+
+| Key | Meaning | Default | Limits | Applies when |
+|---|---|---|---|---|
+| `type` | Gear type: `spur`, `helical`, `herringbone` | `spur` | | always |
+| `module` | Tooth size (pitch diameter / teeth), mm | 2 | 0.3 to 20 | always |
+| `teeth` | Number of teeth | 20 | 4 to 400 | always |
+| `pressure_angle` | Pressure angle, degrees | 20 | 14.5 to 30 | always |
+| `face_width` | Gear thickness along the axis, mm | 10 | above 0, at most 500 | always |
+| `helix_angle` | Tooth slant, degrees | 20 | 0 to 45 | `type` is `helical` or `herringbone` |
+| `hand` | `right` or `left` | `right` | | `type` is `helical` |
+| `profile_shift_mode` | `none`, `auto` or `manual`. Auto shifts the teeth to avoid undercut on small gears | `auto` | | always |
+| `profile_shift` | Shift amount (fraction of module) | 0 | -0.6 to 1 | `profile_shift_mode` is `manual` |
+| `addendum` | Tooth height above the pitch circle, in modules | 1.0 | | always |
+| `dedendum` | Tooth depth below the pitch circle, in modules | 1.25 | | always |
+| `bore_type` | `none`, `round`, `d` (D shaft) or `hex` | `round` | | always |
+| `bore_diameter` | Bore size (across flats for hex), mm | 5 | above 0; at least 1 module of material must remain below the root circle | `bore_type` is not `none` |
+| `d_flat_depth` | Depth of the flat on a D bore, mm | 0.5 | above 0, below half the bore diameter | `bore_type` is `d` |
+| `keyway` | Cut a keyway | off | | `bore_type` is `round` |
+| `keyway_width` | Keyway width, mm | 2 | above 0, below the bore diameter | `keyway` is on |
+| `keyway_depth` | Keyway depth, mm | 1 | above 0 | `keyway` is on |
+| `hub` | Add a hub on one side | off | | always |
+| `hub_diameter` | Hub diameter, mm | 12 | more than bore + 2 mm; at most the root diameter | `hub` is on |
+| `hub_height` | Hub height above the gear, mm | 6 | above 0 | `hub` is on |
+| `set_screw` | `none`, `M3` or `M4` radial hole through the hub | `none` | hub at least screw diameter + 3 mm high | `hub` is on |
+| `nut_trap` | Add a nut pocket for the set screw | off | hub wall at least nut thickness + 2 mm | `set_screw` is `M3` or `M4` |
+| `body_style` | `solid`, `spokes` or `holes` | `solid` | | always |
+| `body_count` | Number of spokes or holes | 5 | 3 to 12 | `body_style` is `spokes` or `holes` |
+| `rim_thickness` | Rim width outside the pockets, mm | 3 | rim leaves at least 3 mm to the hub or bore | `body_style` is `spokes` or `holes` |
+| `web_thickness` | Solid web left under the pockets, mm (0 = open) | 0 | | `body_style` is `spokes` or `holes` |
+| `backlash` | Print clearance per mesh, mm; each gear's teeth lose half | 0.1 | 0 to 1 | always |
+| `bore_oversize` | Extra bore diameter so a shaft fits a printed hole, mm | 0.2 | 0 to 1 | always |
+| `tooth_chamfer` | Chamfer on the tooth ends, mm | 0 | 0 up to 0.4 module | `type` is `spur` |
+| `root_fillet` | Round the tooth roots | on | | always |
+| `pos_x`, `pos_y`, `pos_z` | Gear centre, mm | 0 | | always (ignored by a rebuild) |
+| `axis` | Gear axis: `X`, `Y` or `Z` | `Z` | | always (ignored by a rebuild) |
+
+## Warnings
+
+The gear is still made; these are hints that it may print badly.
+
+- **Undercut**: this tooth count needs a positive profile shift. Set the profile shift to Auto.
+- **Thin tip**: the tooth tip is under 0.4 mm wide.
+- **Small module**: a module under 0.8 is too fine for most printers.
+- **Thin face**: a face width under 0.4 mm is thinner than a print line.
+
+## Refusals
+
+The plugin refuses to build, and tells you which field to change, when:
+
+- a value is outside the limits in the table;
+- the teeth would come to a point (too few teeth with a large profile shift);
+- a tooth chamfer is set on a helical or herringbone gear (spur gears only);
+- the gear would be more than 2000 mm across;
+- the bore, hub, keyway, set screw or nut trap does not fit (see the limits column);
+- the spokes or holes do not fit: the holes would be under 2 mm across, or the spokes would overlap next to the hub or bore. Use fewer, or a thinner rim.
+
+## Things worth knowing
+
+- A herringbone gear takes about 20 seconds for the final run (the two twisted halves are joined). A rebuild with a bore can take twice that. The preview is quick and shows two halves.
+- A gear with 200 teeth takes about 15 seconds.
+- Rebuilding a gear that has been turned keeps its angle and its joint.
+- The plugin checks the design each time you use it. If you rename a gear's body, it still finds the gear. If you delete the body by hand, the gear drops out of the list and its id can no longer be edited.
+- A tooth chamfer is only offered on spur gears; the swept helical bodies cannot take it.
+
+## Build
+
+You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just` and `solidcraft-cli` 0.51.2.
+
+```
+just build    # compile and make gears/gears.wasm
+just check    # solidcraft-cli plugin check gears
+just test     # cargo test --workspace and the plugin test cases
+just zip      # build, then make gears.zip for Install plugin...
+```

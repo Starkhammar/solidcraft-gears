@@ -2,7 +2,7 @@
   "id": "gears",
   "name": "Gears",
   "version": "0.1.0",
-  "description": "Parametric spur and helical gears.",
+  "description": "Make spur, helical and herringbone gears for 3D printing, with bore, hub, set screw and spokes, and edit them later.",
   "capabilities": ["commands@0.2", "storage@0.1", "forms@0.1"],
   "runtime": {
     "module": "gears.wasm",
@@ -19,8 +19,8 @@
     "entries": [{
       "name": "create",
       "effect": "edit",
-      "input_schema": {"type": "object", "x-solidcraft-field-order": "declared", "x-solidcraft-sections": "collapsible", "additionalProperties": true, "properties": {
-        "type": {"type": "string", "title": "Type", "default": "spur", "oneOf": [{"const": "spur", "title": "Spur"}, {"const": "helical", "title": "Helical"}, {"const": "herringbone", "title": "Herringbone"}], "x-solidcraft-section": "Teeth"},
+      "input_schema": {"type": "object", "x-solidcraft-icon": "icons/gear.svg", "x-solidcraft-field-order": "declared", "x-solidcraft-sections": "collapsible", "additionalProperties": true, "properties": {
+        "type": {"type": "string", "title": "Type", "default": "spur", "oneOf": [{"const": "spur", "title": "Spur", "x-solidcraft-icon": "icons/spur.svg"}, {"const": "helical", "title": "Helical", "x-solidcraft-icon": "icons/helical.svg"}, {"const": "herringbone", "title": "Herringbone", "x-solidcraft-icon": "icons/herringbone.svg"}], "x-solidcraft-section": "Teeth"},
         "module": {"type": "number", "title": "Module", "default": 2, "minimum": 0.3, "maximum": 20, "unit": "mm"},
         "teeth": {"type": "integer", "title": "Teeth", "default": 20, "minimum": 4, "maximum": 400},
         "pressure_angle": {"type": "number", "title": "Pressure angle", "default": 20, "minimum": 14.5, "maximum": 30, "unit": "deg"},
@@ -59,13 +59,13 @@
     }, {
       "name": "edit",
       "effect": "edit",
-      "input_schema": {"type": "object", "additionalProperties": true, "properties": {
+      "input_schema": {"type": "object", "x-solidcraft-icon": "icons/edit.svg", "additionalProperties": true, "properties": {
         "gear": {"type": "array", "title": "Gear", "description": "The gear to edit", "maxItems": 1, "x-solidcraft-selection": {"version": 1, "accept": ["body"]}}
       }}
     }, {
       "name": "list",
       "effect": "read",
-      "input_schema": {"type": "object", "properties": {}}
+      "input_schema": {"type": "object", "x-solidcraft-icon": "icons/list.svg", "properties": {}}
     }],
     "limits": {"fuel": 5000000000, "memory_mib": 64, "deadline_ms": 5000, "host_calls": 256}
   }
