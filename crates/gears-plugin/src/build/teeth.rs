@@ -17,7 +17,10 @@ const CHAMFER_OVERREACH: f64 = 1.0;
 /// What a build step made, by name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Built {
+    /// The gear's body.
     pub body: String,
+    /// Further bodies the build left apart: the upper half of a herringbone in preview.
+    pub extra_bodies: Vec<String>,
     pub features: Vec<String>,
     pub sketches: Vec<String>,
 }
@@ -25,12 +28,20 @@ pub struct Built {
 /// Builds the toothed body of `spec` in `frame`, naming everything `<id> <role>`.
 /// The number of SolidCraft commands does not depend on the tooth count: one tooth is drawn and
 /// patterned in the sketch. Assumes `spec` is valid.
-pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame) -> Result<Built, HostError> {
+///
+/// In `preview` the slow steps are left out: a herringbone's halves are not joined (about 17 s for
+/// the default gear) and the tooth chamfer is not cut.
+pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame, preview: bool) -> Result<Built, HostError> {
     let d = cyl_dims(spec);
     let profile = format!("{id} Profile");
     let teeth_feature = format!("{id} Teeth");
     let body = format!("{id} Gear");
-    let mut built = Built { body: body.clone(), features: vec![teeth_feature.clone()], sketches: vec![profile.clone()] };
+    let mut built = Built {
+        body: body.clone(),
+        extra_bodies: Vec::new(),
+        features: vec![teeth_feature.clone()],
+        sketches: vec![profile.clone()],
+    };
 
     host.run("sketch.create", json!({"plane": plane(frame.origin, frame.x, frame.y), "name": profile}))?;
     let mut entities = Vec::new();
@@ -59,21 +70,26 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
         }
         GearType::Herringbone => {
             sweep(host, id, frame, &mut built, width / 2.0, twist_deg / 2.0)?;
+            // The union of the two halves is the slow part; a preview keeps the copy apart.
             let mirror = format!("{id} Mirror");
-            host.run(
-                "solid.mirror",
-                json!({
-                    "bodies": [body],
-                    "plane": {"origin": frame.point([0.0, 0.0, width / 2.0]), "normal": frame.z},
-                    "combine": true,
-                    "name": mirror,
-                }),
-            )?;
+            let mut params = json!({
+                "bodies": [body],
+                "plane": {"origin": frame.point([0.0, 0.0, width / 2.0]), "normal": frame.z},
+                "combine": !preview,
+                "name": mirror,
+            });
+            if preview {
+                params["body_name"] = json!(format!("{id} Gear Upper"));
+            }
+            let reply = host.run("solid.mirror", params)?;
+            if preview {
+                built.extra_bodies = body_names(&reply["created_bodies"]);
+            }
             built.features.push(mirror);
         }
     }
 
-    if spec.print.tooth_chamfer > 0.0 {
+    if spec.print.tooth_chamfer > 0.0 && !preview {
         chamfer(host, id, frame, &mut built, d.tip_r, width, spec.print.tooth_chamfer)?;
     }
     Ok(built)
@@ -95,6 +111,11 @@ fn created_curves(command: &str, reply: &Value) -> Result<Vec<Value>, HostError>
         Some(curves) if !curves.is_empty() => Ok(curves.clone()),
         _ => Err(HostError { kind: HostErrorKind::Other, message: format!("{command} reported no curves: {reply}") }),
     }
+}
+
+/// The names in a feature reply's body list.
+fn body_names(list: &Value) -> Vec<String> {
+    list.as_array().into_iter().flatten().filter_map(|b| b.as_str().map(String::from)).collect()
 }
 
 /// Sweeps the profile along the axis for `length`, turning it `twist_deg` (counter-clockwise seen
@@ -166,8 +187,12 @@ mod tests {
     use serde_json::Value;
 
     fn run(spec: &GearSpec, frame: &Frame) -> (Built, Vec<(String, Value)>) {
+        run_with(spec, frame, false)
+    }
+
+    fn run_with(spec: &GearSpec, frame: &Frame, preview: bool) -> (Built, Vec<(String, Value)>) {
         let mut host = FakeHost::default();
-        let built = build_teeth(&mut host, "g1", spec, frame).unwrap();
+        let built = build_teeth(&mut host, "g1", spec, frame, preview).unwrap();
         (built, host.calls)
     }
 
@@ -300,6 +325,33 @@ mod tests {
         assert_eq!(revolve[0]["name"], "g1 Chamfer");
         assert_eq!(built.features, vec!["g1 Teeth", "g1 Chamfer"]);
         assert_eq!(built.sketches, vec!["g1 Profile", "g1 Chamfer Profile"]);
+    }
+
+    #[test]
+    fn herringbone_is_one_body() {
+        let (built, _) = run(&of_type(GearType::Herringbone), &origin_z());
+        assert!(built.extra_bodies.is_empty());
+    }
+
+    #[test]
+    fn preview_herringbone_skips_union() {
+        let (built, calls) = run_with(&of_type(GearType::Herringbone), &origin_z(), true);
+        let mirror = find(&calls, "solid.mirror");
+        assert_eq!(mirror.len(), 1);
+        assert_eq!(mirror[0]["combine"], false);
+        assert!(find(&calls, "solid.combine").is_empty());
+        assert!(calls.iter().all(|(_, p)| p["operation"] != "join"));
+        assert_eq!(built.body, "g1 Gear");
+        assert_eq!(built.extra_bodies.len(), 1);
+    }
+
+    #[test]
+    fn preview_skips_chamfer() {
+        let mut spec = GearSpec::default();
+        spec.print.tooth_chamfer = 0.5;
+        let (built, calls) = run_with(&spec, &origin_z(), true);
+        assert!(find(&calls, "solid.revolve").is_empty());
+        assert_eq!(built.features, vec!["g1 Teeth"]);
     }
 
     #[test]

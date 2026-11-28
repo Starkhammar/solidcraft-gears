@@ -40,7 +40,8 @@ pub fn create(host: &mut dyn Host, params: &Value) -> Result<Value, HostError> {
     };
     spec.validate().map_err(|e| invalid(format!("{}: {}", e.field, e.reason)))?;
     let frame = Frame::new([number("pos_x", 0.0), 0.0, 0.0], axis);
-    let built = build_teeth(host, "g1", &spec, &frame)?;
+    let preview = host.is_preview();
+    let built = build_teeth(host, "g1", &spec, &frame, preview)?;
     Ok(json!({"body": built.body}))
 }
 
