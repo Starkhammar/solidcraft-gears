@@ -10,10 +10,7 @@ use serde_json::{json, Value};
 /// placement (occurrence).
 pub fn begin_component(host: &mut dyn Host, id: &str, name: &str) -> Result<(String, String), HostError> {
     let reply = host.run("component.create", json!({"name": name, "parent": "root", "activate": true}))?;
-    let component = reply["name"].as_str().ok_or_else(|| HostError {
-        kind: HostErrorKind::Other,
-        message: format!("component.create for {id} replied without a name: {reply}"),
-    })?;
+    let component = reply["name"].as_str().ok_or_else(|| failed(format!("component.create for gear {id} replied without a name: {reply}")))?;
     // A new component's only placement is named "<component>:1".
     Ok((component.to_string(), format!("{component}:1")))
 }
@@ -38,7 +35,7 @@ pub fn finish_component(host: &mut dyn Host, id: &str, occurrence: &str, frame: 
 /// the gear's placement (a joint may have turned it). Every positioned command of a rebuild takes
 /// world coordinates (`solid.cylinder` base and axis, `solid.mirror` plane, `sketch.create` plane
 /// by default), so building in this frame puts the new geometry where the component is.
-pub fn component_frame(host: &mut dyn Host, record: &GearRecord) -> Result<Frame, HostError> {
+pub fn component_frame(host: &mut dyn Host, id: &str, record: &GearRecord) -> Result<Frame, HostError> {
     let reply = host.run("component.list", json!({}))?;
     let frame = Frame::new(record.placement.origin, record.placement.axis);
     let transform = reply["components"]
@@ -49,17 +46,12 @@ pub fn component_frame(host: &mut dyn Host, record: &GearRecord) -> Result<Frame
         .find(|o| o["name"] == record.occurrence.as_str())
         .map(|o| &o["transform"]);
     match transform {
-        None => Err(HostError {
-            kind: HostErrorKind::Other,
-            message: format!("the placement {} of gear {} is not in the design", record.occurrence, record.body),
-        }),
+        None => Err(failed(format!("the placement {} of gear {id} is not in the design", record.occurrence))),
         // An identity transform may be left out.
         Some(Value::Null) => Ok(frame),
         Some(t) => {
-            let m: [[f64; 4]; 4] = serde_json::from_value(t.clone()).map_err(|e| HostError {
-                kind: HostErrorKind::Other,
-                message: format!("the transform of {} cannot be read: {e}", record.occurrence),
-            })?;
+            let m: [[f64; 4]; 4] = serde_json::from_value(t.clone())
+                .map_err(|e| failed(format!("the transform of {} (gear {id}) cannot be read: {e}", record.occurrence)))?;
             Ok(frame.transformed(&m))
         }
     }
@@ -68,17 +60,14 @@ pub fn component_frame(host: &mut dyn Host, record: &GearRecord) -> Result<Frame
 /// Deletes the gear's features and sketches, which takes its body with them; the component, its
 /// placement and the joint stay. The gear's component must be active. Only what is still in the
 /// component is deleted, so a feature the user deleted by hand does not fail the rebuild.
-pub fn remove_geometry(host: &mut dyn Host, record: &GearRecord) -> Result<(), HostError> {
+pub fn remove_geometry(host: &mut dyn Host, id: &str, record: &GearRecord) -> Result<(), HostError> {
     let reply = host.run("component.list", json!({}))?;
     let part = reply["components"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|c| c["name"] == record.component.as_str())
-        .ok_or_else(|| HostError {
-            kind: HostErrorKind::Other,
-            message: format!("the component {} of gear {} is not in the design", record.component, record.body),
-        })?;
+        .ok_or_else(|| failed(format!("the component {} of gear {id} is not in the design", record.component)))?;
     let has = |key: &str, name: &str| part[key].as_array().is_some_and(|names| names.iter().any(|n| n == name));
     // A name shared by a sketch and its feature ("g1 Bore") is listed twice and both go.
     let names: Vec<&String> = record
@@ -91,6 +80,24 @@ pub fn remove_geometry(host: &mut dyn Host, record: &GearRecord) -> Result<(), H
         host.run("timeline.delete", json!({"features": names}))?;
     }
     Ok(())
+}
+
+/// Renames the gear's component to `name` and returns the names of the component and of its
+/// placement, which SolidCraft renames with it: "Spur m2 z20:1" becomes "<name>:1".
+pub fn rename_component(host: &mut dyn Host, id: &str, record: &GearRecord, name: &str) -> Result<(String, String), HostError> {
+    let reply = host.run("component.rename", json!({"component": record.component, "name": name}))?;
+    let component = reply["name"]
+        .as_str()
+        .ok_or_else(|| failed(format!("component.rename for gear {id} replied without a name: {reply}")))?;
+    let occurrence = match record.occurrence.strip_prefix(record.component.as_str()) {
+        Some(n) if n.starts_with(':') => format!("{component}{n}"),
+        _ => format!("{component}:1"),
+    };
+    Ok((component.to_string(), occurrence))
+}
+
+fn failed(message: String) -> HostError {
+    HostError { kind: HostErrorKind::CommandFailed, message }
 }
 
 #[cfg(test)]
@@ -127,7 +134,7 @@ mod tests {
     #[test]
     fn remove_geometry_deletes_features_and_sketches_in_one_step() {
         let mut host = design(&["g1 Teeth", "g1 Bore"], &["g1 Profile", "g1 Bore"]);
-        remove_geometry(&mut host, &record()).unwrap();
+        remove_geometry(&mut host, "g1", &record()).unwrap();
         assert_eq!(
             host.calls,
             [
@@ -141,11 +148,11 @@ mod tests {
     fn remove_geometry_skips_what_was_deleted_by_hand() {
         // the bore cut was deleted by hand; another component's "g1 Teeth" does not count
         let mut host = design(&["g1 Teeth"], &["g1 Profile", "g1 Bore"]);
-        remove_geometry(&mut host, &record()).unwrap();
+        remove_geometry(&mut host, "g1", &record()).unwrap();
         assert_eq!(host.calls[1], ("timeline.delete".to_string(), json!({"features": ["g1 Teeth", "g1 Profile", "g1 Bore"]})));
 
         let mut host = design(&[], &[]);
-        remove_geometry(&mut host, &record()).unwrap();
+        remove_geometry(&mut host, "g1", &record()).unwrap();
         assert_eq!(host.calls.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(), ["component.list"]);
     }
 
@@ -153,7 +160,9 @@ mod tests {
     fn remove_geometry_refuses_a_missing_component() {
         let mut host = design(&["g1 Teeth"], &["g1 Profile"]);
         host.parts.retain(|p| p.name != "Spur m2 z20");
-        assert!(remove_geometry(&mut host, &record()).is_err());
+        let e = remove_geometry(&mut host, "g1", &record()).unwrap_err();
+        assert_eq!(e.kind, HostErrorKind::CommandFailed);
+        assert!(e.message.contains("gear g1") && !e.message.contains("g1 Gear"), "{}", e.message);
         assert_eq!(host.calls.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(), ["component.list"]);
     }
 }

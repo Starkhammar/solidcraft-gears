@@ -157,6 +157,16 @@ impl Host for FakeHost {
                 self.active = Some(i);
                 json!({"active": i + 1})
             }
+            "component.rename" => {
+                // The placement is renamed with it ("<name>:1", commands.md).
+                let Some(i) = self.parts.iter().position(|p| params["component"] == p.name.as_str()) else {
+                    let message = format!("component.rename: no component {}", params["component"]);
+                    self.calls.push((command.to_string(), params));
+                    return Err(HostError { kind: HostErrorKind::CommandFailed, message });
+                };
+                self.parts[i].name = params["name"].as_str().unwrap_or_default().to_string();
+                json!({"component": i + 1, "name": params["name"]})
+            }
             "component.activate.parent" => {
                 self.active = None;
                 json!({"active": 0})

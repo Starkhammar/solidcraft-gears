@@ -151,7 +151,7 @@ fn pockets(
             let r_mid = (r_in + r_out) / 2.0;
             let diameter = hole_diameter(r_in, r_out, count);
             let reply = host.run("sketch.circle.center", json!({"center": [r_mid, 0.0], "diameter": diameter}))?;
-            created_curves("sketch.circle.center", &reply)?
+            created_curves(id, "sketch.circle.center", &reply)?
         }
         _ => {
             // The pocket between the spoke along x and the next one, 2 pi / count further on.
@@ -171,7 +171,7 @@ fn pockets(
                 ("sketch.line", json!({"points": [outer_b, inner_b]})),
                 ("sketch.arc.center_point", json!({"center": [0.0, 0.0], "start": inner_a, "end": inner_b})),
             ] {
-                entities.extend(created_curves(command, &host.run(command, params)?)?);
+                entities.extend(created_curves(id, command, &host.run(command, params)?)?);
             }
             entities
         }

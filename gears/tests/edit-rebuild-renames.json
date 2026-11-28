@@ -1,0 +1,11 @@
+{
+  "description": "one-spur.sc: rebuilding g1 with 30 teeth renames its component to the name a new gear of that spec gets (Spur m2 z30; component.rename, whose placement becomes Spur m2 z30:1, commands.md). pos_x 99 differs from where g1 stands (x 0), so the reply warns placement_ignored and the gear stays at the origin: bbox centred on x 0, x +-tip_r = +-32 (teeth at 0 and 180 deg), y +-tip_r sin(84 deg + tau) = +-31.891137 (the teeth nearest 90 deg are at 84 and 96; tau = base_half_angle - inv(acos(base_r / tip_r)) = 1.272563 deg with backlash 0.1).",
+  "entry": "create",
+  "params": {"gear_id": "g1", "teeth": 30, "pos_x": 99},
+  "design": "one-spur.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Spur m2 z30", "body": "g1 Gear", "joint": "g1 Axis", "warnings": [{"code": "placement_ignored"}]}},
+    "model": {"body_count": 1, "bodies": [{"name": "g1 Gear", "bbox": {"min": [-32, -31.891137, 0], "max": [32, 31.891137, 10]}}]},
+    "tolerance": 0.001
+  }
+}

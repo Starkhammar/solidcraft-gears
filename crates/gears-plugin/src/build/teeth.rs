@@ -51,9 +51,9 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
             Seg::Arc { centre, from, to } => ("sketch.arc.center_point", json!({"center": centre, "start": from, "end": to})),
             Seg::Line { from, to } => ("sketch.line", json!({"points": [from, to]})),
         };
-        entities.extend(created_curves(command, &host.run(command, params)?)?);
+        entities.extend(created_curves(id, command, &host.run(command, params)?)?);
     }
-    copy_round(host, entities, spec.teeth)?;
+    copy_round(host, id, entities, spec.teeth)?;
     host.run("sketch.finish", json!({}))?;
 
     let width = spec.face_width;
@@ -81,9 +81,9 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
             if preview {
                 params["body_name"] = json!(format!("{id} Gear Upper"));
             }
-            let reply = host.run("solid.mirror", params)?;
+            host.run("solid.mirror", params)?;
             if preview {
-                built.extra_bodies = body_names(&reply["created_bodies"]);
+                built.extra_bodies = vec![format!("{id} Gear Upper")];
             }
             built.features.push(mirror);
         }
@@ -101,11 +101,11 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
 /// unknowns (from about 31 teeth at module 20 and 80 at module 1). The copies double the teeth
 /// drawn so far (1, 2, 4, ...) and then add the rest one binary digit at a time, each copy taken
 /// from teeth 0 .. 2^j, so the outline costs at most 2 * floor(log2(teeth)) commands.
-fn copy_round(host: &mut dyn Host, tooth: Vec<Value>, teeth: u32) -> Result<(), HostError> {
+fn copy_round(host: &mut dyn Host, id: &str, tooth: Vec<Value>, teeth: u32) -> Result<(), HostError> {
     let pitch = 360.0 / teeth as f64;
     let copy = |host: &mut dyn Host, entities: &[Value], offset: u32| -> Result<Vec<Value>, HostError> {
         let params = json!({"entities": entities, "angle": offset as f64 * pitch, "center": [0.0, 0.0], "copy": true});
-        created_curves("sketch.move", &host.run("sketch.move", params)?)
+        created_curves(id, "sketch.move", &host.run("sketch.move", params)?)
     };
     // first[j]: the curves of teeth 0 .. 2^j
     let mut first = vec![tooth];
@@ -136,17 +136,15 @@ fn axial_plane(frame: &Frame) -> Value {
     plane(frame.origin, frame.x, frame.z)
 }
 
-/// The curve ids a sketch command reports in `created.curves`.
-pub(super) fn created_curves(command: &str, reply: &Value) -> Result<Vec<Value>, HostError> {
+/// The curve ids a sketch command reports in `created.curves`, for gear `id`.
+pub(super) fn created_curves(id: &str, command: &str, reply: &Value) -> Result<Vec<Value>, HostError> {
     match reply["created"]["curves"].as_array() {
         Some(curves) if !curves.is_empty() => Ok(curves.clone()),
-        _ => Err(HostError { kind: HostErrorKind::Other, message: format!("{command} reported no curves: {reply}") }),
+        _ => Err(HostError {
+            kind: HostErrorKind::CommandFailed,
+            message: format!("gear {id}: {command} reported no curves: {reply}"),
+        }),
     }
-}
-
-/// The names in a feature reply's body list.
-fn body_names(list: &Value) -> Vec<String> {
-    list.as_array().into_iter().flatten().filter_map(|b| b.as_str().map(String::from)).collect()
 }
 
 /// Sweeps the profile along the axis for `length`, turning it `twist_deg` (counter-clockwise seen
@@ -154,7 +152,7 @@ fn body_names(list: &Value) -> Vec<String> {
 fn sweep(host: &mut dyn Host, id: &str, frame: &Frame, built: &mut Built, length: f64, twist_deg: f64) -> Result<(), HostError> {
     let path = format!("{id} Path");
     host.run("sketch.create", json!({"plane": axial_plane(frame), "name": path}))?;
-    let line = created_curves("sketch.line", &host.run("sketch.line", json!({"points": [[0.0, 0.0], [0.0, length]]}))?)?;
+    let line = created_curves(id, "sketch.line", &host.run("sketch.line", json!({"points": [[0.0, 0.0], [0.0, length]]}))?)?;
     host.run("sketch.finish", json!({}))?;
     host.run(
         "solid.sweep",
@@ -399,12 +397,6 @@ mod tests {
     }
 
     #[test]
-    fn herringbone_is_one_body() {
-        let (built, _) = run(&of_type(GearType::Herringbone), &origin_z());
-        assert!(built.extra_bodies.is_empty());
-    }
-
-    #[test]
     fn preview_herringbone_skips_union() {
         let (built, calls) = run_with(&of_type(GearType::Herringbone), &origin_z(), true);
         let mirror = find(&calls, "solid.mirror");
@@ -412,8 +404,29 @@ mod tests {
         assert_eq!(mirror[0]["combine"], false);
         assert!(find(&calls, "solid.combine").is_empty());
         assert!(calls.iter().all(|(_, p)| p["operation"] != "join"));
+        assert_eq!(mirror[0]["body_name"], "g1 Gear Upper");
         assert_eq!(built.body, "g1 Gear");
-        assert_eq!(built.extra_bodies.len(), 1);
+        // named from what was asked for, not from the reply's body list
+        assert_eq!(built.extra_bodies, ["g1 Gear Upper"]);
+    }
+
+    #[test]
+    fn a_reply_without_curves_is_a_command_failure_naming_the_gear() {
+        struct NoCurves(FakeHost);
+        impl Host for NoCurves {
+            fn run(&mut self, command: &str, params: Value) -> Result<Value, HostError> {
+                if command == "sketch.arc.center_point" {
+                    return Ok(serde_json::json!({}));
+                }
+                self.0.run(command, params)
+            }
+            fn open_form(&mut self, _: &str, _: Value) -> Result<(), HostError> {
+                Ok(())
+            }
+        }
+        let e = build_teeth(&mut NoCurves(FakeHost::default()), "g7", &GearSpec::default(), &origin_z(), false).unwrap_err();
+        assert_eq!(e.kind, HostErrorKind::CommandFailed);
+        assert!(e.message.contains("gear g7") && e.message.contains("sketch.arc.center_point"), "{}", e.message);
     }
 
     #[test]

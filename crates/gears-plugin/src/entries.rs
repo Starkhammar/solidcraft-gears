@@ -1,11 +1,11 @@
 //! The plugin's entries, against any host.
 
-use crate::build::assembly::{begin_component, component_frame, finish_component, remove_geometry};
+use crate::build::assembly::{begin_component, component_frame, finish_component, remove_geometry, rename_component};
 use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
 use crate::frame::Frame;
 use crate::host::{Host, HostError};
-use crate::params::{parse_create, to_params};
+use crate::params::{parse_create, to_params, Placement};
 use crate::store::{GearRecord, Store};
 use gear_math::dims::{cyl_dims, CylDims};
 use gear_math::spec::{GearSpec, GearType, SpecError};
@@ -25,6 +25,20 @@ impl From<HostError> for EntryError {
     }
 }
 
+/// The message SolidCraft shows for a refused parameter, which shows only the reason: the reason
+/// as it is when it already starts with the field (its key, or the key with spaces for
+/// underscores, as a whole word), else the key, a colon and the reason.
+pub fn refusal_message(e: &SpecError) -> String {
+    let starts_with_field = [e.field.to_string(), e.field.replace('_', " ")].iter().any(|f| {
+        e.reason.strip_prefix(f.as_str()).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    });
+    if starts_with_field {
+        e.reason.clone()
+    } else {
+        format!("{}: {}", e.field, e.reason)
+    }
+}
+
 /// Runs `entry` with its parameters and returns its reply.
 pub fn execute(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value, EntryError> {
     match entry {
@@ -38,8 +52,8 @@ pub fn execute(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value
 /// Create Gear: builds the gear in its own component on a revolute joint and saves its
 /// specification in the design. With `gear_id` it rebuilds that gear in place instead. The
 /// parameters are checked before any host call.
-fn create(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
-    let params = parse_create(params).map_err(EntryError::Invalid)?;
+fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
+    let params = parse_create(raw).map_err(EntryError::Invalid)?;
     let spec = &params.spec;
     let preview = host.is_preview()?;
     let mut store = Store::load(host)?;
@@ -47,6 +61,7 @@ fn create(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     // any lookup; the save below keeps that.
     store.reconcile(host)?;
     let dims = cyl_dims(spec);
+    let mut notes = Vec::new();
 
     let (id, record) = match &params.gear_id {
         None => {
@@ -73,6 +88,9 @@ fn create(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
             let Some(old) = store.gears.get(id) else {
                 return Err(unknown_gear_id(id));
             };
+            if moves_the_gear(raw, &params.placement, &old.placement) {
+                notes.push(json!({"code": "placement_ignored", "message": PLACEMENT_IGNORED}));
+            }
             (id.clone(), rebuild(host, id, old, spec, &dims, preview)?)
         }
     };
@@ -88,7 +106,11 @@ fn create(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
             "base_diameter": 2.0 * dims.base_r,
             "profile_shift": dims.x,
         },
-        "warnings": warnings(spec, &dims).into_iter().map(|w| json!({"code": w.code, "message": w.message})).collect::<Vec<_>>(),
+        "warnings": warnings(spec, &dims)
+            .into_iter()
+            .map(|w| json!({"code": w.code, "message": w.message}))
+            .chain(notes)
+            .collect::<Vec<_>>(),
     });
     store.gears.insert(id, record);
     store.save(host)?;
@@ -97,10 +119,22 @@ fn create(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     Ok(reply)
 }
 
+const PLACEMENT_IGNORED: &str =
+    "a gear cannot be moved by editing it: the rebuild keeps its position and axis, so pos_x, pos_y, pos_z and axis were not applied";
+
+/// Whether the create params `raw` ask for a placement other than `stored`: a key left out
+/// asks for nothing.
+fn moves_the_gear(raw: &Value, asked: &Placement, stored: &Placement) -> bool {
+    let given = |key: &str| raw.get(key).is_some();
+    (0..3).any(|i| given(["pos_x", "pos_y", "pos_z"][i]) && asked.origin[i] != stored.origin[i])
+        || (given("axis") && asked.axis != stored.axis)
+}
+
 /// Rebuilds gear `id` with `spec` inside its own component, where it stands: the component, its
 /// placement and the joint are kept, so `pos_*` and `axis` of the new params do not apply. The
-/// gear is built in its component's frame, so a gear its joint has turned rebuilds turned.
-/// Returns the updated record.
+/// gear is built in its component's frame, so a gear its joint has turned rebuilds turned. When
+/// the type, module, tooth count or helix angle change, the component takes the name a new gear
+/// of `spec` would get. Returns the updated record.
 fn rebuild(
     host: &mut dyn Host,
     id: &str,
@@ -109,14 +143,22 @@ fn rebuild(
     dims: &CylDims,
     preview: bool,
 ) -> Result<GearRecord, HostError> {
-    let frame = component_frame(host, old)?;
+    let frame = component_frame(host, id, old)?;
     host.run("component.activate", json!({"component": old.component}))?;
-    remove_geometry(host, old)?;
+    remove_geometry(host, id, old)?;
     let mut built = build_teeth(host, id, spec, &frame, preview)?;
     build_centre(host, id, spec, dims, &frame, &mut built, preview)?;
     host.run("component.activate.parent", json!({}))?;
+    let name = component_name(spec, id);
+    let (component, occurrence) = if name != component_name(&old.spec, id) {
+        rename_component(host, id, old, &name)?
+    } else {
+        (old.component.clone(), old.occurrence.clone())
+    };
     Ok(GearRecord {
         spec: spec.clone(),
+        component,
+        occurrence,
         body: built.body,
         features: built.features,
         sketches: built.sketches,
@@ -454,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_keeps_joint_and_component_names() {
+    fn rebuild_keeps_joint_and_placement_and_renames_component() {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({"pos_x": 30})).unwrap();
         let before = Store::load(&mut host).unwrap().gears["g1"].clone();
@@ -477,18 +519,126 @@ mod tests {
         // built where the gear stands, not at the new pos_x and axis
         assert_eq!(find(&host, "sketch.create")[0]["plane"]["origin"], json!([30.0, 0.0, 0.0]));
         assert_eq!(find(&host, "solid.extrude")[0]["distance"], 20.0);
-        assert!(host.calls.iter().all(|(_, p)| p.get("name").and_then(Value::as_str).is_none_or(|n| n.starts_with("g1 "))));
+        // every feature and sketch is named "g1 <role>" (the component's name is not)
+        assert!(host
+            .calls
+            .iter()
+            .filter(|(c, _)| c != "component.rename")
+            .all(|(_, p)| p.get("name").and_then(Value::as_str).is_none_or(|n| n.starts_with("g1 "))));
 
-        assert_eq!((&reply["gear"], &reply["component"], &reply["body"], &reply["joint"]), (&json!("g1"), &json!("Spur m2 z20"), &json!("g1 Gear"), &json!("g1 Axis")));
+        // 30 teeth: the component takes the name a new gear of that spec gets
+        assert_eq!(find(&host, "component.rename"), [&json!({"component": "Spur m2 z20", "name": "Spur m2 z30"})]);
+        assert!(at("component.activate.parent") < at("component.rename") && at("component.rename") < at("storage.set"));
+        assert_eq!((&reply["gear"], &reply["component"], &reply["body"], &reply["joint"]), (&json!("g1"), &json!("Spur m2 z30"), &json!("g1 Gear"), &json!("g1 Axis")));
         assert_eq!(reply["dims"]["pitch_diameter"], 60.0);
+        // pos_x and axis were sent and differ from where the gear stands
+        assert_eq!(reply["warnings"][0]["code"], "placement_ignored");
         let store = Store::load(&mut host).unwrap();
         assert_eq!(store.gears.len(), 1);
         assert_eq!(store.next_id, 2);
         let after = &store.gears["g1"];
         assert_eq!((after.spec.face_width, after.spec.teeth), (20.0, 30));
         assert_eq!(after.placement, before.placement);
-        assert_eq!((&after.component, &after.occurrence, &after.joint, &after.body), (&before.component, &before.occurrence, &before.joint, &before.body));
+        assert_eq!((&after.component, &after.occurrence), (&"Spur m2 z30".to_string(), &"Spur m2 z30:1".to_string()));
+        assert_eq!((&after.joint, &after.body), (&before.joint, &before.body));
         assert!(after.features.contains(&"g1 Teeth".to_string()) && after.sketches.contains(&"g1 Profile".to_string()));
+    }
+
+    #[test]
+    fn rebuild_renames_the_component_only_when_its_name_changes() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "create", &json!({"pos_x": 50})).unwrap();
+        // width and bore: no rename
+        host.calls.clear();
+        execute(&mut host, "create", &json!({"gear_id": "g2", "face_width": 20, "bore_type": "none"})).unwrap();
+        assert!(find(&host, "component.rename").is_empty());
+        // type, module, teeth and helix angle are in the name; g2 keeps its id suffix
+        for (params, name) in [
+            (json!({"gear_id": "g2", "type": "helical"}), "Helical m2 z20 β20 (g2)"),
+            (json!({"gear_id": "g2", "type": "helical", "helix_angle": 25}), "Helical m2 z20 β25 (g2)"),
+            (json!({"gear_id": "g2", "type": "helical", "helix_angle": 25, "module": 1.5}), "Helical m1.5 z20 β25 (g2)"),
+            (json!({"gear_id": "g2", "type": "spur", "module": 1.5, "teeth": 21}), "Spur m1.5 z21 (g2)"),
+        ] {
+            let before = Store::load(&mut host).unwrap().gears["g2"].component.clone();
+            host.calls.clear();
+            let reply = execute(&mut host, "create", &params).unwrap();
+            assert_eq!(find(&host, "component.rename"), [&json!({"component": before, "name": name})], "{params}");
+            assert_eq!(reply["component"], name);
+            let after = Store::load(&mut host).unwrap().gears["g2"].clone();
+            assert_eq!((after.component.as_str(), after.occurrence), (name, format!("{name}:1")));
+            // the next rebuild finds the renamed component and its placement
+            assert!(host.parts.iter().any(|p| p.name == name));
+        }
+        execute(&mut host, "create", &json!({"gear_id": "g2", "module": 1.5, "teeth": 21, "face_width": 5})).unwrap();
+    }
+
+    #[test]
+    fn rebuild_warns_only_when_the_params_move_the_gear() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"pos_x": 30, "axis": "Y"})).unwrap();
+        let codes = |host: &mut FakeHost, params: Value| -> Vec<Value> {
+            let reply = execute(host, "create", &params).unwrap();
+            reply["warnings"].as_array().unwrap().iter().map(|w| w["code"].clone()).collect()
+        };
+        // left out, or the same as stored: no warning
+        assert!(codes(&mut host, json!({"gear_id": "g1"})).is_empty());
+        assert!(codes(&mut host, json!({"gear_id": "g1", "pos_x": 30, "pos_y": 0, "pos_z": 0, "axis": "Y"})).is_empty());
+        for moved in [json!({"pos_x": 31}), json!({"pos_y": 1}), json!({"pos_z": -1}), json!({"axis": "Z"})] {
+            let mut params = moved.clone();
+            params["gear_id"] = json!("g1");
+            assert_eq!(codes(&mut host, params), [json!("placement_ignored")], "{moved}");
+        }
+        let mut params = json!({"gear_id": "g1", "pos_x": 99});
+        let reply = execute(&mut host, "create", &params).unwrap();
+        assert!(reply["warnings"][0]["message"].as_str().unwrap().contains("cannot be moved by editing"));
+        // a new gear is placed where its params say: no warning
+        params = json!({"pos_x": 99});
+        assert!(codes(&mut host, params).is_empty());
+    }
+
+    #[test]
+    fn refusal_messages_name_the_field_once() {
+        let msg = |field, reason: &str| refusal_message(&SpecError { field, reason: reason.into() });
+        // a reason that starts with the field (its underscores read as spaces) is shown as it is
+        assert_eq!(msg("teeth", "teeth must be between 4 and 400"), "teeth must be between 4 and 400");
+        assert_eq!(msg("pressure_angle", "pressure angle must be between 14.5 and 30 degrees"), "pressure angle must be between 14.5 and 30 degrees");
+        assert_eq!(msg("set_screw", "set_screw: unknown value \"m3\""), "set_screw: unknown value \"m3\"");
+        // any other reason is prefixed with the field's key
+        assert_eq!(msg("bore_diameter", "bore must leave at least 1 module of material below the root circle"), "bore_diameter: bore must leave at least 1 module of material below the root circle");
+        assert_eq!(msg("gear_id", "there is no gear g9 in this design"), "gear_id: there is no gear g9 in this design");
+        // a word that only begins like the field is not the field
+        assert_eq!(msg("hub", "hubs need a bore"), "hub: hubs need a bore");
+        // every refusal parse_create gives reads well under the rule
+        for params in [json!({"teeth": 2}), json!({"pressure_angle": 40}), json!({"hub": "yes"}), json!({"type": "bevel"}), json!({"bore_diameter": 40})] {
+            let e = parse_create(&params).unwrap_err();
+            let m = refusal_message(&e);
+            assert!(!m.starts_with(&format!("{}: {}", e.field, e.field.replace('_', " "))), "{m}");
+            assert!(!m.starts_with(&format!("{}: {}", e.field, e.field)), "{m}");
+        }
+    }
+
+    #[test]
+    fn plugin_failures_are_command_failures_naming_the_gear_id() {
+        // a stored placement that is not in the design
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        let mut store = Store::load(&mut host).unwrap();
+        store.gears.get_mut("g1").unwrap().occurrence = "Elsewhere:1".into();
+        store.save(&mut host).unwrap();
+        match execute(&mut host, "create", &json!({"gear_id": "g1"})) {
+            Err(EntryError::Host(e)) => {
+                assert_eq!(e.kind, HostErrorKind::CommandFailed);
+                assert!(e.message.contains("gear g1") && !e.message.contains("g1 Gear"), "{}", e.message);
+            }
+            other => panic!("{other:?}"),
+        }
+        // unreadable gears data
+        host.document["gears"]["g1"]["spec"] = json!({"teeth": "many"});
+        match execute(&mut host, "list", &json!({})) {
+            Err(EntryError::Host(e)) => assert_eq!((e.kind, e.message.contains("gear g1")), (HostErrorKind::CommandFailed, true), "{}", e.message),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

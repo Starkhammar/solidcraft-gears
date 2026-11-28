@@ -327,6 +327,13 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   refers to the placement by id and still resolves (`joint.list`: `b: 2`, no errors, 1 dof). The
   gears data is unchanged (it still names `Spur m2 z20`). So a gear whose component the user
   renamed cannot be found by name: reconcile drops it ("component gone").
+- **A rebuild renames its component** when the type, module, tooth count or helix angle change
+  (`component.rename` to the name a new gear of that spec gets) and stores the placement as
+  `<new name>:1`. Checked on `one-spur.sc` (`run --in --results`): `create` with `gear_id: "g1",
+  teeth: 30` gave component `Spur m2 z30` with placement `Spur m2 z30:1`; after `joint.drive` 30,
+  a second rebuild (`face_width: 20`) found that placement, rebuilt turned (1 body, 55366.721 mm³,
+  z 0..20), and `joint.list` showed no errors, 1 dof, angle 30; storage held `component: "Spur m2
+  z30"`, `occurrence: "Spur m2 z30:1"`. Case `edit-rebuild-renames`.
 - `component.rename` to a name another component already has is accepted: both components are then
   named `Other`, both placements `Other:1` (probe: `component.create {name: "Other"}`, then
   `component.rename` of `Spur m2 z20` to `Other`).

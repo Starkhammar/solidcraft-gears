@@ -77,9 +77,9 @@ mod wasm {
                 PluginError::InvalidInput(FieldFailure { field: "params".into(), reason: e.to_string() })
             })?;
             entries::execute(&mut host, &entry, &params).map(|v| v.to_string()).map_err(|e| match e {
-                // SolidCraft shows only the reason, so it names the field too.
+                // SolidCraft shows only the reason, so it names the field too, once.
                 EntryError::Invalid(e) => {
-                    PluginError::InvalidInput(FieldFailure { field: e.field.into(), reason: format!("{}: {}", e.field, e.reason) })
+                    PluginError::InvalidInput(FieldFailure { field: e.field.into(), reason: entries::refusal_message(&e) })
                 }
                 EntryError::Host(e) => to_plugin_error(e),
             })
