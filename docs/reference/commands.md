@@ -101,6 +101,20 @@ made by `solid.sweep`: "SMLib boolean: SMLib's check refuses the result: 64 fail
 SmBSplineCurve::Test #13 Bad CurveCusp ... Extremely small radius of curvature". On a spur body
 (extrude) it works.
 
+Three other routes tried (Task 6, `solidcraft-cli eval` of `plugin.run` of a kept default helical,
+backlash 0, fillet off, then the chamfer steps; chamfer 0.5, tip_r 23.2836, overreach 1). All three
+fail with the same SMLib check ("Bad CurveCusp ... Extremely small radius of curvature", 2D
+B-spline curves, offset about 2e-5 against tolerance 8.7e-5), so the swept body itself is the
+problem, not the tool or the boolean:
+
+| Route | Failing step | Failed tests | Whole eval |
+|---|---|---|---|
+| 1. Envelope (rectangle r 0..tip_r+1, z -1..11, both outer corners cut on the 45-degree chamfer lines) revolved as a new body, then `solid.combine {operation: "intersect"}` | `solid.combine` | 72 | 48 s |
+| 2. The same envelope, `solid.revolve {operation: "intersect", targets: ["g1 Gear"]}` | `solid.revolve` | 72 | 47 s |
+| 3. The two chamfer triangles revolved as a new body, then `solid.combine {operation: "cut"}` | `solid.combine` | 32 | 22 s |
+
+Not tried on spur or herringbone, since none works on helical. `build/teeth.rs` is unchanged.
+
 ## Measurement (`inspect.measure`, `solidcraft-cli eval`)
 
 `{"body_count", "total": {"volume_mm3", "area_mm2", "faces", "edges", "vertices", "mass_g",
