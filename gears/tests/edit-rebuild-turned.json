@@ -1,0 +1,15 @@
+{
+  "description": "turned-d-spur.sc: a default spur with an 8 mm D bore (flat 1.5), backlash 0, no fillet, made by plugin.run in a run script, its joint driven to 30 degrees with joint.drive, saved with run --save. Rebuilt 20 wide by gear_id, it stays turned with its joint: centre of mass at 30 degrees (the D flat side), bbox of a 20-tooth gear turned 30 degrees (22 when not turned).",
+  "entry": "create",
+  "params": {"gear_id": "g1", "face_width": 20, "bore_type": "d", "bore_diameter": 8, "d_flat_depth": 1.5, "backlash": 0, "root_fillet": false},
+  "design": "turned-d-spur.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1", "body": "g1 Gear", "joint": "g1 Axis"}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 23598.543},
+      "bodies": [{"name": "g1 Gear", "center_of_mass": [0.01559, 0.00900, 10], "bbox": {"min": [-21.941, -21.941, 0], "max": [21.941, 21.941, 20]}}]
+    },
+    "tolerance": 0.001
+  }
+}

@@ -4,7 +4,7 @@
 use crate::frame::Frame;
 use crate::host::{Host, HostError, HostErrorKind};
 use crate::store::GearRecord;
-use serde_json::json;
+use serde_json::{json, Value};
 
 /// Makes the gear's component in the root and activates it. Returns its name and the name of its
 /// placement (occurrence).
@@ -32,6 +32,37 @@ pub fn finish_component(host: &mut dyn Host, id: &str, occurrence: &str, frame: 
         json!({"type": "revolute", "a": 0, "b": occurrence, "at": {"point": frame.origin, "z": frame.z}, "name": name}),
     )?;
     Ok(name)
+}
+
+/// The gear's frame where its component now is: the stored placement carried by the transform of
+/// the gear's placement (a joint may have turned it). Every positioned command of a rebuild takes
+/// world coordinates (`solid.cylinder` base and axis, `solid.mirror` plane, `sketch.create` plane
+/// by default), so building in this frame puts the new geometry where the component is.
+pub fn component_frame(host: &mut dyn Host, record: &GearRecord) -> Result<Frame, HostError> {
+    let reply = host.run("component.list", json!({}))?;
+    let frame = Frame::new(record.placement.origin, record.placement.axis);
+    let transform = reply["components"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|c| c["occurrences"].as_array().into_iter().flatten())
+        .find(|o| o["name"] == record.occurrence.as_str())
+        .map(|o| &o["transform"]);
+    match transform {
+        None => Err(HostError {
+            kind: HostErrorKind::Other,
+            message: format!("the placement {} of gear {} is not in the design", record.occurrence, record.body),
+        }),
+        // An identity transform may be left out.
+        Some(Value::Null) => Ok(frame),
+        Some(t) => {
+            let m: [[f64; 4]; 4] = serde_json::from_value(t.clone()).map_err(|e| HostError {
+                kind: HostErrorKind::Other,
+                message: format!("the transform of {} cannot be read: {e}", record.occurrence),
+            })?;
+            Ok(frame.transformed(&m))
+        }
+    }
 }
 
 /// Deletes the gear's features and sketches, which takes its body with them; the component, its
@@ -79,8 +110,8 @@ mod tests {
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
         let mut host = FakeHost::default();
         host.parts = vec![
-            FakeComponent { name: "Other".into(), features: names(&["g1 Teeth"]), sketches: vec![] },
-            FakeComponent { name: "Spur m2 z20".into(), features: names(features), sketches: names(sketches) },
+            FakeComponent { name: "Other".into(), features: names(&["g1 Teeth"]), ..FakeComponent::default() },
+            FakeComponent { name: "Spur m2 z20".into(), features: names(features), sketches: names(sketches), transform: None },
         ];
         host
     }

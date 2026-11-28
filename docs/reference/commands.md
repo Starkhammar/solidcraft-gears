@@ -251,14 +251,34 @@ The union of the teeth with the cylinder is the cost.
   same component and joint (1 dof), storage still holds only g1 (`next_id` 2), features
   `g1 Teeth`, `g1 Hub`, `g1 Bore`. 1626 ms. A kept herringbone rebuild with the default bore took
   35464 ms (accepted: the union of the twisted halves, about 17 s, plus the bore cut through them).
-- **Known limit: a turned gear rebuilds un-turned.** Default spur with a D bore (8 mm, flat
-  1.5, backlash 0, no fillet): centre of mass at angle 0 deg about the axis (the D flat side);
-  `joint.drive {joint: "g1 Axis", value: 30}` turns it to 30 deg (bbox x -21.941..21.941). Then
-  `create` with `gear_id: "g1", face_width: 20` succeeds, the joint still resolves (no errors,
-  1 dof) and still reads 30 deg, and the occurrence transform is still the 30 deg turn, but the
-  new body's centre of mass is at **0 deg** again (bbox x -22..22, z 0..20). The features are made
-  in world coordinates while the component is turned, so in the component the new gear is turned
-  by -30 deg. `sketch.create` takes `frame: "component"`; not tried yet.
+- **Coordinates inside a turned component.** Probed in `one-spur.sc` with `g1 Axis` driven to 30
+  deg and the component active (`target/t9/frames.json`):
+
+  | Command | Reads its position in |
+  |---|---|
+  | `solid.cylinder` `base`, `axis` | world (base [10,0,0] axis [1,0,0] gives x 10..15 along world X) |
+  | `sketch.create` `plane` (default `frame: "world"`) | world; the reply's `note` says it is stored at that world place in the component |
+  | `sketch.create` with `frame: "component"` | the component (circle at [10,0] lands at world (8.66, 5)) |
+  | `solid.mirror` `plane: {origin, normal}` | world ((8.66, 5) mirrors to (-8.66, 5)) |
+  | `solid.revolve` `axis: {origin, dir}` | world (a world X axis "does not lie in the sketch plane" of a component-frame sketch); `axis: "x"`/`"y"` follow the sketch |
+
+  Only `sketch.create` has a component-frame option, so the plugin builds in world coordinates
+  with a `Frame` carried by the placement's transform. `component.list {}` gives every
+  occurrence's `transform`: column-major 4x4, `m[column][row]`, translation in the last column
+  (30 deg about Z: `[[0.866, 0.5, 0, 0], [-0.5, 0.866, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]`). A
+  fresh component is at identity, so a new gear is built exactly as before.
+- **Rebuild of a turned gear** (`target/t9/turned.py`: create, `joint.drive` 30, `create` with
+  `gear_id` wider, `joint.list`, `joint.drive` 0; the last line is a fresh gear of the wider spec):
+
+  | Gear | Joint after rebuild | Rebuilt at 30 deg: centre of mass, bbox | Driven back to 0 = fresh gear |
+  |---|---|---|---|
+  | Spur, D bore 8 flat 1.5, backlash 0, no fillet, width 10 -> 20 | 30 deg, no errors | (0.0156, 0.0090, 10) (30 deg; fresh (0.018, 0)), x/y ±21.941, z 0..20 | (0.018, 0, 10), ±22, 23598.543 mm³ |
+  | Herringbone, hub 16 x 8, M3 set screw, kept, width 10 -> 14 | 30 deg | (-0.0074, -0.0043, 7.749) (210 deg, as fresh -0.0085 at 180 deg) | (-0.0085, 0, 7.749), 20625.597 mm³; rebuild 37.1 s |
+  | Spur, D bore, `axis: "X"`, `pos_x: 50`, width 10 -> 20 | 30 deg | (60, 0.0156, 0.0090), x 50..70, y/z ±21.941 | (60, 0.018, 0), ±22 |
+
+  Before the fix the rebuilt spur came out at 0 deg while the joint read 30 deg. Case
+  `edit-rebuild-turned` runs it on `gears/tests/turned-d-spur.sc` (made with
+  `target/t9/make-turned-d-spur.json` and `run --save`).
 - **Body names.** A body in a component reports its own name, `g1 Gear`, both in
   `inspect.measure {names_only: true}` (`name` and `definition`) and in a selection
   (`select.set {items: [{type: body, name: "g1 Gear"}]}`, then `selection.get`:

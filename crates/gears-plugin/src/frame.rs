@@ -31,6 +31,14 @@ impl Frame {
         Frame { origin, x, y, z }
     }
 
+    /// This frame carried by a placement's transform: column-major, `m[column][row]`, the
+    /// translation in the last column, as `component.list` gives an occurrence's transform.
+    pub fn transformed(&self, m: &[[f64; 4]; 4]) -> Frame {
+        let turn = |v: [f64; 3]| std::array::from_fn(|r| m[0][r] * v[0] + m[1][r] * v[1] + m[2][r] * v[2]);
+        let o = turn(self.origin);
+        Frame { origin: std::array::from_fn(|r| o[r] + m[3][r]), x: turn(self.x), y: turn(self.y), z: turn(self.z) }
+    }
+
     /// The world point at frame coordinates `local`.
     pub fn point(&self, local: [f64; 3]) -> [f64; 3] {
         let [a, b, c] = local;
@@ -53,6 +61,17 @@ mod tests {
             ];
             assert_eq!(cross, f.z, "{axis:?}");
         }
+    }
+
+    #[test]
+    fn transformed_turns_and_moves_the_frame() {
+        let f = Frame::new([30.0, 0.0, 5.0], Axis::Z);
+        // 90 degrees about +Z, then 1 along +Z
+        let m = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 1.0]];
+        let t = f.transformed(&m);
+        assert_eq!(t, Frame { origin: [0.0, 30.0, 6.0], x: [0.0, 1.0, 0.0], y: [-1.0, 0.0, 0.0], z: [0.0, 0.0, 1.0] });
+        let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        assert_eq!(f.transformed(&identity), f);
     }
 
     #[test]

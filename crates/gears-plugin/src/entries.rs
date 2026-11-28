@@ -1,6 +1,6 @@
 //! The plugin's entries, against any host.
 
-use crate::build::assembly::{begin_component, finish_component, remove_geometry};
+use crate::build::assembly::{begin_component, component_frame, finish_component, remove_geometry};
 use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
 use crate::frame::Frame;
@@ -95,7 +95,8 @@ fn create(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
 }
 
 /// Rebuilds gear `id` with `spec` inside its own component, where it stands: the component, its
-/// placement and the joint are kept, so `pos_*` and `axis` of the new params do not apply.
+/// placement and the joint are kept, so `pos_*` and `axis` of the new params do not apply. The
+/// gear is built in its component's frame, so a gear its joint has turned rebuilds turned.
 /// Returns the updated record.
 fn rebuild(
     host: &mut dyn Host,
@@ -105,7 +106,7 @@ fn rebuild(
     dims: &CylDims,
     preview: bool,
 ) -> Result<GearRecord, HostError> {
-    let frame = Frame::new(old.placement.origin, old.placement.axis);
+    let frame = component_frame(host, old)?;
     host.run("component.activate", json!({"component": old.component}))?;
     remove_geometry(host, old)?;
     let mut built = build_teeth(host, id, spec, &frame, preview)?;
@@ -479,6 +480,34 @@ mod tests {
         assert_eq!(after.placement, before.placement);
         assert_eq!((&after.component, &after.occurrence, &after.joint, &after.body), (&before.component, &before.occurrence, &before.joint, &before.body));
         assert!(after.features.contains(&"g1 Teeth".to_string()) && after.sketches.contains(&"g1 Profile".to_string()));
+    }
+
+    #[test]
+    fn rebuild_of_a_turned_gear_builds_in_its_component_frame() {
+        let mut host = FakeHost::default();
+        let params = json!({"pos_x": 30, "hub": true, "hub_diameter": 20, "hub_height": 8, "set_screw": "M3", "bore_type": "d"});
+        execute(&mut host, "create", &params).unwrap();
+        // the joint has turned the gear 90 degrees about its axis, through (30, 0, 0)
+        host.parts[0].transform =
+            Some([[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [30.0, -30.0, 0.0, 1.0]]);
+        host.calls.clear();
+        let mut rebuild = params.clone();
+        rebuild["gear_id"] = json!("g1");
+        rebuild["face_width"] = json!(12);
+        execute(&mut host, "create", &rebuild).unwrap();
+
+        let sketches = find(&host, "sketch.create");
+        let profile = sketches.iter().find(|p| p["name"] == "g1 Profile").unwrap();
+        assert_eq!(profile["plane"], json!({"origin": [30.0, 0.0, 0.0], "x_dir": [0.0, 1.0, 0.0], "y_dir": [-1.0, 0.0, 0.0]}));
+        let bore = sketches.iter().find(|p| p["name"] == "g1 Bore").unwrap();
+        assert_eq!(bore["plane"]["x_dir"], json!([0.0, 1.0, 0.0]));
+        let cylinders = find(&host, "solid.cylinder");
+        let hub = cylinders.iter().find(|p| p["name"] == "g1 Hub").unwrap();
+        assert_eq!((&hub["base"], &hub["axis"]), (&json!([30.0, 0.0, 12.0]), &json!([0.0, 0.0, 1.0])));
+        let screw = cylinders.iter().find(|p| p["name"] == "g1 Set Screw").unwrap();
+        assert_eq!((&screw["base"], &screw["axis"]), (&json!([30.0, 0.0, 16.0]), &json!([0.0, 1.0, 0.0])));
+        // the stored placement is still the one the gear was created at
+        assert_eq!(Store::load(&mut host).unwrap().gears["g1"].placement, Placement { origin: [30.0, 0.0, 0.0], axis: crate::frame::Axis::Z });
     }
 
     #[test]

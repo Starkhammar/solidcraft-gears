@@ -66,6 +66,8 @@ pub struct FakeHost {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FakeComponent {
     pub name: String,
+    /// Its placement's transform, column-major (`m[column][row]`); none leaves it out.
+    pub transform: Option<[[f64; 4]; 4]>,
     pub features: Vec<String>,
     pub sketches: Vec<String>,
 }
@@ -154,7 +156,16 @@ impl Host for FakeHost {
             }
             "component.list" => {
                 let parts: Vec<Value> =
-                    self.parts.iter().map(|p| json!({"name": p.name, "features": p.features, "sketches": p.sketches})).collect();
+                    self.parts
+                        .iter()
+                        .map(|p| {
+                            let mut occurrence = json!({"name": format!("{}:1", p.name)});
+                            if let Some(t) = p.transform {
+                                occurrence["transform"] = json!(t);
+                            }
+                            json!({"name": p.name, "features": p.features, "sketches": p.sketches, "occurrences": [occurrence]})
+                        })
+                        .collect();
                 json!({"components": parts})
             }
             "timeline.delete" => {
