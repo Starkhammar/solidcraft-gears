@@ -16,6 +16,8 @@ plugin reads, or that a test asserts, are listed; replies hold more.
 | `sketch.spline.fit_tolerance` | `points: [[x,y],...]`, `tolerance: 0.001` | `{"curve": "s1", "created": {"curves": ["s1"], ...}, "deviation": ..., "sketch": {"dof", "solved"}}` |
 | `sketch.arc.center_point` | `center`, `start`, `end` (counter-clockwise from start to end) | `{"created": {"curves": ["a1"], ...}, "sketch": {...}}` |
 | `sketch.line` | `points: [[x,y],...]` (a polyline: n points make n-1 lines) | `{"created": {"curves": ["l1", ...], ...}, "curves": [...], "sketch": {...}}` |
+| `sketch.circle.center` | `center: [x,y]`, `diameter` | `{"created": {"curves": ["c1"], "points": ["c1.center"], ...}, "curves": ["c1"], ...}` |
+| `sketch.polygon.circumscribed` | `center`, `diameter` (across flats), `sides: 6`, `angle` (direction of the first side's middle, deg from sketch x; default 90) | `"curves": ["l1".."l6"]`, `"support_circle": "c3"`; `created.curves` also lists the construction circles (`c3`, `c4`) |
 | `sketch.pattern.circular` | `entities: [ids]`, `center: [0,0]`, `count` (original included) | `{"pattern": "pat1", "center": "p4", "created": {"curves": [copies, e.g. "s2","a2","l2",...]}}` |
 | `sketch.finish` | `{}` | `{"profiles": 1, "sketch": 1}` |
 
@@ -36,6 +38,18 @@ All feature replies: `{"feature": 3, "name": "...", "bodies": [...], "created_bo
 | `solid.sweep` | `sketch`, `path_sketch`, `path: [line id]`, `twist: "<deg> deg"`, `operation: "new"`, `name`, `body_name` | **Positive `twist` turns the profile counter-clockwise seen from the path's end** (from +Z for a path along +Z): a 2 x 2 square at x 10..12 swept 10 mm up +Z with `twist: "90 deg"` ends at y 10..12, x -1..1 (bbox min [-1,-1,0], max [12.04,12.04,10]). `build_teeth` therefore passes `CylDims::twist_rad` unchanged. |
 | `solid.mirror` | `bodies: [name]`, `plane: {origin, normal}`, `combine: true`, `name` | With `combine: true` the copy joins its original, which keeps its name (`changed_bodies: [name]`, no new body). Without it the copy is `"<name> (2)"`. |
 | `solid.revolve` | `sketch`, `axis: {origin: [x,y,z], dir: [x,y,z]}`, `operation: "cut"`, `targets: [name]`, `name` | `axis` also takes a sketch line id, `{sketch, curve}`, `"x"`/`"y"` (sketch axes), `"X"`/`"Y"`/`"Z"` (world axes, through the origin) or a construction axis. Default angle 360 deg. All profiles of the sketch are revolved (two triangles cut both chamfers in one feature). |
+
+| `solid.cylinder` | `diameter`, `height`, `base` (centre of the bottom face), `axis: [x,y,z]`, `operation: "join"`/`"cut"`, `targets`, `name` | A cut along the gear's x axis through a hub (curved faces both sides) works; no "planar faces only" error. |
+| `solid.extrude` (cut) | `sketch`, `operation: "cut"`, `through_all: true`, `direction: "symmetric"`, `targets`, `name`; or `distance` with `direction: "symmetric"` (total thickness) | A sketch and a feature may share a name (`"g1 Bore"` for both). |
+
+### Centre features (Task 6)
+
+- A join or cut with `targets: [a, b]` works on each listed body it touches and keeps them apart:
+  preview herringbone with hub 16 x 6 and bore 8 gives 2 bodies, `g1 Gear` (z 0..5, 6719.381) and
+  `g1 Gear Upper` (z 5..16, with the hub, 7624.160); total 14343.541 = 13941.417 + pi*8^2*6 -
+  pi*4^2*16. The whole preview `eval` takes about 7 s.
+- Timings in `plugin test` (whole case): bore, D, hex or keyway on the default spur 600-1000 ms; hub,
+  set screw and nut trap 900 ms; 5 holes or 5 spokes on a 40-tooth gear about 2500 ms.
 
 ### Timing (default 20-tooth gear, module 2, width 10)
 

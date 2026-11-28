@@ -1,0 +1,6 @@
+{
+  "description": "spur-teeth gear (V0 = 12261.06) with a round bore of 8, no oversize: V0 - pi*4^2*10 = 11758.40.",
+  "entry": "create",
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "bore": "round", "bore_diameter": 8},
+  "expect": {"model": {"body_count": 1, "total": {"volume_mm3": 11758.40}}, "tolerance": 0.001}
+}

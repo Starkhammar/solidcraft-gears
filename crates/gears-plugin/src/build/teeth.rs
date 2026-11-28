@@ -96,7 +96,7 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
 }
 
 /// An explicit sketch plane.
-fn plane(origin: [f64; 3], x_dir: [f64; 3], y_dir: [f64; 3]) -> Value {
+pub(super) fn plane(origin: [f64; 3], x_dir: [f64; 3], y_dir: [f64; 3]) -> Value {
     json!({"origin": origin, "x_dir": x_dir, "y_dir": y_dir})
 }
 
@@ -106,7 +106,7 @@ fn axial_plane(frame: &Frame) -> Value {
 }
 
 /// The curve ids a sketch command reports in `created.curves`.
-fn created_curves(command: &str, reply: &Value) -> Result<Vec<Value>, HostError> {
+pub(super) fn created_curves(command: &str, reply: &Value) -> Result<Vec<Value>, HostError> {
     match reply["created"]["curves"].as_array() {
         Some(curves) if !curves.is_empty() => Ok(curves.clone()),
         _ => Err(HostError { kind: HostErrorKind::Other, message: format!("{command} reported no curves: {reply}") }),

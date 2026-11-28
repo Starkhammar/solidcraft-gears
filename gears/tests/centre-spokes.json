@@ -1,0 +1,6 @@
+{
+  "description": "40 teeth (module 2, backlash 0, no fillet), bore 8 (no oversize), 5 spokes 3 wide (max(3, 1.5 * module)), rim 3. The same gear without spokes measures 49325.211 (plugin test, this case without body_style). Pocket between r_in = 7 and r_out = 34.5, sides parallel to the spoke centre lines at 1.5 from them, spanning 72 deg: by Green's theorem over its two arcs and two lines (corners at (sqrt(r^2 - 1.5^2), 1.5) and the mirror image turned by 72 deg), area = 634.43930; 5 pockets * 634.43930 * 10 = 31721.965. 49325.211 - 31721.965 = 17603.246. Tolerance 1e-4 (1.8 mm3).",
+  "entry": "create",
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "teeth": 40, "bore": "round", "bore_diameter": 8, "body_style": "spokes", "body_count": 5, "rim_thickness": 3},
+  "expect": {"model": {"body_count": 1, "total": {"volume_mm3": 17603.246}}, "tolerance": 0.0001}
+}

@@ -31,7 +31,7 @@ pub struct FakeHost {
     pub calls: Vec<(String, Value)>,
     sketches: u64,
     features: u64,
-    /// Curves made in the current sketch, per id prefix (s, a, l).
+    /// Curves made in the current sketch, per id prefix (s, a, l, c).
     curves: std::collections::HashMap<&'static str, usize>,
 }
 
@@ -57,6 +57,8 @@ impl Host for FakeHost {
             }
             "sketch.spline.fit_tolerance" => self.new_curves("s", 1),
             "sketch.arc.center_point" => self.new_curves("a", 1),
+            "sketch.circle.center" => self.new_curves("c", 1),
+            "sketch.polygon.circumscribed" => self.new_curves("l", 6),
             "sketch.line" => {
                 let points = params["points"].as_array().map_or(2, Vec::len);
                 self.new_curves("l", points.saturating_sub(1).max(1))

@@ -10,8 +10,8 @@
     "commands": [
       "plugin.preview",
       "sketch.create", "sketch.spline.fit_tolerance", "sketch.arc.center_point", "sketch.line",
-      "sketch.pattern.circular", "sketch.finish",
-      "solid.extrude", "solid.sweep", "solid.mirror", "solid.revolve"
+      "sketch.circle.center", "sketch.polygon.circumscribed", "sketch.pattern.circular", "sketch.finish",
+      "solid.extrude", "solid.sweep", "solid.mirror", "solid.revolve", "solid.cylinder"
     ],
     "entries": [{
       "name": "create",
@@ -23,7 +23,22 @@
         "root_fillet": {"type": "boolean", "title": "Root fillet", "default": true},
         "tooth_chamfer": {"type": "number", "title": "Tooth chamfer", "default": 0, "minimum": 0, "unit": "mm"},
         "axis": {"type": "string", "title": "Axis", "enum": ["X", "Y", "Z"], "default": "Z"},
-        "pos_x": {"type": "number", "title": "Position X", "default": 0, "unit": "mm"}
+        "pos_x": {"type": "number", "title": "Position X", "default": 0, "unit": "mm"},
+        "teeth": {"type": "integer", "title": "Teeth", "default": 20, "minimum": 4, "maximum": 400},
+        "bore": {"type": "string", "title": "Bore", "enum": ["none", "round", "d", "hex"], "default": "none"},
+        "bore_diameter": {"type": "number", "title": "Bore size", "default": 0, "minimum": 0, "unit": "mm"},
+        "d_flat_depth": {"type": "number", "title": "D flat depth", "default": 0, "minimum": 0, "unit": "mm"},
+        "bore_oversize": {"type": "number", "title": "Bore oversize", "default": 0.2, "minimum": 0, "unit": "mm"},
+        "keyway_width": {"type": "number", "title": "Keyway width", "default": 0, "minimum": 0, "unit": "mm"},
+        "keyway_depth": {"type": "number", "title": "Keyway depth", "default": 0, "minimum": 0, "unit": "mm"},
+        "hub_diameter": {"type": "number", "title": "Hub diameter", "default": 0, "minimum": 0, "unit": "mm"},
+        "hub_height": {"type": "number", "title": "Hub height", "default": 0, "minimum": 0, "unit": "mm"},
+        "set_screw": {"type": "string", "title": "Set screw", "enum": ["none", "m3", "m4"], "default": "none"},
+        "nut_trap": {"type": "boolean", "title": "Nut trap", "default": false},
+        "body_style": {"type": "string", "title": "Body", "enum": ["solid", "spokes", "holes"], "default": "solid"},
+        "body_count": {"type": "integer", "title": "Spokes or holes", "default": 5, "minimum": 3, "maximum": 12},
+        "rim_thickness": {"type": "number", "title": "Rim thickness", "default": 0, "minimum": 0, "unit": "mm"},
+        "web_thickness": {"type": "number", "title": "Web thickness", "default": 0, "minimum": 0, "unit": "mm"}
       }},
       "slots": [{"kind": "ribbon", "name": "Model"}]
     }],
