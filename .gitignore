@@ -1,0 +1,5 @@
+target/
+gears/gears.wasm
+*.zip
+.superpowers/
+.claude/settings.local.json
