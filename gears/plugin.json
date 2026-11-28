@@ -6,6 +6,7 @@
   "capabilities": ["commands@0.2", "storage@0.1", "forms@0.1"],
   "runtime": {
     "module": "gears.wasm",
+    "ribbon_groups": [{"label": "Gears", "icon": "icons/gear.svg", "entries": ["create", "edit", "list"]}],
     "data_format": 1,
     "commands": [
       "plugin.preview",
