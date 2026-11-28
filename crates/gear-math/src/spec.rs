@@ -1,5 +1,6 @@
 //! Gear specification types and validation. Lengths in mm, angles in degrees.
 
+use crate::dims::cyl_dims;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -128,9 +129,7 @@ impl Default for GearSpec {
 }
 
 impl GearSpec {
-    /// Checks every rule that does not need the root circle.
-    /// Root-circle rules (bore_diameter, hub_diameter <= root, body_count,
-    /// rim_thickness) arrive with `dims::cyl_dims` in Task 3.
+    /// Checks every rule, including those that need the root circle.
     pub fn validate(&self) -> Result<(), SpecError> {
         if !(0.3..=20.0).contains(&self.module) {
             return err("module", "module must be between 0.3 and 20 mm");
@@ -153,14 +152,52 @@ impl GearSpec {
             }
         }
         self.validate_centre()?;
+        self.validate_root_circle()?;
         if !(self.print.tooth_chamfer >= 0.0 && self.print.tooth_chamfer < 0.4 * self.module) {
             return err("tooth_chamfer", "tooth chamfer must be at least 0 and below 0.4 module");
         }
         Ok(())
     }
 
+    fn bore_size(&self) -> f64 {
+        match self.centre.bore {
+            Bore::None => 0.0,
+            Bore::Round { d } | Bore::D { d, .. } => d,
+            Bore::Hex { across_flats } => across_flats,
+        }
+    }
+
+    /// Rules that compare the centre features with the root circle.
+    /// Assumes the module, teeth and shift ranges have already been checked.
+    fn validate_root_circle(&self) -> Result<(), SpecError> {
+        let c = &self.centre;
+        let root_r = cyl_dims(self).root_r;
+        let bore_size = self.bore_size();
+        if c.bore != Bore::None && bore_size + self.print.bore_oversize > 2.0 * root_r - 2.0 * self.module {
+            return err("bore_diameter", "bore must leave at least 1 module of material below the root circle");
+        }
+        if let Some((hub_d, _)) = c.hub {
+            if hub_d > 2.0 * root_r {
+                return err("hub_diameter", "hub diameter must not exceed the root diameter");
+            }
+        }
+        if let BodyStyle::Spokes { count } | BodyStyle::Holes { count } = c.body {
+            if !(3..=12).contains(&count) {
+                return err("body_count", "spoke or hole count must be between 3 and 12");
+            }
+            let inner_r = c.hub.map_or(bore_size / 2.0, |(hub_d, _)| hub_d / 2.0);
+            if root_r - c.rim_thickness < inner_r + 3.0 {
+                return err("rim_thickness", "rim must leave at least 3 mm between the rim and the hub or bore");
+            }
+        }
+        Ok(())
+    }
+
     fn validate_centre(&self) -> Result<(), SpecError> {
         let c = &self.centre;
+        if c.bore != Bore::None && !(self.bore_size() > 0.0) {
+            return err("bore_diameter", "bore size must be above 0");
+        }
         if let Bore::D { d, flat_depth } = c.bore {
             if !(flat_depth > 0.0 && flat_depth < d / 2.0) {
                 return err("d_flat_depth", "D flat depth must be above 0 and below half the bore diameter");
@@ -177,11 +214,7 @@ impl GearSpec {
                 return err("keyway_depth", "keyway depth must be above 0");
             }
         }
-        let bore_size = match c.bore {
-            Bore::None => 0.0,
-            Bore::Round { d } | Bore::D { d, .. } => d,
-            Bore::Hex { across_flats } => across_flats,
-        };
+        let bore_size = self.bore_size();
         if let Some((hub_d, hub_h)) = c.hub {
             if !(hub_d > bore_size + 2.0) {
                 return err("hub_diameter", "hub diameter must exceed the bore by more than 2 mm");
@@ -386,9 +419,15 @@ mod tests {
         ok(|s| s.print.tooth_chamfer = 0.79);
     }
 
+    #[test]
+    fn bore_size_must_be_positive() {
+        bad(|s| s.centre.bore = Bore::Round { d: 0.0 }, "bore_diameter");
+        bad(|s| s.centre.bore = Bore::D { d: -1.0, flat_depth: -0.5 }, "bore_diameter");
+        bad(|s| s.centre.bore = Bore::Hex { across_flats: 0.0 }, "bore_diameter");
+    }
+
     // Root-circle rules. Default gear: module 2, 20 teeth, root radius 17.5 mm.
     #[test]
-    #[ignore = "needs dims::cyl_dims (Task 3)"]
     fn bore_must_leave_a_module_below_root() {
         // root diameter 35; bore + oversize must be <= 35 - 2*2 = 31
         bad(|s| s.centre.bore = Bore::Round { d: 31.0 }, "bore_diameter");
@@ -396,23 +435,20 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs dims::cyl_dims (Task 3)"]
     fn hub_must_fit_root_circle() {
         bad(|s| s.centre.hub = Some((36.0, 5.0)), "hub_diameter");
         ok(|s| s.centre.hub = Some((35.0, 5.0)));
     }
 
     #[test]
-    #[ignore = "needs dims::cyl_dims (Task 3)"]
     fn body_count_range() {
         bad(|s| { s.centre.body = BodyStyle::Spokes { count: 2 }; s.centre.rim_thickness = 3.0 }, "body_count");
         bad(|s| { s.centre.body = BodyStyle::Holes { count: 13 }; s.centre.rim_thickness = 3.0 }, "body_count");
     }
 
     #[test]
-    #[ignore = "needs dims::cyl_dims (Task 3)"]
     fn rim_must_leave_room_for_hub() {
-        // root_r 17.5, hub radius 4: root_r - rim must exceed 7 -> rim < 10.5
+        // root_r 17.5, hub radius 4: root_r - rim must be at least 4 + 3 = 7 -> rim <= 10.5
         bad(|s| {
             s.centre.hub = Some((8.0, 5.0));
             s.centre.body = BodyStyle::Spokes { count: 5 };

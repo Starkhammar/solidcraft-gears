@@ -1,3 +1,4 @@
 //! Gear mathematics. Lengths in mm at the boundary, radians internally.
 
 pub mod spec;
+pub mod dims;
