@@ -97,6 +97,9 @@ pub struct SpecError {
     pub reason: String,
 }
 
+/// The largest tip diameter the plugin builds, in mm.
+pub const MAX_TIP_DIAMETER: f64 = 2000.0;
+
 fn err(field: &'static str, reason: impl Into<String>) -> Result<(), SpecError> {
     Err(SpecError { field, reason: reason.into() })
 }
@@ -151,6 +154,10 @@ impl GearSpec {
             if !(-0.6..=1.0).contains(&x) {
                 return err("profile_shift", "profile shift must be between -0.6 and 1.0");
             }
+        }
+        // Copies of the tooth stop closing into a profile at several metres (commands.md).
+        if 2.0 * cyl_dims(self).tip_r > MAX_TIP_DIAMETER {
+            return err("module", "the gear is larger than 2000 mm across");
         }
         self.validate_centre()?;
         self.validate_root_circle()?;
@@ -314,6 +321,18 @@ mod tests {
         bad(|s| s.teeth = 3, "teeth");
         bad(|s| s.teeth = 401, "teeth");
         ok(|s| s.teeth = 4);
+    }
+
+    #[test]
+    fn tip_diameter_at_most_2000_mm() {
+        let e = GearSpec { module: 20.0, teeth: 400, ..GearSpec::default() }.validate().unwrap_err();
+        assert_eq!(e.field, "module");
+        assert_eq!(e.reason, "the gear is larger than 2000 mm across");
+        // tip diameter 20 * (90 + 2) = 1840
+        ok(|s| {
+            s.module = 20.0;
+            s.teeth = 90;
+        });
     }
 
     #[test]

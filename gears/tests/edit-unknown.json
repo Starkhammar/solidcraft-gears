@@ -1,0 +1,7 @@
+{
+  "description": "one-spur.sc has no gear g9: a rebuild of it is refused, naming gear_id.",
+  "entry": "create",
+  "params": {"gear_id": "g9"},
+  "design": "one-spur.sc",
+  "expect": {"error": "invalid_input", "message": "gear_id"}
+}

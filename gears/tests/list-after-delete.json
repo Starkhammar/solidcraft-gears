@@ -1,0 +1,9 @@
+{
+  "description": "deleted-spur.sc is one-spur.sc with g1's body removed by a native delete (selection.delete of the body in a run script, saved with --save). list drops g1 and says so; a read entry does not save the change.",
+  "entry": "list",
+  "params": {},
+  "design": "deleted-spur.sc",
+  "expect": {
+    "reply": {"result": {"gears": [], "links": [], "dropped": ["g1"]}}
+  }
+}

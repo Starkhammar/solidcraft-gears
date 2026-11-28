@@ -1,0 +1,9 @@
+{
+  "description": "one-spur.sc holds g1 (the design create-default leaves). list reports it with its saved create params.",
+  "entry": "list",
+  "params": {},
+  "design": "one-spur.sc",
+  "expect": {
+    "reply": {"result": {"gears": [{"gear": "g1", "component": "Spur m2 z20", "body": "g1 Gear", "joint": "g1 Axis", "spec": {"teeth": 20, "module": 2}}], "links": [], "dropped": []}}
+  }
+}

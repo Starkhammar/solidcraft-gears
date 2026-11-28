@@ -210,7 +210,8 @@ no closed profiles`. A circle of diameter 8400 extrudes, so size alone is not th
 ends of copies meet to 2e-13 at r 199, 2.3e-12 at r 1975 and 4.5e-12 at r 2975 (`2975` closes),
 which points at an absolute tolerance for closing a profile of about 5e-12 mm. No sketch command
 welds near points in one call (`sketch.constraint.coincident` takes one pair). Gears up to a
-root radius of 2975 mm are verified to close.
+root radius of 2975 mm are verified to close. Since Task 9 `GearSpec::validate` refuses a tip
+diameter above 2000 mm (field `module`), well inside that.
 
 ### Rejected: one tooth body on a root cylinder
 
@@ -224,6 +225,64 @@ One closed tooth (root closed at root_r - 0.5 mm) on a `solid.cylinder` of the r
 | Helical: tooth `solid.sweep` (twist 1.96 deg) as a new body, pattern, `solid.combine` | combine 59945 ms | 60.1 s | |
 
 The union of the teeth with the cylinder is the cost.
+
+## Rebuild in place, body names and forms (Task 9)
+
+| Command | Parameters used | Reply |
+|---|---|---|
+| `component.activate` | `component: "<name>"` | `{"active": 1}` |
+| `timeline.delete` | `features: [names]` (features and sketches; ids or names) | `{"deleted": [4, 5, 6, 3]}`; a sketch takes its dependent features with it |
+| `inspect.measure` | `names_only: true` | `{"body_count": 1, "bodies": [{"name": "g1 Gear", "definition": "g1 Gear"}]}` |
+| `component.list` | `{}` (not compact) | `{"components": [{"name": "Spur m2 z20", "features": ["g1 Teeth", "g1 Bore"], "sketches": ["g1 Profile", "g1 Bore"], "bodies": [...], "occurrences": [{..., "transform": 4x4}], ...}]}` |
+
+- **The joint survives a rebuild.** On `one-spur.sc` (`run --in`): `component.activate` of `Spur m2 z20`,
+  `timeline.delete {features: ["g1 Teeth", "g1 Bore", "g1 Profile", "g1 Bore"]}` deleted all four
+  (ids 3-6) and the body; the component, its placement `Spur m2 z20:1` and the joint `g1 Axis` stayed
+  (`joint.list`: `errors: []`, occurrence 2 still has 1 dof). A new sketch and extrude made while the
+  component is active land in it, and the joint still resolves after `component.activate.parent`.
+  A name a sketch shares with its feature (`g1 Bore`) is listed twice; both go. So
+  `remove_geometry` deletes the record's features and sketches in one `timeline.delete`, after
+  one `component.list {}` to keep only the names still in the gear's component: `timeline.delete`
+  of a name that no longer exists would fail the run. Checked by hand: on `one-spur.sc`, the bore
+  cut deleted by hand (`timeline.delete {feature: 6}`), then `create` with `gear_id: "g1"`
+  rebuilt it (1 body, 12261.215 mm³ with no bore, joint 1 dof).
+- `plugin.run` of `create` with `gear_id: "g1", teeth: 30, hub: true, pos_x: 99` on `one-spur.sc`:
+  1 body (28234.521 mm³, bbox x -32..32, z 0..16, so at the stored placement, not at x 99), the
+  same component and joint (1 dof), storage still holds only g1 (`next_id` 2), features
+  `g1 Teeth`, `g1 Hub`, `g1 Bore`. 1626 ms. A kept herringbone rebuild with the default bore took
+  35464 ms (accepted: the union of the twisted halves, about 17 s, plus the bore cut through them).
+- **Known limit: a turned gear rebuilds un-turned.** Default spur with a D bore (8 mm, flat
+  1.5, backlash 0, no fillet): centre of mass at angle 0 deg about the axis (the D flat side);
+  `joint.drive {joint: "g1 Axis", value: 30}` turns it to 30 deg (bbox x -21.941..21.941). Then
+  `create` with `gear_id: "g1", face_width: 20` succeeds, the joint still resolves (no errors,
+  1 dof) and still reads 30 deg, and the occurrence transform is still the 30 deg turn, but the
+  new body's centre of mass is at **0 deg** again (bbox x -22..22, z 0..20). The features are made
+  in world coordinates while the component is turned, so in the component the new gear is turned
+  by -30 deg. `sketch.create` takes `frame: "component"`; not tried yet.
+- **Body names.** A body in a component reports its own name, `g1 Gear`, both in
+  `inspect.measure {names_only: true}` (`name` and `definition`) and in a selection
+  (`select.set {items: [{type: body, name: "g1 Gear"}]}`, then `selection.get`:
+  `{"kind": "body", "name": "g1 Gear", "type": "body"}`). A second placement of the component
+  (`occurrence.copy`) names its copy `g1 Gear (Spur m2 z20:2)`, with `definition: "g1 Gear"`, and
+  a selection of it reports that world name. `Store::reconcile` reads `definition` (and `name`);
+  `find_by_body` also takes `<body> (<component>:<n>)`.
+- **A native body delete** (`selection.delete {items: [{type: body, name: "g1 Gear"}]}`) leaves the
+  gear's features, sketches and storage in place and adds a feature to the root that removes the
+  body (`inspect.measure`: no bodies). `gears/tests/deleted-spur.sc` is `one-spur.sc` after that
+  step, saved with `run --save`.
+- **`forms.open` from a script fails the whole run.** In `plugin test` and in `plugin.run` from
+  `solidcraft-cli run`, an entry that calls `forms.open` fails with the typed error
+  `interactive_required` ("Gears: interactive_required: opening gears.create requires the app form;
+  call the entry with params instead"), **whatever the entry then returns**: returning `Ok`
+  regardless of the result, or an error naming the result, gave the same failure. plugins.md says
+  the import returns WIT `unsupported` to the guest; the guest cannot recover from it, and no
+  command tells a scripted run apart beforehand (`plugin.preview` only says preview or not).
+  A plugin case expects it as `"expect": {"error": "interactive_required"}` (`unsupported` does
+  not match). So a run calling `forms.open` outside the app fails as a whole: `edit` calls it
+  only for a picked gear (the dialog); `edit` with `gear_id` (a script) replies with the params
+  and never calls it (cases `edit-script`, `edit-pick-needs-app`).
+- A `read` entry (`list`) needs no slot; `plugin check` lists entries without fields as
+  `gears.list (command)`.
 
 ## Measurement (`inspect.measure`, `solidcraft-cli eval`)
 

@@ -1,0 +1,9 @@
+{
+  "description": "edit by gear_id (the scripted form) opens no form, since a run calling forms.open outside the app fails as a whole; it replies with g1's saved create params and gear_id.",
+  "entry": "edit",
+  "params": {"gear_id": "g1"},
+  "design": "one-spur.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1", "params": {"teeth": 20, "gear_id": "g1"}, "note": "call gears.create with these params and gear_id to change the gear"}}
+  }
+}

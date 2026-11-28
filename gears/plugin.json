@@ -12,7 +12,8 @@
       "sketch.create", "sketch.spline.fit_tolerance", "sketch.arc.center_point", "sketch.line",
       "sketch.circle.center", "sketch.polygon.circumscribed", "sketch.pattern.circular", "sketch.move", "sketch.finish",
       "solid.extrude", "solid.sweep", "solid.mirror", "solid.revolve", "solid.cylinder",
-      "component.create", "component.activate.parent", "occurrence.ground", "joint.as_built",
+      "component.create", "component.activate", "component.activate.parent", "occurrence.ground", "joint.as_built",
+      "timeline.delete", "component.list", "inspect.measure",
       "storage.get", "storage.set", "view.fit"
     ],
     "entries": [{
@@ -55,6 +56,16 @@
         "axis": {"type": "string", "title": "Axis", "default": "Z", "oneOf": [{"const": "X", "title": "X"}, {"const": "Y", "title": "Y"}, {"const": "Z", "title": "Z"}]}
       }},
       "slots": [{"kind": "ribbon", "name": "Model"}]
+    }, {
+      "name": "edit",
+      "effect": "edit",
+      "input_schema": {"type": "object", "additionalProperties": true, "properties": {
+        "gear": {"type": "array", "title": "Gear", "description": "The gear to edit", "maxItems": 1, "x-solidcraft-selection": {"version": 1, "accept": ["body"]}}
+      }}
+    }, {
+      "name": "list",
+      "effect": "read",
+      "input_schema": {"type": "object", "properties": {}}
     }],
     "limits": {"fuel": 5000000000, "memory_mib": 64, "deadline_ms": 5000, "host_calls": 256}
   }

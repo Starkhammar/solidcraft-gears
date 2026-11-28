@@ -1,0 +1,7 @@
+{
+  "description": "A picked edit opens the Create Gear form, which only works in the app: outside it SolidCraft fails the whole run with interactive_required. Scripts edit by gear_id (edit-script).",
+  "entry": "edit",
+  "params": {"gear": [{"type": "body", "name": "g1 Gear"}]},
+  "design": "one-spur.sc",
+  "expect": {"error": "interactive_required"}
+}

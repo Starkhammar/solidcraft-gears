@@ -1,0 +1,11 @@
+{
+  "description": "create with gear_id g1 rebuilds g1 in its component on its joint: face width 20, backlash 0, no fillet, no bore. Still one body, now twice as wide (2 x 12261.06).",
+  "entry": "create",
+  "params": {"gear_id": "g1", "face_width": 20, "backlash": 0, "root_fillet": false, "bore_type": "none"},
+  "design": "one-spur.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Spur m2 z20", "body": "g1 Gear", "joint": "g1 Axis"}},
+    "model": {"body_count": 1, "total": {"volume_mm3": 24522.11}, "bodies": [{"name": "g1 Gear", "bbox": {"min": [-22, -22, 0], "max": [22, 22, 20]}}]},
+    "tolerance": 0.01
+  }
+}

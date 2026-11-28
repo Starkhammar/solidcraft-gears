@@ -1,13 +1,13 @@
 //! The plugin's entries, against any host.
 
-use crate::build::assembly::{begin_component, finish_component};
+use crate::build::assembly::{begin_component, finish_component, remove_geometry};
 use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
 use crate::frame::Frame;
 use crate::host::{Host, HostError};
-use crate::params::parse_create;
+use crate::params::{parse_create, to_params};
 use crate::store::{GearRecord, Store};
-use gear_math::dims::cyl_dims;
+use gear_math::dims::{cyl_dims, CylDims};
 use gear_math::spec::{GearSpec, GearType, SpecError};
 use gear_math::warnings::warnings;
 use serde_json::{json, Value};
@@ -29,49 +29,55 @@ impl From<HostError> for EntryError {
 pub fn execute(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value, EntryError> {
     match entry {
         "create" => create(host, params),
+        "edit" => edit(host, params),
+        "list" => list(host),
         other => Err(EntryError::Invalid(SpecError { field: "entry", reason: format!("unknown entry {other}") })),
     }
 }
 
 /// Create Gear: builds the gear in its own component on a revolute joint and saves its
-/// specification in the design. The parameters are checked before any host call.
+/// specification in the design. With `gear_id` it rebuilds that gear in place instead. The
+/// parameters are checked before any host call.
 fn create(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let params = parse_create(params).map_err(EntryError::Invalid)?;
     let spec = &params.spec;
-    let placement = params.placement;
     let preview = host.is_preview()?;
     let mut store = Store::load(host)?;
-    let id = store.new_id();
-    let frame = Frame::new(placement.origin, placement.axis);
     let dims = cyl_dims(spec);
 
-    let (component, occurrence) = begin_component(host, &id, &component_name(spec, &id))?;
-    let mut built = build_teeth(host, &id, spec, &frame, preview)?;
-    build_centre(host, &id, spec, &dims, &frame, &mut built, preview)?;
-    let joint = finish_component(host, &id, &occurrence, &frame)?;
-
-    let record = GearRecord {
-        spec: spec.clone(),
-        placement,
-        component: component.clone(),
-        occurrence,
-        body: built.body.clone(),
-        joint: joint.clone(),
-        features: built.features,
-        sketches: built.sketches,
+    let (id, record) = match &params.gear_id {
+        None => {
+            let id = store.new_id();
+            let placement = params.placement.clone();
+            let frame = Frame::new(placement.origin, placement.axis);
+            let (component, occurrence) = begin_component(host, &id, &component_name(spec, &id))?;
+            let mut built = build_teeth(host, &id, spec, &frame, preview)?;
+            build_centre(host, &id, spec, &dims, &frame, &mut built, preview)?;
+            let joint = finish_component(host, &id, &occurrence, &frame)?;
+            let record = GearRecord {
+                spec: spec.clone(),
+                placement,
+                component,
+                occurrence,
+                body: built.body,
+                joint,
+                features: built.features,
+                sketches: built.sketches,
+            };
+            (id, record)
+        }
+        Some(id) => {
+            let Some(old) = store.gears.get(id) else {
+                return Err(unknown_gear_id(id));
+            };
+            (id.clone(), rebuild(host, id, old, spec, &dims, preview)?)
+        }
     };
-    store.gears.insert(id.clone(), record);
-    store.save(host)?;
-    // Also in a preview: the first preview drawn applies the run's last view command.
-    host.run("view.fit", json!({}))?;
-
-    let warnings: Vec<Value> =
-        warnings(spec, &dims).into_iter().map(|w| json!({"code": w.code, "message": w.message})).collect();
-    Ok(json!({
+    let reply = json!({
         "gear": id,
-        "component": component,
-        "body": built.body,
-        "joint": joint,
+        "component": record.component,
+        "body": record.body,
+        "joint": record.joint,
         "dims": {
             "pitch_diameter": 2.0 * dims.pitch_r,
             "tip_diameter": 2.0 * dims.tip_r,
@@ -79,8 +85,104 @@ fn create(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
             "base_diameter": 2.0 * dims.base_r,
             "profile_shift": dims.x,
         },
-        "warnings": warnings,
-    }))
+        "warnings": warnings(spec, &dims).into_iter().map(|w| json!({"code": w.code, "message": w.message})).collect::<Vec<_>>(),
+    });
+    store.gears.insert(id, record);
+    store.save(host)?;
+    // Also in a preview: the first preview drawn applies the run's last view command.
+    host.run("view.fit", json!({}))?;
+    Ok(reply)
+}
+
+/// Rebuilds gear `id` with `spec` inside its own component, where it stands: the component, its
+/// placement and the joint are kept, so `pos_*` and `axis` of the new params do not apply.
+/// Returns the updated record.
+fn rebuild(
+    host: &mut dyn Host,
+    id: &str,
+    old: &GearRecord,
+    spec: &GearSpec,
+    dims: &CylDims,
+    preview: bool,
+) -> Result<GearRecord, HostError> {
+    let frame = Frame::new(old.placement.origin, old.placement.axis);
+    host.run("component.activate", json!({"component": old.component}))?;
+    remove_geometry(host, old)?;
+    let mut built = build_teeth(host, id, spec, &frame, preview)?;
+    build_centre(host, id, spec, dims, &frame, &mut built, preview)?;
+    host.run("component.activate.parent", json!({}))?;
+    Ok(GearRecord {
+        spec: spec.clone(),
+        body: built.body,
+        features: built.features,
+        sketches: built.sketches,
+        ..old.clone()
+    })
+}
+
+fn unknown_gear_id(id: &str) -> EntryError {
+    EntryError::Invalid(SpecError { field: "gear_id", reason: format!("there is no gear {id} in this design") })
+}
+
+/// List Gears: every gear in the design with its parameters, after dropping the gears whose body
+/// is gone. A read entry: the dropped gears are reported, not saved.
+fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
+    let mut store = Store::load(host)?;
+    let dropped = store.reconcile(host)?;
+    let gears: Vec<Value> = store
+        .gears
+        .iter()
+        .map(|(id, r)| {
+            json!({
+                "gear": id,
+                "component": r.component,
+                "body": r.body,
+                "joint": r.joint,
+                "spec": to_params(&r.spec, &r.placement, None),
+            })
+        })
+        .collect();
+    let links: Vec<Value> = store.links.iter().map(|l| json!({"a": l.a, "b": l.b, "kind": l.kind})).collect();
+    Ok(json!({"gears": gears, "links": links, "dropped": dropped}))
+}
+
+const EDIT_NOTE: &str = "call gears.create with these params and gear_id to change the gear";
+
+/// Edit Gear. A picked gear body (the dialog) opens the Create Gear form with the gear's saved
+/// values and its id. `gear_id` (a script) replies with those params instead: SolidCraft fails a
+/// whole scripted run that calls `forms.open` (commands.md), so it is not called there.
+fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
+    let invalid = |field, reason: String| EntryError::Invalid(SpecError { field, reason });
+    let picks = params.get("gear").and_then(Value::as_array).filter(|p| !p.is_empty());
+    let gear_id = match params.get("gear_id") {
+        None => None,
+        Some(v) => Some(v.as_str().ok_or_else(|| invalid("gear_id", "gear_id must be text".into()))?),
+    };
+    let body = match (picks, gear_id) {
+        (Some(_), Some(_)) => return Err(invalid("gear", "pick a gear or give gear_id, not both".into())),
+        (None, None) => return Err(invalid("gear", "pick the gear to edit".into())),
+        (None, Some(_)) => None,
+        (Some(picks), None) => Some(
+            match picks.as_slice() {
+                [pick] if pick["type"] == "body" => pick["name"].as_str(),
+                _ => None,
+            }
+            .ok_or_else(|| invalid("gear", "pick one gear body".into()))?,
+        ),
+    };
+    let store = Store::load(host)?;
+    let id = match (body, gear_id) {
+        (Some(body), _) => store.find_by_body(body).ok_or_else(|| invalid("gear", format!("{body} was not made by Gears")))?,
+        (None, Some(id)) => store.gears.get_key_value(id).map(|(k, _)| k.as_str()).ok_or_else(|| unknown_gear_id(id))?,
+        (None, None) => unreachable!("refused above"),
+    };
+    let record = &store.gears[id];
+    let form = to_params(&record.spec, &record.placement, Some(id));
+    if body.is_none() {
+        return Ok(json!({"gear": id, "params": form, "note": EDIT_NOTE}));
+    }
+    host.open_form("create", form)?;
+    Ok(json!({"gear": id}))
 }
 
 /// "Spur m2 z20", "Helical m2 z20 β20", "Herringbone m2 z20 β20"; from the second gear on the id
@@ -104,7 +206,8 @@ mod tests {
     use super::*;
     use crate::frame::Axis;
     use crate::host::FakeHost;
-    use crate::params::{parse_create, Placement};
+    use crate::host::HostErrorKind;
+    use crate::params::Placement;
     use crate::store::Store;
     use serde_json::json;
 
@@ -240,6 +343,165 @@ mod tests {
             }
             assert!(host.calls.is_empty(), "{params}: {:?}", host.calls);
         }
+    }
+
+    fn invalid_field(result: Result<Value, EntryError>) -> SpecError {
+        match result {
+            Err(EntryError::Invalid(e)) => e,
+            other => panic!("expected invalid input, got {other:?}"),
+        }
+    }
+
+    fn body_pick(name: &str) -> Value {
+        json!({"gear": [{"type": "body", "name": name}]})
+    }
+
+    #[test]
+    fn list_reports_dropped() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "create", &json!({"type": "helical", "teeth": 31, "pos_x": 50})).unwrap();
+        host.bodies.retain(|b| b != "g1 Gear");
+        host.calls.clear();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        let record = Store::load(&mut host).unwrap().gears["g2"].clone();
+        assert_eq!(
+            reply,
+            json!({
+                "gears": [{"gear": "g2", "component": "Helical m2 z31 β20 (g2)", "body": "g2 Gear", "joint": "g2 Axis",
+                           "spec": to_params(&record.spec, &record.placement, None)}],
+                "links": [],
+                "dropped": ["g1"],
+            })
+        );
+        assert_eq!(reply["gears"][0]["spec"]["teeth"], 31);
+        // a read entry does not save
+        assert!(!commands(&host).contains(&"storage.set"));
+    }
+
+    #[test]
+    fn edit_unknown_body_is_refused() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        let e = invalid_field(execute(&mut host, "edit", &body_pick("Body1")));
+        assert_eq!((e.field, e.reason.as_str()), ("gear", "Body1 was not made by Gears"));
+        assert!(host.forms.is_empty());
+    }
+
+    #[test]
+    fn edit_needs_exactly_one_gear() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        assert_eq!(invalid_field(execute(&mut host, "edit", &json!({}))).field, "gear");
+        assert_eq!(invalid_field(execute(&mut host, "edit", &json!({"gear": []}))).field, "gear");
+        let both = json!({"gear": [{"type": "body", "name": "g1 Gear"}], "gear_id": "g1"});
+        assert_eq!(invalid_field(execute(&mut host, "edit", &both)).field, "gear");
+        assert_eq!(invalid_field(execute(&mut host, "edit", &json!({"gear": [{"type": "face", "body": "g1 Gear", "index": 2}]}))).field, "gear");
+        assert_eq!(invalid_field(execute(&mut host, "edit", &json!({"gear_id": "g9"}))).field, "gear_id");
+        assert!(host.forms.is_empty());
+    }
+
+    #[test]
+    fn edit_opens_create_form_with_saved_params_and_id() {
+        let mut host = FakeHost::default();
+        let params = json!({"teeth": 31, "hub": true, "pos_x": 30, "axis": "Y"});
+        execute(&mut host, "create", &params).unwrap();
+        let reply = execute(&mut host, "edit", &body_pick("g1 Gear")).unwrap();
+        let saved = parse_create(&params).unwrap();
+        assert_eq!(host.forms, [("create".to_string(), to_params(&saved.spec, &saved.placement, Some("g1")))]);
+        let form = &host.forms[0].1;
+        assert_eq!((form["gear_id"].as_str(), form["teeth"].as_u64(), form["pos_x"].as_f64()), (Some("g1"), Some(31), Some(30.0)));
+        assert_eq!(reply["gear"], "g1");
+        // the form's params read back as the saved gear
+        let back = parse_create(form).unwrap();
+        assert_eq!((back.spec, back.placement, back.gear_id.as_deref()), (saved.spec, saved.placement, Some("g1")));
+    }
+
+    #[test]
+    fn edit_by_gear_id_returns_params_without_a_form() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"teeth": 24})).unwrap();
+        // forms.open would fail the whole scripted run, so it must not be called
+        host.form_refusal = Some(HostError { kind: HostErrorKind::Other, message: "interactive_required".into() });
+        let reply = execute(&mut host, "edit", &json!({"gear_id": "g1"})).unwrap();
+        let record = Store::load(&mut host).unwrap().gears["g1"].clone();
+        assert_eq!(
+            reply,
+            json!({"gear": "g1", "params": to_params(&record.spec, &record.placement, Some("g1")),
+                   "note": "call gears.create with these params and gear_id to change the gear"})
+        );
+        assert_eq!(reply["params"]["teeth"], 24);
+        assert!(host.forms.is_empty());
+    }
+
+    #[test]
+    fn edit_pick_propagates_a_form_refusal() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        let refusal = HostError { kind: HostErrorKind::Other, message: "interactive_required".into() };
+        host.form_refusal = Some(refusal.clone());
+        assert_eq!(execute(&mut host, "edit", &body_pick("g1 Gear")), Err(EntryError::Host(refusal)));
+    }
+
+    #[test]
+    fn rebuild_keeps_joint_and_component_names() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"pos_x": 30})).unwrap();
+        let before = Store::load(&mut host).unwrap().gears["g1"].clone();
+        host.calls.clear();
+        let reply = execute(&mut host, "create", &json!({"gear_id": "g1", "face_width": 20, "teeth": 30, "pos_x": 99, "axis": "X"})).unwrap();
+
+        let order = commands(&host);
+        for absent in ["component.create", "occurrence.ground", "joint.as_built"] {
+            assert!(!order.contains(&absent), "{absent} in {order:?}");
+        }
+        assert_eq!(find(&host, "component.activate"), [&json!({"component": "Spur m2 z20"})]);
+        assert_eq!(find(&host, "timeline.delete"), [&json!({"features": ["g1 Teeth", "g1 Bore", "g1 Profile", "g1 Bore"]})]);
+        let at = |c: &str| order.iter().position(|o| *o == c).unwrap();
+        assert!(at("component.activate") < at("timeline.delete"));
+        assert!(at("timeline.delete") < at("sketch.create"));
+        let last_feature = order.iter().rposition(|c| c.starts_with("solid.")).unwrap();
+        assert!(last_feature < at("component.activate.parent"));
+        assert!(at("component.activate.parent") < at("storage.set"));
+        assert_eq!(*order.last().unwrap(), "view.fit");
+        // built where the gear stands, not at the new pos_x and axis
+        assert_eq!(find(&host, "sketch.create")[0]["plane"]["origin"], json!([30.0, 0.0, 0.0]));
+        assert_eq!(find(&host, "solid.extrude")[0]["distance"], 20.0);
+        assert!(host.calls.iter().all(|(_, p)| p.get("name").and_then(Value::as_str).is_none_or(|n| n.starts_with("g1 "))));
+
+        assert_eq!((&reply["gear"], &reply["component"], &reply["body"], &reply["joint"]), (&json!("g1"), &json!("Spur m2 z20"), &json!("g1 Gear"), &json!("g1 Axis")));
+        assert_eq!(reply["dims"]["pitch_diameter"], 60.0);
+        let store = Store::load(&mut host).unwrap();
+        assert_eq!(store.gears.len(), 1);
+        assert_eq!(store.next_id, 2);
+        let after = &store.gears["g1"];
+        assert_eq!((after.spec.face_width, after.spec.teeth), (20.0, 30));
+        assert_eq!(after.placement, before.placement);
+        assert_eq!((&after.component, &after.occurrence, &after.joint, &after.body), (&before.component, &before.occurrence, &before.joint, &before.body));
+        assert!(after.features.contains(&"g1 Teeth".to_string()) && after.sketches.contains(&"g1 Profile".to_string()));
+    }
+
+    #[test]
+    fn rebuild_after_a_feature_was_deleted_by_hand() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"hub": true})).unwrap();
+        host.parts[0].features.retain(|f| f != "g1 Hub");
+        host.calls.clear();
+        execute(&mut host, "create", &json!({"gear_id": "g1", "hub": true})).unwrap();
+        let deleted = &find(&host, "timeline.delete")[0]["features"];
+        assert!(!deleted.as_array().unwrap().contains(&json!("g1 Hub")), "{deleted}");
+        assert!(deleted.as_array().unwrap().contains(&json!("g1 Teeth")));
+        assert!(host.parts[0].features.contains(&"g1 Hub".to_string()));
+    }
+
+    #[test]
+    fn rebuild_unknown_id_is_refused() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        host.calls.clear();
+        let e = invalid_field(execute(&mut host, "create", &json!({"gear_id": "g9"})));
+        assert_eq!(e.field, "gear_id");
+        assert!(commands(&host).iter().all(|c| !c.starts_with("sketch.") && !c.starts_with("solid.") && !c.starts_with("component.") && *c != "storage.set"), "{:?}", host.calls);
     }
 
     #[test]

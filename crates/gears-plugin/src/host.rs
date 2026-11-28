@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 pub enum HostErrorKind {
     CommandFailed,
     InvalidInput,
+    /// The host does not offer this here (WIT `unsupported`).
+    Unsupported,
     Other,
 }
 
@@ -41,6 +43,17 @@ pub struct FakeHost {
     pub preview: bool,
     /// The plugin's main document in the design (`storage.get` / `storage.set`).
     pub document: Value,
+    /// The bodies in the design, as `inspect.measure {names_only}` names them: every
+    /// `body_name` a feature gave, until a test changes the list.
+    pub bodies: Vec<String>,
+    /// Every form requested with `open_form`: entry and params.
+    pub forms: Vec<(String, Value)>,
+    /// What `open_form` answers instead of opening the form, if set.
+    pub form_refusal: Option<HostError>,
+    /// The design's components with the names of their features and sketches
+    /// (`component.list`), and which one is active (none: the root).
+    pub parts: Vec<FakeComponent>,
+    pub active: Option<usize>,
     components: u64,
     sketches: u64,
     features: u64,
@@ -48,8 +61,24 @@ pub struct FakeHost {
     curves: std::collections::HashMap<&'static str, usize>,
 }
 
+/// A component of the fake design.
+#[cfg(test)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FakeComponent {
+    pub name: String,
+    pub features: Vec<String>,
+    pub sketches: Vec<String>,
+}
+
 #[cfg(test)]
 impl FakeHost {
+    /// Records a feature or sketch made in the active component.
+    fn made(&mut self, sketch: bool, params: &Value) {
+        let (Some(i), Some(name)) = (self.active, params["name"].as_str()) else { return };
+        let part = &mut self.parts[i];
+        if sketch { &mut part.sketches } else { &mut part.features }.push(name.to_string());
+    }
+
     /// A host whose runs are previews.
     pub fn previewing() -> FakeHost {
         FakeHost { preview: true, ..FakeHost::default() }
@@ -68,6 +97,7 @@ impl Host for FakeHost {
     fn run(&mut self, command: &str, params: Value) -> Result<Value, HostError> {
         let reply = match command {
             "sketch.create" => {
+                self.made(true, &params);
                 self.sketches += 1;
                 self.curves.clear();
                 json!({"sketch": self.sketches, "name": params["name"]})
@@ -102,6 +132,10 @@ impl Host for FakeHost {
                 json!({})
             }
             "component.create" => {
+                self.parts.push(FakeComponent { name: params["name"].as_str().unwrap_or_default().to_string(), ..FakeComponent::default() });
+                if params["activate"] == true {
+                    self.active = Some(self.parts.len() - 1);
+                }
                 self.components += 1;
                 let n = self.components * 2;
                 json!({"component": n, "occurrence": n + 1, "grounded": self.components == 1, "name": params["name"], "parent": 0})
@@ -110,7 +144,38 @@ impl Host for FakeHost {
                 self.features += 1;
                 json!({"joint": self.features, "name": params["name"]})
             }
+            "component.activate" => {
+                self.active = self.parts.iter().position(|p| params["component"] == p.name.as_str());
+                json!({"active": self.active.map_or(0, |i| i + 1)})
+            }
+            "component.activate.parent" => {
+                self.active = None;
+                json!({"active": 0})
+            }
+            "component.list" => {
+                let parts: Vec<Value> =
+                    self.parts.iter().map(|p| json!({"name": p.name, "features": p.features, "sketches": p.sketches})).collect();
+                json!({"components": parts})
+            }
+            "timeline.delete" => {
+                let names: Vec<&str> = params["features"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                for part in &mut self.parts {
+                    part.features.retain(|f| !names.contains(&f.as_str()));
+                    part.sketches.retain(|f| !names.contains(&f.as_str()));
+                }
+                json!({"deleted": names})
+            }
+            "inspect.measure" => {
+                let bodies: Vec<Value> = self.bodies.iter().map(|b| json!({"name": b, "definition": b})).collect();
+                json!({"body_count": bodies.len(), "bodies": bodies})
+            }
             c if c.starts_with("solid.") => {
+                if let Some(name) = params["body_name"].as_str() {
+                    if !self.bodies.iter().any(|b| b == name) {
+                        self.bodies.push(name.to_string());
+                    }
+                }
+                self.made(false, &params);
                 self.features += 1;
                 json!({"feature": self.features, "name": params["name"], "created_bodies": ["Body1"]})
             }
@@ -120,7 +185,11 @@ impl Host for FakeHost {
         Ok(reply)
     }
 
-    fn open_form(&mut self, _entry: &str, _params: Value) -> Result<(), HostError> {
+    fn open_form(&mut self, entry: &str, params: Value) -> Result<(), HostError> {
+        if let Some(refusal) = &self.form_refusal {
+            return Err(refusal.clone());
+        }
+        self.forms.push((entry.to_string(), params));
         Ok(())
     }
 }

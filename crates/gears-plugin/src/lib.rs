@@ -29,6 +29,7 @@ mod wasm {
                 kind: HostErrorKind::InvalidInput,
                 message: format!("{}: {}", f.field, f.reason),
             },
+            PluginError::Unsupported(reason) => HostError { kind: HostErrorKind::Unsupported, message: reason },
             other => HostError {
                 kind: HostErrorKind::Other,
                 message: format!("{other:?}"),
@@ -46,6 +47,7 @@ mod wasm {
                 field: String::new(),
                 reason: error.message,
             }),
+            HostErrorKind::Unsupported => PluginError::Unsupported(error.message),
             HostErrorKind::Other => PluginError::Trap(error.message),
         }
     }
