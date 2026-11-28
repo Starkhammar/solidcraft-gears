@@ -1,17 +1,51 @@
 //! Gears: a SolidCraft command plugin.
 
+pub mod build;
+pub mod frame;
 pub mod host;
 
-use host::{Host, HostError};
+use build::teeth::build_teeth;
+use frame::{Axis, Frame};
+use gear_math::spec::{GearSpec, GearType, Print};
+use host::{Host, HostError, HostErrorKind};
 use serde_json::{json, Value};
 
-/// Runs the entry `create` against any host: one cylinder, so the plugin can be checked end to end.
-pub fn create(host: &mut impl Host) -> Result<Value, HostError> {
-    host.run(
-        "solid.cylinder",
-        json!({"radius": 10, "height": 5, "operation": "new"}),
-    )?;
-    Ok(json!({"ok": true}))
+/// Runs the entry `create` against any host. Temporary: builds the default gear's teeth with the
+/// few settings the plugin cases vary, read straight from `params`.
+pub fn create(host: &mut dyn Host, params: &Value) -> Result<Value, HostError> {
+    let gear_type = match params["type"].as_str().unwrap_or("spur") {
+        "spur" => GearType::Spur,
+        "helical" => GearType::Helical,
+        "herringbone" => GearType::Herringbone,
+        other => return Err(invalid(format!("type: unknown gear type {other}"))),
+    };
+    let number = |key: &str, default: f64| params[key].as_f64().unwrap_or(default);
+    let base = GearSpec::default();
+    let spec = GearSpec {
+        gear_type,
+        helix_angle_deg: number("helix_angle", base.helix_angle_deg),
+        print: Print {
+            backlash: number("backlash", base.print.backlash),
+            tooth_chamfer: number("tooth_chamfer", base.print.tooth_chamfer),
+            root_fillet: params["root_fillet"].as_bool().unwrap_or(base.print.root_fillet),
+            ..base.print.clone()
+        },
+        ..base
+    };
+    let axis = match params["axis"].as_str().unwrap_or("Z") {
+        "X" => Axis::X,
+        "Y" => Axis::Y,
+        "Z" => Axis::Z,
+        other => return Err(invalid(format!("axis: unknown axis {other}"))),
+    };
+    spec.validate().map_err(|e| invalid(format!("{}: {}", e.field, e.reason)))?;
+    let frame = Frame::new([number("pos_x", 0.0), 0.0, 0.0], axis);
+    let built = build_teeth(host, "g1", &spec, &frame)?;
+    Ok(json!({"body": built.body}))
+}
+
+fn invalid(message: String) -> HostError {
+    HostError { kind: HostErrorKind::InvalidInput, message }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -82,10 +116,13 @@ mod wasm {
     struct Plugin;
 
     impl Guest for Plugin {
-        fn execute(entry: String, _params: String) -> Result<String, PluginError> {
+        fn execute(entry: String, params: String) -> Result<String, PluginError> {
             let mut host = WasmHost;
+            let params: Value = serde_json::from_str(&params).map_err(|e| {
+                PluginError::InvalidInput(FieldFailure { field: "params".into(), reason: e.to_string() })
+            })?;
             match entry.as_str() {
-                "create" => super::create(&mut host)
+                "create" => super::create(&mut host, &params)
                     .map(|v| v.to_string())
                     .map_err(to_plugin_error),
                 other => Err(PluginError::InvalidInput(FieldFailure {

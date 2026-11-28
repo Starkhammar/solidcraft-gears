@@ -1,0 +1,8 @@
+{
+  "entry": "create",
+  "params": {"type": "helical", "helix_angle": 20, "backlash": 0, "root_fillet": false},
+  "expect": {
+    "model": {"body_count": 1, "total": {"volume_mm3": 13941.22}},
+    "tolerance": 0.001
+  }
+}

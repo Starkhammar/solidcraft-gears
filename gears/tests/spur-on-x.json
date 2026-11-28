@@ -1,0 +1,12 @@
+{
+  "entry": "create",
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "axis": "X", "pos_x": 50},
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 12261.06},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [50, -22, -22], "max": [60, 22, 22]}}]
+    },
+    "tolerance": 0.001
+  }
+}

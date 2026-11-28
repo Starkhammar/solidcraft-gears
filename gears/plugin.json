@@ -7,11 +7,24 @@
   "runtime": {
     "module": "gears.wasm",
     "data_format": 1,
-    "commands": ["solid.cylinder", "plugin.preview"],
+    "commands": [
+      "plugin.preview",
+      "sketch.create", "sketch.spline.fit_tolerance", "sketch.arc.center_point", "sketch.line",
+      "sketch.pattern.circular", "sketch.finish",
+      "solid.extrude", "solid.sweep", "solid.mirror", "solid.revolve"
+    ],
     "entries": [{
       "name": "create",
       "effect": "edit",
-      "input_schema": {"type": "object", "properties": {}},
+      "input_schema": {"type": "object", "properties": {
+        "type": {"type": "string", "title": "Type", "enum": ["spur", "helical", "herringbone"], "default": "spur"},
+        "helix_angle": {"type": "number", "title": "Helix angle", "default": 20, "minimum": 0, "maximum": 45, "unit": "deg"},
+        "backlash": {"type": "number", "title": "Backlash", "default": 0.1, "minimum": 0, "unit": "mm"},
+        "root_fillet": {"type": "boolean", "title": "Root fillet", "default": true},
+        "tooth_chamfer": {"type": "number", "title": "Tooth chamfer", "default": 0, "minimum": 0, "unit": "mm"},
+        "axis": {"type": "string", "title": "Axis", "enum": ["X", "Y", "Z"], "default": "Z"},
+        "pos_x": {"type": "number", "title": "Position X", "default": 0, "unit": "mm"}
+      }},
       "slots": [{"kind": "ribbon", "name": "Model"}]
     }],
     "limits": {"fuel": 5000000000, "memory_mib": 64, "deadline_ms": 5000, "host_calls": 256}

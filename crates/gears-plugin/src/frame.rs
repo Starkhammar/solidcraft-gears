@@ -1,0 +1,61 @@
+//! Where a gear sits: an origin and a right-handed set of axes, z along the gear axis.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub origin: [f64; 3],
+    pub x: [f64; 3],
+    pub y: [f64; 3],
+    pub z: [f64; 3],
+}
+
+impl Frame {
+    /// A frame at `origin` whose z is `axis`. Z: x = +X, y = +Y; X: x = +Y, y = +Z; Y: x = +Z, y = +X.
+    pub fn new(origin: [f64; 3], axis: Axis) -> Frame {
+        const X: [f64; 3] = [1.0, 0.0, 0.0];
+        const Y: [f64; 3] = [0.0, 1.0, 0.0];
+        const Z: [f64; 3] = [0.0, 0.0, 1.0];
+        let (x, y, z) = match axis {
+            Axis::Z => (X, Y, Z),
+            Axis::X => (Y, Z, X),
+            Axis::Y => (Z, X, Y),
+        };
+        Frame { origin, x, y, z }
+    }
+
+    /// The world point at frame coordinates `local`.
+    pub fn point(&self, local: [f64; 3]) -> [f64; 3] {
+        let [a, b, c] = local;
+        std::array::from_fn(|i| self.origin[i] + a * self.x[i] + b * self.y[i] + c * self.z[i])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn axes_are_right_handed() {
+        for axis in [Axis::X, Axis::Y, Axis::Z] {
+            let f = Frame::new([0.0; 3], axis);
+            let cross = [
+                f.x[1] * f.y[2] - f.x[2] * f.y[1],
+                f.x[2] * f.y[0] - f.x[0] * f.y[2],
+                f.x[0] * f.y[1] - f.x[1] * f.y[0],
+            ];
+            assert_eq!(cross, f.z, "{axis:?}");
+        }
+    }
+
+    #[test]
+    fn point_maps_local_to_world() {
+        let f = Frame::new([50.0, 1.0, 2.0], Axis::X);
+        assert_eq!(f.point([1.0, 2.0, 3.0]), [53.0, 2.0, 4.0]);
+    }
+}

@@ -1,0 +1,310 @@
+//! The toothed body: the tooth outline sketched once, patterned round the axis, then extruded
+//! (spur) or swept with a twist (helical; herringbone mirrors a half-width sweep).
+
+use crate::frame::Frame;
+use crate::host::{Host, HostError, HostErrorKind};
+use gear_math::dims::cyl_dims;
+use gear_math::outline::{tooth_segments, Seg};
+use gear_math::spec::{GearSpec, GearType};
+use serde_json::{json, Value};
+
+/// How closely a fitted spline follows its points, in mm.
+const SPLINE_TOLERANCE: f64 = 0.001;
+/// How far the chamfer's cutting triangle reaches past the gear, so no face of it lies on the
+/// gear's own faces, in mm.
+const CHAMFER_OVERREACH: f64 = 1.0;
+
+/// What a build step made, by name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Built {
+    pub body: String,
+    pub features: Vec<String>,
+    pub sketches: Vec<String>,
+}
+
+/// Builds the toothed body of `spec` in `frame`, naming everything `<id> <role>`.
+/// The number of SolidCraft commands does not depend on the tooth count: one tooth is drawn and
+/// patterned in the sketch. Assumes `spec` is valid.
+pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame) -> Result<Built, HostError> {
+    let d = cyl_dims(spec);
+    let profile = format!("{id} Profile");
+    let teeth_feature = format!("{id} Teeth");
+    let body = format!("{id} Gear");
+    let mut built = Built { body: body.clone(), features: vec![teeth_feature.clone()], sketches: vec![profile.clone()] };
+
+    host.run("sketch.create", json!({"plane": plane(frame.origin, frame.x, frame.y), "name": profile}))?;
+    let mut entities = Vec::new();
+    for seg in tooth_segments(&d, spec.teeth, spec.print.root_fillet) {
+        let (command, params) = match seg {
+            Seg::Spline { points } => ("sketch.spline.fit_tolerance", json!({"points": points, "tolerance": SPLINE_TOLERANCE})),
+            Seg::Arc { centre, from, to } => ("sketch.arc.center_point", json!({"center": centre, "start": from, "end": to})),
+            Seg::Line { from, to } => ("sketch.line", json!({"points": [from, to]})),
+        };
+        entities.extend(created_curves(command, &host.run(command, params)?)?);
+    }
+    host.run("sketch.pattern.circular", json!({"entities": entities, "center": [0.0, 0.0], "count": spec.teeth}))?;
+    host.run("sketch.finish", json!({}))?;
+
+    let width = spec.face_width;
+    let twist_deg = d.twist_rad.to_degrees();
+    match spec.gear_type {
+        GearType::Spur => {
+            host.run(
+                "solid.extrude",
+                json!({"sketch": profile, "distance": width, "operation": "new", "name": teeth_feature, "body_name": body}),
+            )?;
+        }
+        GearType::Helical => {
+            sweep(host, id, frame, &mut built, width, twist_deg)?;
+        }
+        GearType::Herringbone => {
+            sweep(host, id, frame, &mut built, width / 2.0, twist_deg / 2.0)?;
+            let mirror = format!("{id} Mirror");
+            host.run(
+                "solid.mirror",
+                json!({
+                    "bodies": [body],
+                    "plane": {"origin": frame.point([0.0, 0.0, width / 2.0]), "normal": frame.z},
+                    "combine": true,
+                    "name": mirror,
+                }),
+            )?;
+            built.features.push(mirror);
+        }
+    }
+
+    if spec.print.tooth_chamfer > 0.0 {
+        chamfer(host, id, frame, &mut built, d.tip_r, width, spec.print.tooth_chamfer)?;
+    }
+    Ok(built)
+}
+
+/// An explicit sketch plane.
+fn plane(origin: [f64; 3], x_dir: [f64; 3], y_dir: [f64; 3]) -> Value {
+    json!({"origin": origin, "x_dir": x_dir, "y_dir": y_dir})
+}
+
+/// The plane through the gear axis: sketch x along `frame.x` (radial), y along `frame.z` (axial).
+fn axial_plane(frame: &Frame) -> Value {
+    plane(frame.origin, frame.x, frame.z)
+}
+
+/// The curve ids a sketch command reports in `created.curves`.
+fn created_curves(command: &str, reply: &Value) -> Result<Vec<Value>, HostError> {
+    match reply["created"]["curves"].as_array() {
+        Some(curves) if !curves.is_empty() => Ok(curves.clone()),
+        _ => Err(HostError { kind: HostErrorKind::Other, message: format!("{command} reported no curves: {reply}") }),
+    }
+}
+
+/// Sweeps the profile along the axis for `length`, turning it `twist_deg` (counter-clockwise seen
+/// from +axis when positive, as `solid.sweep` turns it).
+fn sweep(host: &mut dyn Host, id: &str, frame: &Frame, built: &mut Built, length: f64, twist_deg: f64) -> Result<(), HostError> {
+    let path = format!("{id} Path");
+    host.run("sketch.create", json!({"plane": axial_plane(frame), "name": path}))?;
+    let line = created_curves("sketch.line", &host.run("sketch.line", json!({"points": [[0.0, 0.0], [0.0, length]]}))?)?;
+    host.run("sketch.finish", json!({}))?;
+    host.run(
+        "solid.sweep",
+        json!({
+            "sketch": built.sketches[0],
+            "path_sketch": path,
+            "path": line,
+            "twist": format!("{twist_deg:.6} deg"),
+            "operation": "new",
+            "name": built.features[0],
+            "body_name": built.body,
+        }),
+    )?;
+    built.sketches.push(path);
+    Ok(())
+}
+
+/// Cuts a 45-degree chamfer of `size` off the tips at both ends: a triangle at each end of the
+/// axial plane, revolved about the gear axis. Its long side passes through (tip_r - size, end)
+/// and (tip_r, end +- size) and reaches past the gear on the other two sides.
+fn chamfer(
+    host: &mut dyn Host,
+    id: &str,
+    frame: &Frame,
+    built: &mut Built,
+    tip_r: f64,
+    width: f64,
+    size: f64,
+) -> Result<(), HostError> {
+    let sketch = format!("{id} Chamfer Profile");
+    let feature = format!("{id} Chamfer");
+    let e = CHAMFER_OVERREACH;
+    let (inner, outer) = (tip_r - size - e, tip_r + e);
+    host.run("sketch.create", json!({"plane": axial_plane(frame), "name": sketch}))?;
+    for (end, out) in [(0.0, -1.0), (width, 1.0)] {
+        let triangle = [[inner, end + out * e], [outer, end + out * e], [outer, end - out * (size + e)], [inner, end + out * e]];
+        host.run("sketch.line", json!({"points": triangle}))?;
+    }
+    host.run("sketch.finish", json!({}))?;
+    host.run(
+        "solid.revolve",
+        json!({
+            "sketch": sketch,
+            "axis": {"origin": frame.origin, "dir": frame.z},
+            "operation": "cut",
+            "targets": [built.body],
+            "name": feature,
+        }),
+    )?;
+    built.sketches.push(sketch);
+    built.features.push(feature);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::Axis;
+    use crate::host::FakeHost;
+    use gear_math::spec::GearType;
+    use serde_json::Value;
+
+    fn run(spec: &GearSpec, frame: &Frame) -> (Built, Vec<(String, Value)>) {
+        let mut host = FakeHost::default();
+        let built = build_teeth(&mut host, "g1", spec, frame).unwrap();
+        (built, host.calls)
+    }
+
+    fn origin_z() -> Frame {
+        Frame::new([0.0, 0.0, 0.0], Axis::Z)
+    }
+
+    fn find<'a>(calls: &'a [(String, Value)], command: &str) -> Vec<&'a Value> {
+        calls.iter().filter(|(c, _)| c == command).map(|(_, p)| p).collect()
+    }
+
+    fn of_type(gear_type: GearType) -> GearSpec {
+        GearSpec { gear_type, ..GearSpec::default() }
+    }
+
+    #[test]
+    fn spur_uses_extrude_not_sweep() {
+        let (built, calls) = run(&GearSpec::default(), &origin_z());
+        assert!(find(&calls, "solid.sweep").is_empty());
+        let extrude = find(&calls, "solid.extrude");
+        assert_eq!(extrude.len(), 1);
+        assert_eq!(extrude[0]["sketch"], "g1 Profile");
+        assert_eq!(extrude[0]["distance"], 10.0);
+        assert_eq!(extrude[0]["operation"], "new");
+        assert_eq!(extrude[0]["name"], "g1 Teeth");
+        assert_eq!(extrude[0]["body_name"], "g1 Gear");
+        assert_eq!(built.body, "g1 Gear");
+        assert_eq!(built.features, vec!["g1 Teeth"]);
+        assert_eq!(built.sketches, vec!["g1 Profile"]);
+    }
+
+    #[test]
+    fn profile_is_one_tooth_patterned_by_tooth_count() {
+        let (_, calls) = run(&GearSpec::default(), &origin_z());
+        let pattern = find(&calls, "sketch.pattern.circular");
+        assert_eq!(pattern.len(), 1);
+        assert_eq!(pattern[0]["count"], 20);
+        assert_eq!(pattern[0]["center"], serde_json::json!([0.0, 0.0]));
+        let drawn = find(&calls, "sketch.spline.fit_tolerance").len()
+            + find(&calls, "sketch.arc.center_point").len()
+            + find(&calls, "sketch.line").len();
+        assert_eq!(pattern[0]["entities"].as_array().unwrap().len(), drawn);
+    }
+
+    #[test]
+    fn helical_sweeps_with_twist() {
+        let (built, calls) = run(&of_type(GearType::Helical), &origin_z());
+        assert!(find(&calls, "solid.extrude").is_empty());
+        let path = &find(&calls, "sketch.create")[1];
+        assert_eq!(path["name"], "g1 Path");
+        assert_eq!(path["plane"]["x_dir"], serde_json::json!([1.0, 0.0, 0.0]));
+        assert_eq!(path["plane"]["y_dir"], serde_json::json!([0.0, 0.0, 1.0]));
+        let line = find(&calls, "sketch.line");
+        assert_eq!(line.last().unwrap()["points"], serde_json::json!([[0.0, 0.0], [0.0, 10.0]]));
+        let sweep = find(&calls, "solid.sweep");
+        assert_eq!(sweep.len(), 1);
+        assert_eq!(sweep[0]["twist"], "9.798155 deg");
+        assert_eq!(sweep[0]["sketch"], "g1 Profile");
+        assert_eq!(sweep[0]["path_sketch"], "g1 Path");
+        assert_eq!(sweep[0]["path"], serde_json::json!(["l1"]));
+        assert_eq!(sweep[0]["operation"], "new");
+        assert_eq!(built.body, "g1 Gear");
+        assert_eq!(built.sketches, vec!["g1 Profile", "g1 Path"]);
+    }
+
+    #[test]
+    fn left_hand_twists_the_other_way() {
+        let spec = GearSpec { hand: gear_math::spec::Hand::Left, ..of_type(GearType::Helical) };
+        let (_, calls) = run(&spec, &origin_z());
+        assert_eq!(find(&calls, "solid.sweep")[0]["twist"], "-9.798155 deg");
+    }
+
+    #[test]
+    fn herringbone_mirrors_half() {
+        let (built, calls) = run(&of_type(GearType::Herringbone), &origin_z());
+        let sweep = find(&calls, "solid.sweep");
+        assert_eq!(sweep[0]["twist"], "4.899078 deg");
+        let line = find(&calls, "sketch.line");
+        assert_eq!(line.last().unwrap()["points"], serde_json::json!([[0.0, 0.0], [0.0, 5.0]]));
+        let mirror = find(&calls, "solid.mirror");
+        assert_eq!(mirror.len(), 1);
+        assert_eq!(mirror[0]["combine"], true);
+        assert_eq!(mirror[0]["bodies"], serde_json::json!(["g1 Gear"]));
+        assert_eq!(mirror[0]["plane"]["origin"], serde_json::json!([0.0, 0.0, 5.0]));
+        assert_eq!(mirror[0]["plane"]["normal"], serde_json::json!([0.0, 0.0, 1.0]));
+        assert_eq!(mirror[0]["name"], "g1 Mirror");
+        assert_eq!(built.features, vec!["g1 Teeth", "g1 Mirror"]);
+    }
+
+    /// The calls are a fixed number plus one per segment of one tooth. 12 teeth have their root
+    /// circle below the base circle, so each tooth has two radial lines more than at 200 teeth
+    /// (Task 4's outline); from 42 teeth on the tooth shape, and so the count, is the same.
+    #[test]
+    fn command_count_is_independent_of_teeth() {
+        for gear_type in [GearType::Spur, GearType::Helical, GearType::Herringbone] {
+            let spec = |teeth| GearSpec { teeth, ..of_type(gear_type.clone()) };
+            let count = |teeth| run(&spec(teeth), &origin_z()).1.len();
+            let segments = |teeth| {
+                let s = spec(teeth);
+                tooth_segments(&cyl_dims(&s), teeth, s.print.root_fillet).len()
+            };
+            assert_eq!(count(12) - segments(12), count(200) - segments(200), "{gear_type:?}");
+            assert_eq!(count(50), count(200), "{gear_type:?}");
+            assert!(segments(12) <= 8, "{gear_type:?}");
+        }
+    }
+
+    #[test]
+    fn frame_x_axis_plane() {
+        let (_, calls) = run(&GearSpec::default(), &Frame::new([50.0, 0.0, 0.0], Axis::X));
+        let profile = &find(&calls, "sketch.create")[0];
+        assert_eq!(profile["name"], "g1 Profile");
+        assert_eq!(profile["plane"]["origin"], serde_json::json!([50.0, 0.0, 0.0]));
+        assert_eq!(profile["plane"]["x_dir"], serde_json::json!([0.0, 1.0, 0.0]));
+        assert_eq!(profile["plane"]["y_dir"], serde_json::json!([0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn chamfer_cuts_a_revolve_about_the_axis() {
+        let mut spec = GearSpec::default();
+        spec.print.tooth_chamfer = 0.5;
+        let frame = Frame::new([50.0, 0.0, 0.0], Axis::X);
+        let (built, calls) = run(&spec, &frame);
+        let revolve = find(&calls, "solid.revolve");
+        assert_eq!(revolve.len(), 1);
+        assert_eq!(revolve[0]["operation"], "cut");
+        assert_eq!(revolve[0]["targets"], serde_json::json!(["g1 Gear"]));
+        assert_eq!(revolve[0]["axis"]["origin"], serde_json::json!([50.0, 0.0, 0.0]));
+        assert_eq!(revolve[0]["axis"]["dir"], serde_json::json!([1.0, 0.0, 0.0]));
+        assert_eq!(revolve[0]["name"], "g1 Chamfer");
+        assert_eq!(built.features, vec!["g1 Teeth", "g1 Chamfer"]);
+        assert_eq!(built.sketches, vec!["g1 Profile", "g1 Chamfer Profile"]);
+    }
+
+    #[test]
+    fn no_chamfer_by_default() {
+        let (_, calls) = run(&GearSpec::default(), &origin_z());
+        assert!(find(&calls, "solid.revolve").is_empty());
+    }
+}
