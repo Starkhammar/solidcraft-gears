@@ -1,6 +1,6 @@
 {
   "entry": "create",
-  "params": {"type": "spur", "backlash": 0, "root_fillet": false},
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_type": "none", "profile_shift_mode": "none"},
   "expect": {
     "reply": {"result": {"body": "g1 Gear"}},
     "model": {

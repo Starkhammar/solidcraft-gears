@@ -1,6 +1,6 @@
 //! The plugin's view of SolidCraft, so the logic can be tested without a host.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostErrorKind {
@@ -18,8 +18,15 @@ pub struct HostError {
 pub trait Host {
     /// Runs a SolidCraft command and returns its reply.
     fn run(&mut self, command: &str, params: Value) -> Result<Value, HostError>;
-    /// True when the run is a preview whose result is discarded.
-    fn is_preview(&mut self) -> bool;
+    /// True when the run is a preview whose result is discarded (`plugin.preview`). A failure of
+    /// that command is an error, never taken to mean "not a preview".
+    fn is_preview(&mut self) -> Result<bool, HostError> {
+        let reply = self.run("plugin.preview", json!({}))?;
+        reply["preview"].as_bool().ok_or_else(|| HostError {
+            kind: HostErrorKind::Other,
+            message: format!("plugin.preview replied without `preview`: {reply}"),
+        })
+    }
     /// Asks the host to open the entry's form filled with `params`.
     fn open_form(&mut self, entry: &str, params: Value) -> Result<(), HostError>;
 }
@@ -28,7 +35,13 @@ pub trait Host {
 #[cfg(test)]
 #[derive(Default)]
 pub struct FakeHost {
+    /// Every command run, with its parameters, in order.
     pub calls: Vec<(String, Value)>,
+    /// What `plugin.preview` answers.
+    pub preview: bool,
+    /// The plugin's main document in the design (`storage.get` / `storage.set`).
+    pub document: Value,
+    components: u64,
     sketches: u64,
     features: u64,
     /// Curves made in the current sketch, per id prefix (s, a, l, c).
@@ -37,18 +50,22 @@ pub struct FakeHost {
 
 #[cfg(test)]
 impl FakeHost {
+    /// A host whose runs are previews.
+    pub fn previewing() -> FakeHost {
+        FakeHost { preview: true, ..FakeHost::default() }
+    }
+
     fn new_curves(&mut self, prefix: &'static str, count: usize) -> Value {
         let next = self.curves.entry(prefix).or_default();
         let ids: Vec<String> = (1..=count).map(|i| format!("{prefix}{}", *next + i)).collect();
         *next += count;
-        serde_json::json!({"curve": ids[0], "created": {"curves": ids}})
+        json!({"curve": ids[0], "created": {"curves": ids}})
     }
 }
 
 #[cfg(test)]
 impl Host for FakeHost {
     fn run(&mut self, command: &str, params: Value) -> Result<Value, HostError> {
-        use serde_json::json;
         let reply = match command {
             "sketch.create" => {
                 self.sketches += 1;
@@ -65,6 +82,21 @@ impl Host for FakeHost {
             }
             "sketch.pattern.circular" => json!({"pattern": "pat1", "created": {"curves": []}}),
             "sketch.finish" => json!({"profiles": 1, "sketch": self.sketches}),
+            "plugin.preview" => json!({"preview": self.preview}),
+            "storage.get" => json!({"document": self.document, "format": null, "plugin_format": 1, "read_only": false, "blobs": []}),
+            "storage.set" => {
+                self.document = params["document"].clone();
+                json!({})
+            }
+            "component.create" => {
+                self.components += 1;
+                let n = self.components * 2;
+                json!({"component": n, "occurrence": n + 1, "grounded": self.components == 1, "name": params["name"], "parent": 0})
+            }
+            "joint.as_built" => {
+                self.features += 1;
+                json!({"joint": self.features, "name": params["name"]})
+            }
             c if c.starts_with("solid.") => {
                 self.features += 1;
                 json!({"feature": self.features, "name": params["name"], "created_bodies": ["Body1"]})
@@ -73,10 +105,6 @@ impl Host for FakeHost {
         };
         self.calls.push((command.to_string(), params));
         Ok(reply)
-    }
-
-    fn is_preview(&mut self) -> bool {
-        false
     }
 
     fn open_form(&mut self, _entry: &str, _params: Value) -> Result<(), HostError> {

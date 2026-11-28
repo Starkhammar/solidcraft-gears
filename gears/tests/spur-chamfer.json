@@ -1,7 +1,7 @@
 {
   "description": "Default spur, backlash 0, no fillet, tooth chamfer 0.5. The test format has no range assertion, so the volume is exact: outline area x width (12261.057) less, at each end, the tooth material outside the 45-degree cone through (tip_r - 0.5, end) and (tip_r, end +- 0.5): V_end = integral from r0 = 21.5 to tip_r = 22 of (r - r0) * 20 * 2 * theta(r) * r dr, theta(r) = base_half_angle (0.0934442) - inv(acos(base_r / r)), = 3.9415 mm3 (midpoint rule, 200000 steps). 12261.057 - 2 * 3.9415 = 12253.174. Tolerance 1e-4 (1.2 mm3): the splined flanks add 1.3e-5 (0.16 mm3, measured on spur-teeth), while a missing chamfer (+7.9 mm3) or one at one end only (+3.9 mm3) fails.",
   "entry": "create",
-  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "tooth_chamfer": 0.5},
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "tooth_chamfer": 0.5, "bore_type": "none", "profile_shift_mode": "none"},
   "expect": {
     "model": {"body_count": 1, "total": {"volume_mm3": 12253.174}},
     "tolerance": 0.0001

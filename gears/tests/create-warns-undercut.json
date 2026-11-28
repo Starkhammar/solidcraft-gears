@@ -1,0 +1,9 @@
+{
+  "description": "10 teeth without profile shift undercut; the gear is still made and the reply warns.",
+  "entry": "create",
+  "params": {"teeth": 10, "profile_shift_mode": "none"},
+  "expect": {
+    "reply": {"result": {"warnings": [{"code": "undercut"}]}},
+    "model": {"body_count": 1}
+  }
+}

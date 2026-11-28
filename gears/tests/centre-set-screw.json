@@ -1,6 +1,6 @@
 {
   "description": "spur-teeth gear (V0 = 12261.057), hub 18 x 8 (the brief's 16 leaves a 4 mm wall, which validate refuses for an M3 nut trap: it needs 2.4 + 2), bore 8 (no oversize), M3 set screw with nut trap. Without the screw: V1 = V0 + pi*9^2*8 - pi*4^2*18 = 13392.030. Nut trap: a slot 2.6 thick (radial, x 5.2..7.8, centred in the 4..9 wall) and 5.7 wide, from z = 14 - 5.7/sqrt(3) = 10.7091 (screw axis at half hub height, 14, less the nut's corner radius) out through the hub top at 18: 2.6 * 5.7 * 7.2909 = 108.051, wholly inside the hub (outer corner at r = 8.30). Screw hole: diameter 2.8 along +x at z = 14, cutting the wall outside the trap: integral over the hole's disk of (5.2 - sqrt(16 - y^2)) + (sqrt(81 - y^2) - 7.8) = 14.993 (midpoint rule, 2000 strips). V1 - 108.051 - 14.993 = 13268.986. Tolerance 1e-4 (1.3 mm3): a missing screw hole (+15.0) or nut trap (+108) fails.",
   "entry": "create",
-  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "bore": "round", "bore_diameter": 8, "hub_diameter": 18, "hub_height": 8, "set_screw": "M3", "nut_trap": true, "bore_type": "round", "hub": true},
+  "params": {"type": "spur", "backlash": 0, "root_fillet": false, "bore_oversize": 0, "bore_diameter": 8, "hub_diameter": 18, "hub_height": 8, "set_screw": "M3", "nut_trap": true, "bore_type": "round", "hub": true, "profile_shift_mode": "none"},
   "expect": {"model": {"body_count": 1, "total": {"volume_mm3": 13268.986}}, "tolerance": 0.0001}
 }

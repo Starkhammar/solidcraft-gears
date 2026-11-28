@@ -11,7 +11,9 @@
       "plugin.preview",
       "sketch.create", "sketch.spline.fit_tolerance", "sketch.arc.center_point", "sketch.line",
       "sketch.circle.center", "sketch.polygon.circumscribed", "sketch.pattern.circular", "sketch.finish",
-      "solid.extrude", "solid.sweep", "solid.mirror", "solid.revolve", "solid.cylinder"
+      "solid.extrude", "solid.sweep", "solid.mirror", "solid.revolve", "solid.cylinder",
+      "component.create", "component.activate.parent", "occurrence.ground", "joint.as_built",
+      "storage.get", "storage.set", "view.fit"
     ],
     "entries": [{
       "name": "create",

@@ -1,0 +1,9 @@
+{
+  "description": "The dialog's defaults: spur, module 2, 20 teeth, round 5 mm bore, Auto shift (0 at 20 teeth), backlash 0.1, root fillet. The first gear in a design is g1.",
+  "entry": "create",
+  "params": {},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Spur m2 z20", "body": "g1 Gear", "joint": "g1 Axis", "dims": {"pitch_diameter": 40, "profile_shift": 0}, "warnings": []}},
+    "model": {"body_count": 1}
+  }
+}

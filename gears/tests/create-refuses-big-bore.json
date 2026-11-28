@@ -1,0 +1,6 @@
+{
+  "description": "A 40 mm bore is wider than the default gear's 35 mm root circle: refused, naming the field.",
+  "entry": "create",
+  "params": {"bore_type": "round", "bore_diameter": 40},
+  "expect": {"error": "invalid_input", "message": "bore_diameter"}
+}

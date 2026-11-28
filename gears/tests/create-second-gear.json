@@ -1,0 +1,10 @@
+{
+  "description": "one-spur.sc is the design create-default leaves (plugin test --out); it holds g1 in the gears data (a .json design can't carry plugin files, so it is .sc). The next gear is g2, named with its id, beside g1.",
+  "entry": "create",
+  "params": {"pos_x": 42},
+  "design": "one-spur.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g2", "component": "Spur m2 z20 (g2)", "body": "g2 Gear", "joint": "g2 Axis"}},
+    "model": {"body_count": 2}
+  }
+}
