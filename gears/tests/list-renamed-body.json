@@ -1,0 +1,9 @@
+{
+  "description": "renamed-body-spur.sc is one-spur.sc with g1's body renamed to Drive gear (body.rename, gears/tests/make/renamed-body-spur.json). The gear's component still holds a body, so list keeps g1 and reports the body's current name; nothing is dropped (and a read entry saves nothing).",
+  "entry": "list",
+  "params": {},
+  "design": "renamed-body-spur.sc",
+  "expect": {
+    "reply": {"result": {"gears": [{"gear": "g1", "component": "Spur m2 z20", "body": "Drive gear", "joint": "g1 Axis", "spec": {"teeth": 20, "module": 2}}], "links": [], "dropped": []}}
+  }
+}

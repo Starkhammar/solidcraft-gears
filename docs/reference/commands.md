@@ -135,8 +135,8 @@ Not tried on spur or herringbone, since none works on helical. `build/teeth.rs` 
 - A new component's placement is named `<component>:1` (`"Spur m2 z20:1"`, `"Spur m2 z20 (g2):1"`).
 - A design with plugin data cannot be saved as `.json` ("this design holds plugin files that a
   .json design can't carry: save it as a .sc design"), so a plugin case's `design` holding gears
-  data is a `.sc` file (`gears/tests/one-spur.sc`, the design `create-default` leaves with
-  `plugin test --out`).
+  data is a `.sc` file (`gears/tests/one-spur.sc`, made by `gears/tests/make/one-spur.json`;
+  `just test-designs` remakes every test design, see `gears/tests/make/README.md`).
 
 ### Preview through `plugin.run`
 
@@ -232,7 +232,7 @@ The union of the teeth with the cylinder is the cost.
 |---|---|---|
 | `component.activate` | `component: "<name>"` | `{"active": 1}` |
 | `timeline.delete` | `features: [names]` (features and sketches; ids or names) | `{"deleted": [4, 5, 6, 3]}`; a sketch takes its dependent features with it |
-| `inspect.measure` | `names_only: true` | `{"body_count": 1, "bodies": [{"name": "g1 Gear", "definition": "g1 Gear"}]}` |
+| `inspect.measure` | `names_only: true` | `{"body_count": 1, "bodies": [{"name": "g1 Gear", "definition": "g1 Gear"}]}` (no longer called by the plugin: reconcile reads `component.list`) |
 | `component.list` | `{}` (not compact) | `{"components": [{"name": "Spur m2 z20", "features": ["g1 Teeth", "g1 Bore"], "sketches": ["g1 Profile", "g1 Bore"], "bodies": [...], "occurrences": [{..., "transform": 4x4}], ...}]}` |
 
 - **The joint survives a rebuild.** On `one-spur.sc` (`run --in`): `component.activate` of `Spur m2 z20`,
@@ -252,7 +252,8 @@ The union of the teeth with the cylinder is the cost.
   `g1 Teeth`, `g1 Hub`, `g1 Bore`. 1626 ms. A kept herringbone rebuild with the default bore took
   35464 ms (accepted: the union of the twisted halves, about 17 s, plus the bore cut through them).
 - **Coordinates inside a turned component.** Probed in `one-spur.sc` with `g1 Axis` driven to 30
-  deg and the component active (`target/t9/frames.json`):
+  deg and the component active (a run script: `joint.drive`, `component.activate`, then one small
+  feature per command below, each placed at a known point, and `inspect.measure`):
 
   | Command | Reads its position in |
   |---|---|
@@ -267,8 +268,8 @@ The union of the teeth with the cylinder is the cost.
   occurrence's `transform`: column-major 4x4, `m[column][row]`, translation in the last column
   (30 deg about Z: `[[0.866, 0.5, 0, 0], [-0.5, 0.866, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]`). A
   fresh component is at identity, so a new gear is built exactly as before.
-- **Rebuild of a turned gear** (`target/t9/turned.py`: create, `joint.drive` 30, `create` with
-  `gear_id` wider, `joint.list`, `joint.drive` 0; the last line is a fresh gear of the wider spec):
+- **Rebuild of a turned gear** (run scripts: create, `joint.drive` 30, `create` with `gear_id`
+  wider, `joint.list`, `joint.drive` 0; the last column compares a fresh gear of the wider spec):
 
   | Gear | Joint after rebuild | Rebuilt at 30 deg: centre of mass, bbox | Driven back to 0 = fresh gear |
   |---|---|---|---|
@@ -277,19 +278,20 @@ The union of the teeth with the cylinder is the cost.
   | Spur, D bore, `axis: "X"`, `pos_x: 50`, width 10 -> 20 | 30 deg | (60, 0.0156, 0.0090), x 50..70, y/z ±21.941 | (60, 0.018, 0), ±22 |
 
   Before the fix the rebuilt spur came out at 0 deg while the joint read 30 deg. Case
-  `edit-rebuild-turned` runs it on `gears/tests/turned-d-spur.sc` (made with
-  `target/t9/make-turned-d-spur.json` and `run --save`).
+  `edit-rebuild-turned` runs it on `gears/tests/turned-d-spur.sc` (made by
+  `gears/tests/make/turned-d-spur.json`).
 - **Body names.** A body in a component reports its own name, `g1 Gear`, both in
   `inspect.measure {names_only: true}` (`name` and `definition`) and in a selection
   (`select.set {items: [{type: body, name: "g1 Gear"}]}`, then `selection.get`:
   `{"kind": "body", "name": "g1 Gear", "type": "body"}`). A second placement of the component
   (`occurrence.copy`) names its copy `g1 Gear (Spur m2 z20:2)`, with `definition: "g1 Gear"`, and
-  a selection of it reports that world name. `Store::reconcile` reads `definition` (and `name`);
-  `find_by_body` also takes `<body> (<component>:<n>)`.
+  a selection of it reports that world name. `find_by_body` also takes
+  `<body> (<component>:<n>)`.
 - **A native body delete** (`selection.delete {items: [{type: body, name: "g1 Gear"}]}`) leaves the
   gear's features, sketches and storage in place and adds a feature to the root that removes the
-  body (`inspect.measure`: no bodies). `gears/tests/deleted-spur.sc` is `one-spur.sc` after that
-  step, saved with `run --save`.
+  body (`inspect.measure`: no bodies; `component.list`: the component is still there, with
+  `"bodies": []`). `gears/tests/deleted-spur.sc` is `one-spur.sc` after that step
+  (`gears/tests/make/deleted-spur.json`).
 - **`forms.open` from a script fails the whole run.** In `plugin test` and in `plugin.run` from
   `solidcraft-cli run`, an entry that calls `forms.open` fails with the typed error
   `interactive_required` ("Gears: interactive_required: opening gears.create requires the app form;
@@ -303,6 +305,37 @@ The union of the teeth with the cylinder is the cost.
   and never calls it (cases `edit-script`, `edit-pick-needs-app`).
 - A `read` entry (`list`) needs no slot; `plugin check` lists entries without fields as
   `gears.list (command)`.
+
+## Renames and the stored gears data (final fix wave)
+
+Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.rename`, with
+`component.list {}`, `inspect.measure {names_only: true}`, `joint.list` and `storage.get` between.
+
+| Command | Parameters used | Reply |
+|---|---|---|
+| `body.rename` | `body`, `name` | `{"body": "g1 Gear", "name": "Renamed Body"}` |
+| `component.rename` | `component` (name), `name` | `{"component": 1, "name": "My Gear"}` |
+| `component.list` | `{}` | each component's `bodies` by name (also given with `compact: true, bodies: true`) |
+
+- **A renamed body** stays in its component: `component.list` gives `"bodies": ["Renamed Body"]` for
+  `Spur m2 z20`, and `inspect.measure` names it `Renamed Body` (`definition` too). `Store::reconcile`
+  therefore works per component: it drops a gear only when its component is gone or holds no
+  body, and otherwise takes the body's current name. `gears/tests/renamed-body-spur.sc` is
+  `one-spur.sc` after `body.rename` of `g1 Gear` to `Drive gear` (`gears/tests/make/renamed-body-spur.json`).
+- **A renamed component** keeps its id (1) and its placement's id (2), but the placement is renamed
+  with it: `Spur m2 z20:1` becomes `My Gear:1`, and no listing shows the old name any more. The joint
+  refers to the placement by id and still resolves (`joint.list`: `b: 2`, no errors, 1 dof). The
+  gears data is unchanged (it still names `Spur m2 z20`). So a gear whose component the user
+  renamed cannot be found by name: reconcile drops it ("component gone").
+- `component.rename` to a name another component already has is accepted: both components are then
+  named `Other`, both placements `Other:1` (probe: `component.create {name: "Other"}`, then
+  `component.rename` of `Spur m2 z20` to `Other`).
+- **Stored record.** Since the final fix wave each gear's `spec` is its Create Gear parameters as
+  `to_params` writes them (`type`, `module`, ..., `pos_x`, `pos_y`, `pos_z`, `axis`; no `gear_id`),
+  read back with `parse_create`; the record also holds `component`, `occurrence`, `body`, `joint`,
+  `features` and `sketches`. `data_format` stays 1. `Store::load` keeps `format` and
+  `plugin_format` from the `storage.get` reply and refuses data whose `format` is higher than
+  `plugin_format`.
 
 ## Measurement (`inspect.measure`, `solidcraft-cli eval`)
 

@@ -43,7 +43,8 @@ fn create(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let spec = &params.spec;
     let preview = host.is_preview()?;
     let mut store = Store::load(host)?;
-    // Gears whose body is gone are dropped before any lookup; the save below keeps that.
+    // Gears whose component or body is gone are dropped, and renamed bodies refreshed, before
+    // any lookup; the save below keeps that.
     store.reconcile(host)?;
     let dims = cyl_dims(spec);
 
@@ -127,11 +128,12 @@ fn unknown_gear_id(id: &str) -> EntryError {
     EntryError::Invalid(SpecError { field: "gear_id", reason: format!("there is no gear {id} in this design") })
 }
 
-/// List Gears: every gear in the design with its parameters, after dropping the gears whose body
-/// is gone. A read entry: the dropped gears are reported, not saved.
+/// List Gears: every gear in the design with its parameters, after dropping the gears whose
+/// component or body is gone. A read entry: the dropped gears and current body names are
+/// reported, not saved.
 fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
     let mut store = Store::load(host)?;
-    let dropped = store.reconcile(host)?;
+    let dropped = store.reconcile(host)?.dropped;
     let gears: Vec<Value> = store
         .gears
         .iter()
@@ -174,7 +176,7 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
         ),
     };
     let mut store = Store::load(host)?;
-    let dropped = store.reconcile(host)?;
+    let reconciled = store.reconcile(host)?;
     let id = match (body, gear_id) {
         (Some(body), _) => store.find_by_body(body).ok_or_else(|| invalid("gear", format!("{body} was not made by Gears")))?,
         (None, Some(id)) => store.gears.get_key_value(id).map(|(k, _)| k.as_str()).ok_or_else(|| unknown_gear_id(id))?,
@@ -183,7 +185,7 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let record = &store.gears[id];
     let form = to_params(&record.spec, &record.placement, Some(id));
     let id = id.to_string();
-    if !dropped.is_empty() {
+    if reconciled.changed() {
         store.save(host)?;
     }
     if body.is_none() {
@@ -369,7 +371,7 @@ mod tests {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({})).unwrap();
         execute(&mut host, "create", &json!({"type": "helical", "teeth": 31, "pos_x": 50})).unwrap();
-        host.bodies.retain(|b| b != "g1 Gear");
+        host.parts[0].bodies.clear();
         host.calls.clear();
         let reply = execute(&mut host, "list", &json!({})).unwrap();
         let record = Store::load(&mut host).unwrap().gears["g2"].clone();
@@ -534,7 +536,7 @@ mod tests {
     fn rebuild_of_dropped_gear_is_refused() {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({})).unwrap();
-        host.bodies.clear(); // the body was deleted natively
+        host.parts[0].bodies.clear(); // the body was deleted natively
         host.calls.clear();
         let e = invalid_field(execute(&mut host, "create", &json!({"gear_id": "g1"})));
         assert_eq!((e.field, e.reason.as_str()), ("gear_id", "there is no gear g1 in this design"));
@@ -545,7 +547,7 @@ mod tests {
     fn edit_of_dropped_gear_is_refused() {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({})).unwrap();
-        host.bodies.clear();
+        host.parts[0].bodies.clear();
         let e = invalid_field(execute(&mut host, "edit", &json!({"gear_id": "g1"})));
         assert_eq!((e.field, e.reason.as_str()), ("gear_id", "there is no gear g1 in this design"));
         let e = invalid_field(execute(&mut host, "edit", &body_pick("g1 Gear")));
@@ -558,7 +560,7 @@ mod tests {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({})).unwrap();
         execute(&mut host, "create", &json!({"pos_x": 50})).unwrap();
-        host.bodies.retain(|b| b != "g1 Gear");
+        host.parts[0].bodies.clear();
         host.calls.clear();
         execute(&mut host, "edit", &json!({"gear_id": "g2"})).unwrap();
         assert_eq!(commands(&host).iter().filter(|c| **c == "storage.set").count(), 1);
@@ -574,21 +576,62 @@ mod tests {
     fn create_drops_gone_gears_before_saving() {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({})).unwrap();
-        host.bodies.clear();
+        host.parts[0].bodies.clear();
         let reply = execute(&mut host, "create", &json!({"pos_x": 50})).unwrap();
         assert_eq!(reply["gear"], "g2");
         assert_eq!(Store::load(&mut host).unwrap().gears.keys().collect::<Vec<_>>(), ["g2"]);
     }
 
     #[test]
-    fn rebuild_of_a_renamed_component_fails_cleanly() {
+    fn rebuild_of_a_renamed_component_is_refused() {
+        // A renamed component is gone by name (its placement is renamed with it, commands.md),
+        // so the gear is dropped and its id refused.
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({})).unwrap();
         host.parts[0].name = "Renamed".into();
         host.calls.clear();
-        assert!(matches!(execute(&mut host, "create", &json!({"gear_id": "g1"})), Err(EntryError::Host(_))));
+        let e = invalid_field(execute(&mut host, "create", &json!({"gear_id": "g1"})));
+        assert_eq!((e.field, e.reason.as_str()), ("gear_id", "there is no gear g1 in this design"));
         let order = commands(&host);
         assert!(!order.contains(&"timeline.delete") && !order.contains(&"storage.set"), "{order:?}");
+    }
+
+    #[test]
+    fn list_reports_a_renamed_body_without_saving() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        host.parts[0].bodies = vec!["Big gear".into()];
+        host.calls.clear();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!((&reply["gears"][0]["gear"], &reply["gears"][0]["body"], &reply["dropped"]), (&json!("g1"), &json!("Big gear"), &json!([])));
+        assert!(!commands(&host).contains(&"storage.set"));
+        // the stored record still has the old name
+        assert_eq!(Store::load(&mut host).unwrap().gears["g1"].body, "g1 Gear");
+    }
+
+    #[test]
+    fn edit_saves_a_refreshed_body_name() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        host.parts[0].bodies = vec!["Big gear".into()];
+        host.calls.clear();
+        let reply = execute(&mut host, "edit", &json!({"gear_id": "g1"})).unwrap();
+        assert_eq!(reply["gear"], "g1");
+        assert_eq!(commands(&host).iter().filter(|c| **c == "storage.set").count(), 1);
+        assert_eq!(Store::load(&mut host).unwrap().gears["g1"].body, "Big gear");
+        // a pick of the renamed body finds the gear
+        execute(&mut host, "edit", &body_pick("Big gear")).unwrap();
+        assert_eq!(host.forms.len(), 1);
+    }
+
+    #[test]
+    fn rebuild_of_a_gear_with_a_renamed_body_keeps_it() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        host.parts[0].bodies = vec!["Big gear".into()];
+        let reply = execute(&mut host, "create", &json!({"gear_id": "g1", "face_width": 12})).unwrap();
+        assert_eq!(reply["gear"], "g1");
+        assert_eq!(Store::load(&mut host).unwrap().gears["g1"].spec.face_width, 12.0);
     }
 
     #[test]
@@ -598,7 +641,8 @@ mod tests {
         host.calls.clear();
         let e = invalid_field(execute(&mut host, "create", &json!({"gear_id": "g9"})));
         assert_eq!(e.field, "gear_id");
-        assert!(commands(&host).iter().all(|c| !c.starts_with("sketch.") && !c.starts_with("solid.") && !c.starts_with("component.") && *c != "storage.set"), "{:?}", host.calls);
+        // reconcile reads component.list; nothing is made, activated or saved
+        assert!(commands(&host).iter().all(|c| !c.starts_with("sketch.") && !c.starts_with("solid.") && (!c.starts_with("component.") || *c == "component.list") && *c != "storage.set"), "{:?}", host.calls);
     }
 
     #[test]

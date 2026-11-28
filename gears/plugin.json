@@ -13,7 +13,7 @@
       "sketch.circle.center", "sketch.polygon.circumscribed", "sketch.pattern.circular", "sketch.move", "sketch.finish",
       "solid.extrude", "solid.sweep", "solid.mirror", "solid.revolve", "solid.cylinder",
       "component.create", "component.activate", "component.activate.parent", "occurrence.ground", "joint.as_built",
-      "timeline.delete", "component.list", "inspect.measure",
+      "timeline.delete", "component.list",
       "storage.get", "storage.set", "view.fit"
     ],
     "entries": [{

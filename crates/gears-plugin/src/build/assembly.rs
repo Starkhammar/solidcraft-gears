@@ -119,7 +119,7 @@ mod tests {
         let mut host = FakeHost::default();
         host.parts = vec![
             FakeComponent { name: "Other".into(), features: names(&["g1 Teeth"]), ..FakeComponent::default() },
-            FakeComponent { name: "Spur m2 z20".into(), features: names(features), sketches: names(sketches), transform: None },
+            FakeComponent { name: "Spur m2 z20".into(), features: names(features), sketches: names(sketches), ..FakeComponent::default() },
         ];
         host
     }

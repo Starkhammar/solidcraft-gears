@@ -43,14 +43,11 @@ pub struct FakeHost {
     pub preview: bool,
     /// The plugin's main document in the design (`storage.get` / `storage.set`).
     pub document: Value,
-    /// The bodies in the design, as `inspect.measure {names_only}` names them: every
-    /// `body_name` a feature gave, until a test changes the list.
-    pub bodies: Vec<String>,
     /// Every form requested with `open_form`: entry and params.
     pub forms: Vec<(String, Value)>,
     /// What `open_form` answers instead of opening the form, if set.
     pub form_refusal: Option<HostError>,
-    /// The design's components with the names of their features and sketches
+    /// The design's components with the names of their bodies, features and sketches
     /// (`component.list`), and which one is active (none: the root).
     pub parts: Vec<FakeComponent>,
     pub active: Option<usize>,
@@ -68,6 +65,8 @@ pub struct FakeComponent {
     pub name: String,
     /// Its placement's transform, column-major (`m[column][row]`); none leaves it out.
     pub transform: Option<[[f64; 4]; 4]>,
+    /// Every `body_name` a feature made in it gave, until a test changes the list.
+    pub bodies: Vec<String>,
     pub features: Vec<String>,
     pub sketches: Vec<String>,
 }
@@ -128,7 +127,10 @@ impl Host for FakeHost {
             "sketch.pattern.circular" => json!({"pattern": "pat1", "created": {"curves": []}}),
             "sketch.finish" => json!({"profiles": 1, "sketch": self.sketches}),
             "plugin.preview" => json!({"preview": self.preview}),
-            "storage.get" => json!({"document": self.document, "format": null, "plugin_format": 1, "read_only": false, "blobs": []}),
+            "storage.get" => {
+                let format = if self.document.is_null() { Value::Null } else { json!(1) };
+                json!({"document": self.document, "format": format, "plugin_format": 1, "read_only": false, "blobs": []})
+            }
             "storage.set" => {
                 self.document = params["document"].clone();
                 json!({})
@@ -168,7 +170,7 @@ impl Host for FakeHost {
                             if let Some(t) = p.transform {
                                 occurrence["transform"] = json!(t);
                             }
-                            json!({"name": p.name, "features": p.features, "sketches": p.sketches, "occurrences": [occurrence]})
+                            json!({"name": p.name, "bodies": p.bodies, "features": p.features, "sketches": p.sketches, "occurrences": [occurrence]})
                         })
                         .collect();
                 json!({"components": parts})
@@ -181,14 +183,11 @@ impl Host for FakeHost {
                 }
                 json!({"deleted": names})
             }
-            "inspect.measure" => {
-                let bodies: Vec<Value> = self.bodies.iter().map(|b| json!({"name": b, "definition": b})).collect();
-                json!({"body_count": bodies.len(), "bodies": bodies})
-            }
             c if c.starts_with("solid.") => {
-                if let Some(name) = params["body_name"].as_str() {
-                    if !self.bodies.iter().any(|b| b == name) {
-                        self.bodies.push(name.to_string());
+                if let (Some(name), Some(i)) = (params["body_name"].as_str(), self.active) {
+                    let bodies = &mut self.parts[i].bodies;
+                    if !bodies.iter().any(|b| b == name) {
+                        bodies.push(name.to_string());
                     }
                 }
                 self.made(false, &params);

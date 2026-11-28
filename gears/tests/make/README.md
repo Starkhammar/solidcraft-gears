@@ -1,0 +1,19 @@
+# Test designs
+
+The `.sc` designs in `gears/tests/` that plugin cases start from (`"design"`) are made by the run
+scripts here. Remake them all after a change to the stored gears data, from the repository root:
+
+```
+just test-designs
+```
+
+The recipe builds the plugin, gets the run approval from `plugin.inspect`, fills it and the
+absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs each with
+`solidcraft-cli run ... --save`. It needs `jq`.
+
+| Design | Made by | From |
+|---|---|---|
+| `one-spur.sc` | `one-spur.json`: `create` with the dialog defaults (g1, `Spur m2 z20`) | an empty design |
+| `deleted-spur.sc` | `deleted-spur.json`: a native delete of the body `g1 Gear` | `one-spur.sc` |
+| `renamed-body-spur.sc` | `renamed-body-spur.json`: `body.rename` of `g1 Gear` to `Drive gear` | `one-spur.sc` |
+| `turned-d-spur.sc` | `turned-d-spur.json`: a spur with an 8 mm D bore (flat 1.5), backlash 0, no fillet, its joint driven to 30 degrees | an empty design |

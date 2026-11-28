@@ -15,3 +15,17 @@ zip: build
     rm -f gears.zip
     mkdir -p gears/icons
     cd gears && zip -r ../gears.zip plugin.json gears.wasm icons
+
+# Remake the .sc designs the plugin cases start from (gears/tests/make/README.md).
+test-designs: build
+    #!/bin/sh
+    set -e
+    gears="$PWD/gears"
+    approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
+    mkdir -p target/test-designs
+    fill() { sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "gears/tests/make/$1.json" > "target/test-designs/$1.json"; }
+    # --save keeps a .bak of a file it replaces, so each design is removed first
+    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc
+    fill one-spur && solidcraft-cli run target/test-designs/one-spur.json --quiet --save gears/tests/one-spur.sc
+    fill turned-d-spur && solidcraft-cli run target/test-designs/turned-d-spur.json --quiet --save gears/tests/turned-d-spur.sc
+    for d in deleted-spur renamed-body-spur; do fill $d && solidcraft-cli run target/test-designs/$d.json --in gears/tests/one-spur.sc --quiet --save gears/tests/$d.sc; done
