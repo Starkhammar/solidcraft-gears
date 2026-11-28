@@ -5,6 +5,8 @@ use crate::spec::{GearSpec, GearType, Hand, ShiftMode};
 /// Transverse (plane of rotation) dimensions of a cylindrical gear.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CylDims {
+    /// Normal module.
+    pub m_n: f64,
     pub m_t: f64,
     /// radians
     pub alpha_t: f64,
@@ -59,7 +61,7 @@ pub fn cyl_dims(spec: &GearSpec) -> CylDims {
             }
         }
     };
-    CylDims { m_t, alpha_t, x, pitch_r, base_r, tip_r, root_r, tooth_thickness_t, base_half_angle, tip_land, twist_rad }
+    CylDims { m_n: m, m_t, alpha_t, x, pitch_r, base_r, tip_r, root_r, tooth_thickness_t, base_half_angle, tip_land, twist_rad }
 }
 
 #[cfg(test)]

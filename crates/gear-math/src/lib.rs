@@ -2,3 +2,4 @@
 
 pub mod spec;
 pub mod dims;
+pub mod outline;
