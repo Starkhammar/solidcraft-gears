@@ -20,6 +20,7 @@ const FILLET_POINTS: usize = 41;
 /// Resampled points per spline interval when integrating the area (40 intervals -> 2000 per flank).
 const AREA_SUBDIVISIONS: usize = 50;
 /// Fillet radius as a multiple of the normal module (the rack tip radius).
+/// Uses the normal module in the transverse plane, without helix correction, by choice.
 const FILLET_RADIUS_PER_MODULE: f64 = 0.38;
 
 type P = [f64; 2];
@@ -121,6 +122,20 @@ fn fitted_fillet(d: &CylDims, flank: &Flank, teeth: u32) -> (Fillet, bool) {
     (fillet_circle(d, flank, lo), true)
 }
 
+fn set_last_point(seg: &mut Seg, p: P) {
+    match seg {
+        Seg::Line { to, .. } | Seg::Arc { to, .. } => *to = p,
+        Seg::Spline { points } => *points.last_mut().unwrap() = p,
+    }
+}
+
+/// Whether a root arc is needed from the mirror of `start` to `start` rotated by one tooth.
+/// Below 1e-9 rad the two ends have met (to rounding), and an arc would risk a near-full circle.
+fn root_arc_needed(start: P, teeth: u32) -> bool {
+    let sweep = 2.0 * std::f64::consts::PI / teeth as f64 + 2.0 * start[1].atan2(start[0]);
+    sweep >= 1e-9
+}
+
 /// Points along the fillet circle from its root point to `end`, the short way round.
 fn fillet_points(f: &Fillet, end: P) -> Vec<P> {
     let c = f.centre;
@@ -191,12 +206,10 @@ pub fn tooth_segments(d: &CylDims, teeth: u32, root_fillet: bool) -> Vec<Seg> {
     segs.push(Seg::Arc { centre: [0.0, 0.0], from: tip_right, to: mirror(tip_right) });
     segs.push(mirror_seg(&Seg::Spline { points: right }));
     segs.extend(lower.iter().rev().map(mirror_seg));
-    if meets_middle {
-        // The two fillets of the tooth space meet: no root arc. The mirrored root point and the
-        // next tooth's start point agree to rounding; use the latter so the outline closes exactly.
-        if let Some(Seg::Spline { points }) = segs.last_mut() {
-            *points.last_mut().unwrap() = next_start;
-        }
+    if meets_middle || !root_arc_needed(start, teeth) {
+        // The ends of the tooth space meet: no root arc. The mirrored root point and the next
+        // tooth's start point agree to rounding; use the latter so the outline closes exactly.
+        set_last_point(segs.last_mut().unwrap(), next_start);
     } else {
         segs.push(Seg::Arc { centre: [0.0, 0.0], from: mirror(start), to: next_start });
     }
@@ -324,7 +337,7 @@ mod tests {
     }
 
     /// Specs that cover small and large gears, shifted, helical and narrow tooth spaces.
-    /// Pointed teeth (no tip land) are left out: their flanks cross before the tip.
+    /// Invalid specs (such as pointed teeth) are left out.
     fn variety() -> Vec<GearSpec> {
         let mut out = vec![];
         for teeth in [4, 6, 8, 10, 12, 17, 20, 30, 41, 80, 200, 400] {
@@ -345,7 +358,7 @@ mod tests {
                 s.dedendum = 1.4;
             }));
         }
-        out.retain(|s| cyl_dims(s).tip_land > 0.0);
+        out.retain(|s| s.validate().is_ok());
         out
     }
 
@@ -444,6 +457,33 @@ mod tests {
         assert!((p[0].hypot(p[1]) - cyl_dims(&s).root_r).abs() < 1e-9);
         // With room to spare, the root arc stays.
         assert!(matches!(segs(&GearSpec::default(), true).last(), Some(Seg::Arc { .. })));
+    }
+
+    #[test]
+    fn root_arc_is_omitted_when_its_ends_meet() {
+        let teeth = 12;
+        let half_space = PI / teeth as f64;
+        let at = |a: f64| [17.0 * a.cos(), 17.0 * a.sin()];
+        assert!(!root_arc_needed(at(-half_space), teeth));
+        assert!(!root_arc_needed(at(-half_space + 1e-13), teeth));
+        assert!(!root_arc_needed(at(-half_space - 1e-13), teeth));
+        assert!(!root_arc_needed(at(-half_space + 4e-10), teeth));
+        assert!(root_arc_needed(at(-half_space + 1e-6), teeth));
+        assert!(root_arc_needed(at(-0.1), teeth));
+    }
+
+    #[test]
+    fn root_arc_never_sweeps_more_than_half_a_turn() {
+        for s in variety() {
+            for fillet in [false, true] {
+                for g in segs(&s, fillet) {
+                    if let Seg::Arc { from, to, .. } = g {
+                        let sweep = (to[1].atan2(to[0]) - from[1].atan2(from[0])).rem_euclid(2.0 * PI);
+                        assert!(sweep < PI, "teeth {} fillet {fillet}: sweep {sweep}", s.teeth);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

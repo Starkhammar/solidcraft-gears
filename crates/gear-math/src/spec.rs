@@ -156,6 +156,10 @@ impl GearSpec {
         if !(self.print.tooth_chamfer >= 0.0 && self.print.tooth_chamfer < 0.4 * self.module) {
             return err("tooth_chamfer", "tooth chamfer must be at least 0 and below 0.4 module");
         }
+        if cyl_dims(self).tip_land <= 0.0 {
+            let field = if matches!(self.shift, ShiftMode::Manual(_)) { "profile_shift" } else { "teeth" };
+            return err(field, "the teeth come to a point at this tooth count and profile shift");
+        }
         Ok(())
     }
 
@@ -193,6 +197,8 @@ impl GearSpec {
         Ok(())
     }
 
+    // `!(x > 0.0)` is meant: it also refuses NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_centre(&self) -> Result<(), SpecError> {
         let c = &self.centre;
         if c.bore != Bore::None && !(self.bore_size() > 0.0) {
@@ -269,9 +275,12 @@ mod tests {
 
     #[test]
     fn serde_round_trip_uses_snake_case() {
-        let mut s = GearSpec::default();
-        s.shift = ShiftMode::Manual(0.3);
-        s.centre.bore = Bore::D { d: 5.0, flat_depth: 0.5 };
+        let base = GearSpec::default();
+        let s = GearSpec {
+            shift: ShiftMode::Manual(0.3),
+            centre: Centre { bore: Bore::D { d: 5.0, flat_depth: 0.5 }, ..base.centre.clone() },
+            ..base
+        };
         let j = serde_json::to_string(&s).unwrap();
         assert!(j.contains("\"spur\"") && j.contains("\"manual\"") && j.contains("\"d\""));
         assert_eq!(serde_json::from_str::<GearSpec>(&j).unwrap(), s);
@@ -424,6 +433,17 @@ mod tests {
         bad(|s| s.centre.bore = Bore::Round { d: 0.0 }, "bore_diameter");
         bad(|s| s.centre.bore = Bore::D { d: -1.0, flat_depth: -0.5 }, "bore_diameter");
         bad(|s| s.centre.bore = Bore::Hex { across_flats: 0.0 }, "bore_diameter");
+    }
+
+    #[test]
+    fn pointed_teeth_are_refused() {
+        // 4 teeth, Auto shift: tip land -2.2 mm.
+        bad(|s| { s.teeth = 4; s.shift = ShiftMode::Auto }, "teeth");
+        // No shift in range points the 20-tooth default (x = 1.0 leaves 0.27 mm of tip land),
+        // so use 6 teeth: x = 0.8 gives tip land -1.26 mm.
+        bad(|s| { s.teeth = 6; s.shift = ShiftMode::Manual(0.8) }, "profile_shift");
+        ok(|s| s.shift = ShiftMode::Manual(1.0));
+        ok(|s| { s.teeth = 10; s.shift = ShiftMode::Auto });
     }
 
     // Root-circle rules. Default gear: module 2, 20 teeth, root radius 17.5 mm.

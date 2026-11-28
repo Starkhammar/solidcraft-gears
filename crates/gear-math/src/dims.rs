@@ -87,6 +87,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant)] // 3.141593 is the expected thickness (pi/2 * m), not a stand-in for PI
     fn default_without_backlash() {
         let d = cyl_dims(&no_backlash());
         close(d.m_t, 2.0);
@@ -148,8 +149,7 @@ mod tests {
 
     #[test]
     fn auto_shift_is_zero_for_20_teeth() {
-        let mut s = GearSpec::default();
-        s.shift = ShiftMode::Auto;
+        let s = GearSpec { shift: ShiftMode::Auto, ..GearSpec::default() };
         close(cyl_dims(&s).x, 0.0);
     }
 }
