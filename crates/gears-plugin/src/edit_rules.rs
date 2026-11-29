@@ -452,6 +452,21 @@ mod tests {
     }
 
     #[test]
+    fn a_link_of_an_unknown_kind_locks_the_teeth() {
+        // g2 made by create, then a link of a later version's kind saved between g1 and g2
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "create", &json!({"pos_x": 100})).unwrap();
+        host.document["links"] = json!([{"a": "g1", "b": "g2", "kind": "rack"}]);
+        host.calls.clear();
+        let e = refused(edit(&mut host, "g2", json!({"teeth": 21})));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert!(e.reason.starts_with("gear g2 meshes with g1, so its teeth cannot change"), "{}", e.reason);
+        assert!(built_nothing(&host));
+        edit(&mut host, "g2", json!({"bore_type": "none"})).unwrap();
+    }
+
+    #[test]
     fn a_lost_link_no_longer_locks() {
         let mut host = pair(json!({}), json!({}));
         host.motion_links.clear();

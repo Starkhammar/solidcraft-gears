@@ -420,12 +420,13 @@ impl Store {
         lost
     }
 
-    /// The other ends of gear `id`'s `gear` and `crossed` links, sorted.
+    /// The other ends of gear `id`'s links of every kind but `shaft`, sorted: the gears it meshes
+    /// with. A kind this version does not know (a later version's ring or rack link) counts.
     pub fn mates_of(&self, id: &str) -> Vec<String> {
         let mut mates: Vec<String> = self
             .links
             .iter()
-            .filter(|l| l.kind == kinds::GEAR || l.kind == kinds::CROSSED)
+            .filter(|l| l.kind != kinds::SHAFT)
             .filter_map(|l| if l.a == id { Some(l.b.clone()) } else if l.b == id { Some(l.a.clone()) } else { None })
             .collect();
         mates.sort();
@@ -909,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn mates_of_lists_gear_and_crossed_partners_sorted() {
+    fn mates_of_lists_every_partner_but_a_shaft_neighbour_sorted() {
         let mut store = three_gears();
         store.links = vec![
             link("g3", "g1", kinds::CROSSED),
@@ -917,8 +918,10 @@ mod tests {
             link("g1", "g4", kinds::SHAFT),
             link("g5", "g1", "rack"),
         ];
-        assert_eq!(store.mates_of("g1"), ["g2", "g3"]);
+        // a link of a kind this version does not know (a later version's ring or rack) counts
+        assert_eq!(store.mates_of("g1"), ["g2", "g3", "g5"]);
         assert_eq!(store.mates_of("g2"), ["g1"]);
+        assert_eq!(store.mates_of("g5"), ["g1"]);
         assert!(store.mates_of("g4").is_empty());
     }
 

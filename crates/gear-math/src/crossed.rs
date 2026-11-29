@@ -55,7 +55,8 @@ fn type_refusal<T>() -> Result<T, SpecError> {
 }
 
 /// Checks that `partner` meshes with `picked` as a crossed helical pair. The contact is a point,
-/// so instead of the 2D check: the shaft angle, no shift, the tip clearance.
+/// so instead of the 2D check: the shaft angle, no shift, a picked gear free of undercut without
+/// it (as `crossed_partner` asks of the partner), the tip clearance.
 pub fn check_crossed(picked: &GearSpec, partner: &GearSpec) -> Result<CrossedPair, SpecError> {
     if picked.gear_type != GearType::Helical || partner.gear_type != GearType::Helical {
         return type_refusal();
@@ -66,7 +67,22 @@ pub fn check_crossed(picked: &GearSpec, partner: &GearSpec) -> Result<CrossedPai
     if (picked.pressure_angle_deg - partner.pressure_angle_deg).abs() > SAME {
         return refuse("pressure_angle", "a crossed helical partner needs the picked gear's pressure angle");
     }
-    let x1 = cyl_dims(picked).x;
+    let d1 = cyl_dims(picked);
+    // The partner's undercut rule (crossed_partner), at the picked end too: without profile
+    // shift this gear would be undercut, so neither its shift nor shift None can be used.
+    let beta1 = picked.helix_angle_deg.to_radians();
+    if undercut_free_shift(picked.addendum, picked.teeth, d1.alpha_t, beta1) > 1e-9 {
+        let least = least_unshifted_teeth(picked.addendum, d1.alpha_t, beta1);
+        return refuse(
+            "gear",
+            format!(
+                "the picked gear has too few teeth for a crossed mate at helix angle {}°: crossed helical gears cannot use \
+                 profile shift, and without it {} teeth are undercut; use at least {least} teeth",
+                picked.helix_angle_deg, picked.teeth
+            ),
+        );
+    }
+    let x1 = d1.x;
     // As the undercut rule: a shift of rounding size is none.
     if x1.abs() > 1e-9 {
         return refuse(
@@ -103,6 +119,13 @@ pub fn check_crossed(picked: &GearSpec, partner: &GearSpec) -> Result<CrossedPai
     Ok(pair)
 }
 
+/// The least tooth count (at least 4) that is free of undercut without profile shift: the
+/// undercut-free shift addendum - z sin^2(alpha_t) / (2 cos beta) is 0 at
+/// z = 2 addendum cos beta / sin^2(alpha_t).
+fn least_unshifted_teeth(addendum: f64, alpha_t: f64, beta: f64) -> u32 {
+    (2.0 * addendum * beta.cos() / alpha_t.sin().powi(2)).ceil().max(4.0) as u32
+}
+
 /// The specification of a helical gear of `helix_angle_deg` and `hand` that meshes with `picked`
 /// on a crossed axis. Without profile shift, so its tooth count must be free of undercut.
 pub fn crossed_partner(picked: &GearSpec, req: &PartnerRequest, helix_angle_deg: f64, hand: Hand) -> Result<GearSpec, SpecError> {
@@ -128,8 +151,7 @@ pub fn crossed_partner(picked: &GearSpec, req: &PartnerRequest, helix_angle_deg:
     let alpha_t = cyl_dims(&partner).alpha_t;
     let beta = helix_angle_deg.to_radians();
     if undercut_free_shift(partner.addendum, req.teeth, alpha_t, beta) > 1e-9 {
-        // The undercut-free shift addendum - z sin^2(alpha_t) / (2 cos beta) is 0 at this count.
-        let least = (2.0 * partner.addendum * beta.cos() / alpha_t.sin().powi(2)).ceil().max(4.0) as u32;
+        let least = least_unshifted_teeth(partner.addendum, alpha_t, beta);
         return refuse(
             "teeth",
             format!(
@@ -240,6 +262,33 @@ mod tests {
         assert!(check_crossed(&picked, &partner).is_ok(), "{:?}", check_crossed(&picked, &partner));
     }
 
+    const TOO_FEW_12: &str = "the picked gear has too few teeth for a crossed mate at helix angle 20°: crossed helical gears \
+                              cannot use profile shift, and without it 12 teeth are undercut; use at least 15 teeth";
+
+    /// The picked gear gets the partner's undercut rule: an unshifted gear that is undercut is
+    /// refused, naming the least tooth count at its helix angle (2 cos 20 / sin^2 21.173 = 14.40).
+    #[test]
+    fn an_undercut_picked_gear_is_refused() {
+        let partner = helical(30, 25.0, Hand::Right, ShiftMode::None);
+        let e = check_crossed(&helical(6, 20.0, Hand::Right, ShiftMode::None), &partner).unwrap_err();
+        assert_eq!(e.field, "gear");
+        assert_eq!(
+            e.reason,
+            "the picked gear has too few teeth for a crossed mate at helix angle 20°: crossed helical gears \
+             cannot use profile shift, and without it 6 teeth are undercut; use at least 15 teeth"
+        );
+        assert_eq!(check_crossed(&helical(14, 20.0, Hand::Left, ShiftMode::None), &partner).unwrap_err().field, "gear");
+        assert!(check_crossed(&helical(15, 20.0, Hand::Right, ShiftMode::None), &partner).is_ok());
+        // at 45 degrees: 2 cos 45 / sin^2 27.236 = 6.73
+        let e = check_crossed(&helical(6, 45.0, Hand::Right, ShiftMode::None), &partner).unwrap_err();
+        assert!(e.reason.contains("at helix angle 45°") && e.reason.ends_with("use at least 7 teeth"), "{}", e.reason);
+        assert!(check_crossed(&helical(7, 45.0, Hand::Right, ShiftMode::None), &helical(30, 45.0, Hand::Right, ShiftMode::None)).is_ok());
+        // through crossed_partner too
+        let picked = helical(8, 20.0, Hand::Right, ShiftMode::None);
+        let e = crossed_partner(&picked, &request(30, picked.centre.clone()), 25.0, Hand::Right).unwrap_err();
+        assert!(e.reason.contains("8 teeth are undercut"), "{}", e.reason);
+    }
+
     #[test]
     fn crossed_refusals() {
         let picked = helical(20, 20.0, Hand::Right, ShiftMode::None);
@@ -265,11 +314,17 @@ mod tests {
         assert!(e.reason.contains("(shaft angle 0.5°)"), "{}", e.reason);
         assert!(check_crossed(&picked, &helical(15, 21.5, Hand::Left, ShiftMode::None)).is_ok());
 
-        // 12 teeth, helix 20, Auto: x 0.167050
+        // 12 teeth, helix 20, Auto: x 0.167050; without its shift it would be undercut, so the
+        // refusal does not send the user to profile shift None
         let shifted = helical(12, 20.0, Hand::Right, ShiftMode::Auto);
         let e = crossed_partner(&shifted, &req, 25.0, Hand::Right).unwrap_err();
         assert_eq!(e.field, "gear");
-        assert_eq!(e.reason, "crossed helical gears are built without profile shift, and the picked gear has a shift of 0.167");
+        assert_eq!(e.reason, TOO_FEW_12);
+        // a shift the gear does not need: the shift refusal
+        let shifted = helical(20, 20.0, Hand::Right, ShiftMode::Manual(0.2));
+        let e = check_crossed(&shifted, &partner).unwrap_err();
+        assert_eq!(e.field, "gear");
+        assert_eq!(e.reason, "crossed helical gears are built without profile shift, and the picked gear has a shift of 0.200");
         let e = check_crossed(&picked, &GearSpec { shift: ShiftMode::Manual(0.2), ..partner.clone() }).unwrap_err();
         assert_eq!(e.field, "profile_shift");
         assert_eq!(e.reason, "crossed helical gears are built without profile shift, and the partner has a shift of 0.200");

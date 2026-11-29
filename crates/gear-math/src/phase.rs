@@ -166,10 +166,12 @@ mod tests {
             (GearType::Herringbone, 10.0, 10.0),
             (GearType::DoubleHelical, 10.0, 10.0),
         ];
-        for (family, w1, w2) in families {
+        // the picked gear of either hand, the partner of the other
+        let hands = [(Hand::Right, Hand::Left), (Hand::Left, Hand::Right)];
+        for ((family, w1, w2), (hand1, hand2)) in families.into_iter().flat_map(|f| hands.clone().map(|h| (f.clone(), h))) {
             for (z1, z2) in [(20, 40), (12, 31), (17, 23), (31, 12)] {
-                let picked = with(family.clone(), Hand::Right, z1, w1);
-                let partner = with(family.clone(), Hand::Left, z2, w2);
+                let picked = with(family.clone(), hand1.clone(), z1, w1);
+                let partner = with(family.clone(), hand2.clone(), z2, w2);
                 let ratio = z1 as f64 / z2 as f64;
                 for psi_deg in [0.0_f64, 3.3, 11.0, 47.0, -130.0] {
                     for theta_deg in [0.0_f64, 30.0, 37.0, 181.0, -75.0] {
@@ -178,7 +180,7 @@ mod tests {
                         // The sections at the shared mid-plane, from the outlines themselves.
                         let teeth = tooth_centres(&picked, psi + builder_mid_rotation(&picked));
                         let spaces = space_centres(&tooth_centres(&partner, phi + builder_mid_rotation(&partner)));
-                        let what = format!("{family:?} z{z1} w{w1} + z{z2} w{w2}, psi {psi_deg}, theta {theta_deg}");
+                        let what = format!("{family:?} {hand1:?} z{z1} w{w1} + z{z2} w{w2}, psi {psi_deg}, theta {theta_deg}");
                         // Turn the pair until a picked tooth centre lies on the line of centres
                         // (at theta from the picked centre); the partner turns the other way by
                         // z1 / z2, and a space centre must then face it (at theta + pi from the

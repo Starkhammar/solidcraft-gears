@@ -228,7 +228,8 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
                 "spec": to_params(&r.spec, &r.placement, None),
                 "axis_now": now.map(|f| f.z),
                 "origin_now": now.map(|f| f.origin),
-                "shaft_of": store.shaft_base(id),
+                // A gear whose lock is gone turns on no shaft.
+                "shaft_of": if store.lost_locks.contains(id) { Some(id.clone()) } else { store.shaft_base(id) },
             })
         })
         .collect();
@@ -1187,6 +1188,22 @@ mod tests {
         // SolidCraft names a renamed component's placement <name>:1 (commands.md)
         assert_eq!(host.document["gears"]["g1"]["occurrence"], "Spur m2 z30:1");
         execute(&mut host, "create", &json!({"gear_id": "g1", "teeth": 30, "face_width": 12})).unwrap();
+    }
+
+    /// A gear whose `<id> Shaft` lock is gone turns on no shaft: `shaft_of` is its own id.
+    #[test]
+    fn list_gives_a_gear_without_its_lock_its_own_shaft() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 30})).unwrap();
+        let shaft_of = |host: &mut FakeHost, id: &str| {
+            let reply = execute(host, "list", &json!({})).unwrap();
+            reply["gears"].as_array().unwrap().iter().find(|g| g["gear"] == id).unwrap()["shaft_of"].clone()
+        };
+        assert_eq!(shaft_of(&mut host, "g2"), "g1");
+        host.joints.retain(|j| j.name != "g2 Shaft");
+        assert_eq!(shaft_of(&mut host, "g2"), "g2");
+        assert_eq!(shaft_of(&mut host, "g1"), "g1");
     }
 
     #[test]

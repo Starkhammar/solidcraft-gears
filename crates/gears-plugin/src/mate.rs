@@ -110,7 +110,8 @@ fn finish(host: &mut dyn Host, mut store: Store, id: String, record: GearRecord,
 /// `bore_type`; a groove copied with type `same` (same shaft) on `face_width`; for the relations
 /// that mesh, a copied face width on `own_face_width` and a copied tooth value (module, pressure
 /// angle, addendum, dedendum, backlash, the frozen shift, groove, and on a parallel axis helix
-/// angle and hand) on the size field, the only tooth value chosen. Any other refusal is unchanged.
+/// angle and hand) on the size field, the only tooth value chosen, and a refusal of the tooth
+/// count on `ratio` when sizing by ratio. Any other refusal is unchanged.
 fn on_shown_field(e: SpecError, params: &MateParams, picked_id: &str, picked: &GearSpec) -> SpecError {
     let same_shaft = params.relation == Relation::SameShaft;
     let copied = |what: String, choose: &str| format!("gear {picked_id}'s {what} does not fit this gear ({}): {choose}", e.reason);
@@ -127,6 +128,12 @@ fn on_shown_field(e: SpecError, params: &MateParams, picked_id: &str, picked: &G
             (size_field(params), copied_tooth(&e, picked_id))
         }
         "helix_angle" | "hand" if params.relation == Relation::Meshes => (size_field(params), copied_tooth(&e, picked_id)),
+        // A refusal of the tooth count (tip clearance, contact ratio, collision, undercut) when
+        // the dialog sizes by ratio and hides `teeth`.
+        "teeth" if !same_shaft => match params.size {
+            Size::Ratio(r) => ("ratio", format!("ratio {r} gives {} teeth: {}", (r * picked.teeth as f64).round(), e.reason)),
+            Size::Teeth(_) => return e,
+        },
         _ => return e,
     };
     SpecError { field, reason }
@@ -194,6 +201,10 @@ fn plan_crossed(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plan
     let request = params.request(spec, teeth);
     let named = |mut e: SpecError| {
         e.reason = e.reason.replace("the picked gear", &format!("gear {}", picked.id));
+        // A refusal of the picked gear itself names the field it was picked by.
+        if e.field == "gear" {
+            e.field = target_field(&params.target);
+        }
         EntryError::Invalid(on_shown_field(e, params, &picked.id, spec))
     };
     let partner = crossed_partner(spec, &request, params.helix_angle_deg, params.hand.clone()).map_err(named)?;
@@ -301,7 +312,14 @@ fn same_shaft(
                 None => return Err(unread(&owner)),
             },
         },
-        None => return Err(unread("owning its axis joint")),
+        None => {
+            let reason = format!(
+                "the base gear of gear {}'s shaft, which owned its axis joint {}, is gone or its saved data cannot be read, \
+                 so nothing can be locked to the shaft: make a new gear with Create Gear and stack on that",
+                picked.id, picked.record.joint
+            );
+            return Err(refuse(target_field(&params.target), reason));
+        }
     };
     let joining = Joining::Locked { base, shared: picked.record.joint.clone() };
     let axis = picked.record.placement.axis;
@@ -1085,6 +1103,59 @@ mod tests {
     }
 
     #[test]
+    fn an_undercut_or_shifted_pick_names_the_field_it_was_picked_by() {
+        for g1 in [json!({"type": "helical", "teeth": 12}), json!({"type": "helical", "profile_shift_mode": "manual", "profile_shift": 0.2})] {
+            let mut host = with_g1(g1.clone());
+            let params = json!({"gear": [{"type": "body", "name": "g1 Gear"}], "relation": "crossed", "size_by": "teeth", "helix_angle": 25, "hand": "right", "teeth": 15});
+            let e = invalid(execute(&mut host, "mate", &params));
+            assert_eq!(e.field, "gear", "{g1}: {}", e.reason);
+            assert!(e.reason.contains("gear g1 has "), "{g1}: {}", e.reason);
+            assert!(built_nothing(&host));
+        }
+    }
+
+    /// A refusal gear-math puts on `teeth` is put on `ratio` when the dialog sizes by ratio (and
+    /// hides `teeth`), saying which tooth count the ratio gave.
+    #[test]
+    fn a_teeth_refusal_is_put_on_ratio_when_sized_by_ratio() {
+        // crossed: a 12-tooth partner would be undercut
+        let mut host = with_g1(json!({"type": "helical", "bore_type": "none"}));
+        let params = json!({"gear_id": "g1", "relation": "crossed", "size_by": "ratio", "ratio": 0.6, "helix_angle": 25, "hand": "right"});
+        let e = invalid(execute(&mut host, "mate", &params));
+        assert_eq!(e.field, "ratio", "{}", e.reason);
+        assert!(e.reason.starts_with("ratio 0.6 gives 12 teeth: a crossed helical partner"), "{}", e.reason);
+        assert!(e.reason.ends_with("use at least 14 teeth"), "{}", e.reason);
+        let params = json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 12, "helix_angle": 25, "hand": "right"});
+        assert_eq!(invalid(execute(&mut host, "mate", &params)).field, "teeth");
+        // meshes: an unshifted 7-tooth pinion collides with its 14-tooth partner
+        let mut host = with_g1(json!({"teeth": 7, "profile_shift_mode": "none", "bore_type": "none"}));
+        let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "ratio", "ratio": 2})));
+        assert_eq!(e.field, "ratio", "{}", e.reason);
+        assert!(e.reason.starts_with("ratio 2 gives 14 teeth: the teeth of this pair would collide"), "{}", e.reason);
+        let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 14})));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert!(built_nothing(&host));
+    }
+
+    /// The reachable case of a shaft without a base: the base gear's body was deleted by hand,
+    /// its axis joint and the shaft gear's lock remain.
+    #[test]
+    fn stacking_on_a_shaft_whose_base_gear_is_gone() {
+        let mut host = with_g1(json!({}));
+        execute(&mut host, "mate", &shaft("g1", json!({"teeth": 30}))).unwrap();
+        host.parts[0].bodies.clear();
+        host.calls.clear();
+        let e = invalid(execute(&mut host, "mate", &shaft("g2", json!({"teeth": 40}))));
+        assert_eq!(e.field, "gear_id");
+        assert_eq!(
+            e.reason,
+            "the base gear of gear g2's shaft, which owned its axis joint g1 Axis, is gone or its saved data cannot be read, \
+             so nothing can be locked to the shaft: make a new gear with Create Gear and stack on that"
+        );
+        assert!(built_nothing(&host));
+    }
+
+    #[test]
     fn crossed_refusals() {
         let crossed = |extra: Value| {
             let mut p = json!({"gear_id": "g1", "relation": "crossed", "helix_angle": 25, "hand": "right", "teeth": 15});
@@ -1094,7 +1165,11 @@ mod tests {
         let cases = [
             (json!({}), crossed(json!({})), "type", "crossed axes need two helical gears"),
             (json!({"type": "helical"}), crossed(json!({"helix_angle": 20, "hand": "left"})), "helix_angle", "shaft angle 0"),
-            (json!({"type": "helical", "teeth": 12}), crossed(json!({})), "gear", "gear g1 has a shift"),
+            // a shift g1 does not need (z20); by id, so the refusal names gear_id
+            (json!({"type": "helical", "profile_shift_mode": "manual", "profile_shift": 0.2}), crossed(json!({})), "gear_id", "gear g1 has a shift of 0.200"),
+            // z12 needs its Auto shift: shift None would leave it undercut, so the refusal says so
+            (json!({"type": "helical", "teeth": 12}), crossed(json!({})), "gear_id", "gear g1 has too few teeth for a crossed mate at helix angle 20°"),
+            (json!({"type": "helical", "teeth": 12, "profile_shift_mode": "none"}), crossed(json!({})), "gear_id", "use at least 15 teeth"),
             (json!({"type": "helical"}), crossed(json!({"type": "herringbone"})), "type", "crossed axes need two helical gears"),
         ];
         for (g1, params, field, reason) in cases {

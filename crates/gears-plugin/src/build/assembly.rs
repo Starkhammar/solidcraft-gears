@@ -174,15 +174,6 @@ pub fn component_frame_from(list: &Value, id: &str, record: &GearRecord) -> Resu
     }
 }
 
-/// The gear's frame where its component now is ([`component_frame_from`] on a fresh
-/// `component.list`). Every positioned command of a rebuild takes world coordinates
-/// (`solid.cylinder` base and axis, `solid.mirror` plane, `sketch.create` plane by default), so
-/// building in this frame puts the new geometry where the component is.
-pub fn component_frame(host: &mut dyn Host, id: &str, record: &GearRecord) -> Result<Frame, HostError> {
-    let list = host.run("component.list", json!({}))?;
-    component_frame_from(&list, id, record)
-}
-
 /// Deletes the gear's features and sketches, which takes its body with them; the component, its
 /// placement and the joint stay. The gear's component must be active. Only what is still in the
 /// component is deleted, so a feature the user deleted by hand does not fail the rebuild.

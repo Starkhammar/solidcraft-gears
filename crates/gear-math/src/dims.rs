@@ -54,6 +54,10 @@ pub fn cyl_dims(spec: &GearSpec) -> CylDims {
     let x = match spec.shift {
         ShiftMode::None => 0.0,
         ShiftMode::Manual(x) => x,
+        // Never change this rule without a data migration: gears are saved with shift mode
+        // `auto` and re-evaluated by every rebuild, while partners made by `mate` hold a frozen
+        // copy of the value it gave (`manual` x, or `none`), so a new rule would move the auto
+        // gear's teeth and break its meshes.
         ShiftMode::Auto => undercut_free_shift(spec.addendum, spec.teeth, alpha_t, beta).max(0.0),
     };
     let pitch_r = z * m_t / 2.0;

@@ -1,0 +1,19 @@
+{
+  "description": "helical-z12-none.sc: g1 is a right-hand 20 degree helical gear with 12 teeth and profile shift None (what the crossed shift refusal used to advise for a 12-tooth gear with Auto shift). Without shift it is undercut, and crossed pairs cannot use shift, so a crossed mate is refused before anything is built, naming the least tooth count at its helix angle (2 cos 20 / sin^2 21.173 = 14.40: 15), on gear_id since the gear was named by id. On real solids an undercut 6-tooth gear of this kind collides with its crossed partner (docs/reference/commands.md).",
+  "entry": "mate",
+  "params": {
+    "gear_id": "g1",
+    "relation": "crossed",
+    "size_by": "teeth",
+    "helix_angle": 25,
+    "hand": "right",
+    "teeth": 30,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "helical-z12-none.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "gear_id: gear g1 has too few teeth for a crossed mate at helix angle 20°: crossed helical gears cannot use profile shift, and without it 12 teeth are undercut; use at least 15 teeth"
+  }
+}
