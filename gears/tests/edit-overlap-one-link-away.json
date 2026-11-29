@@ -1,0 +1,10 @@
+{
+  "description": "shaft-below-train.sc: g1 spur m2 z20 (tip radius 22, z 0..10); g2 m1.5 z18 on its shaft below (z -10..0); g3 m1.5 z40 meshing g2 (tip radius 31.5, 43.5 from the axis, z -10..0). g3 rebuilt 14 wide keeps 10 mm overlap with g2, so it is built, but it now spans z -10..4 and 22 + 31.5 > 43.5: its bounding cylinder reaches into g1, which it did not before, so the reply warns overlaps_gear naming g1 (as mate warns; an edit is not refused for it).",
+  "entry": "create",
+  "params": {"gear_id": "g3", "module": 1.5, "teeth": 40, "profile_shift_mode": "none", "face_width": 14, "bore_type": "none", "root_fillet": false},
+  "design": "shaft-below-train.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g3", "warnings": [{"code": "overlaps_gear", "message": "gear g3 now overlaps gear g1"}]}},
+    "model": {"body_count": 3}
+  }
+}

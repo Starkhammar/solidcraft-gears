@@ -204,19 +204,36 @@ pub fn remove_geometry(host: &mut dyn Host, id: &str, record: &GearRecord) -> Re
 }
 
 /// Renames the gear's component to `name` and returns the names of the component and of its
-/// placement, which SolidCraft renames with it: "Spur m2 z20:1" becomes "<name>:1".
-pub fn rename_component(host: &mut dyn Host, id: &str, record: &GearRecord, name: &str) -> Result<(String, String), HostError> {
+/// placement, which SolidCraft renames with it ("Spur m2 z20:1" becomes "<name>:1",
+/// commands.md): read back from the design by the placement's id `occurrence`, else made.
+pub fn rename_component(
+    host: &mut dyn Host,
+    id: &str,
+    record: &GearRecord,
+    occurrence: Option<u64>,
+    name: &str,
+) -> Result<(String, String), HostError> {
     let list = host.run("component.list", json!({}))?;
     let target = component_ref(&list, find_component(&list, id, record)?);
     let reply = host.run("component.rename", json!({"component": target, "name": name}))?;
     let component = reply["name"]
         .as_str()
         .ok_or_else(|| failed(format!("component.rename for gear {id} replied without a name: {reply}")))?;
-    let occurrence = match record.occurrence.strip_prefix(record.component.as_str()) {
-        Some(n) if n.starts_with(':') => format!("{component}{n}"),
-        _ => format!("{component}:1"),
+    let component = component.to_string();
+    let listed = match occurrence {
+        Some(occurrence) => {
+            let list = host.run("component.list", json!({}))?;
+            let name = components(&list)
+                .flat_map(occurrences)
+                .find(|o| o["id"].as_u64() == Some(occurrence))
+                .and_then(|o| o["name"].as_str())
+                .map(String::from);
+            name
+        }
+        None => None,
     };
-    Ok((component.to_string(), occurrence))
+    let placement = listed.unwrap_or_else(|| format!("{component}:1"));
+    Ok((component, placement))
 }
 
 fn failed(message: String) -> HostError {

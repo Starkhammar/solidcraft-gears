@@ -359,12 +359,18 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   addendum, dedendum, backlash and (double helical) groove; a meshing herringbone or double
   helical gear also its face width. A face width change must keep 1 mm of axial overlap with a
   parallel mate and the crossed contact 1 mm inside the teeth; on a shaft, growth into a
-  neighbour is refused and a changed gap warned (`shaft_gap`). Verified on real bodies
+  neighbour is refused and a changed gap warned (`shaft_gap`). The shaft is every gear naming
+  the same axis joint (a gear whose lock is gone is on none), not only the linked ones. A change
+  of root fillet or tooth chamfer re-runs `check_external` with each parallel mate. Any other gear
+  whose bounding cylinder the edit newly reaches is warned `overlaps_gear` (case
+  `edit-overlap-one-link-away`, design `shaft-below-train.sc`). Verified on real bodies
   (2026-11-29, `just mesh-check`, 19 samples each, all `clear: true`): `edit-spur-width` (spur
   pair driven to 7 deg, g1 rebuilt 12 wide with hub, D bore and holes, g2 rebuilt 8 wide without
   fillet), `edit-shaft-train` (driven to 11 deg, g2 rebuilt 8 wide with a hub, g1 rebuilt 7 wide:
   `shaft_gap` 3.00 mm), `edit-crossed-bore` (crossed pair driven to 5 deg, the tilted g2 rebuilt
-  with a hex bore). A rebuilt crossed partner stays tilted in place (case
+  with a hex bore), `edit-helical-width` (helical R z20 + L z30 at 40 deg, driven to 6 deg, g1
+  rebuilt 16 wide: the sweep starts at the stored lower face with a constant lead, so the tooth
+  angle at every height is unchanged). A rebuilt crossed partner stays tilted in place (case
   `edit-crossed-partner-bore` on `crossed-pair.sc`: bbox and centre of mass unchanged, volume less
   the bore).
 - **A field shown under its controller's default must also be shown without it.** SolidCraft
@@ -587,6 +593,17 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   a second rebuild (`face_width: 20`) found that placement, rebuilt turned (1 body, 55366.721 mm³,
   z 0..20), and `joint.list` showed no errors, 1 dof, angle 30; storage held `component: "Spur m2
   z30"`, `occurrence: "Spur m2 z30:1"`. Case `edit-rebuild-renames`.
+- **The placement after a rename is `<new name>:1`** (2026-11-29, `run --results`, target scratch
+  script: `create` g1, `component.create` of `Other` and of `Spur m2 z24`, rebuilds of g1 to 30
+  and then 24 teeth, `component.list` after each step). The rebuild to 30 teeth renamed component
+  1 to `Spur m2 z30`, placement 2 `Spur m2 z30:1`, with `Other:1` (placement 7) and `Spur m2
+  z24:1` (placement 9) present. The rebuild to 24 teeth, whose name `Spur m2 z24` was taken, was
+  made unique as `Spur m2 z24 (g1)`, placement `Spur m2 z24 (g1):1`. `component.rename` of `Other`
+  onto that same name gave both placements `Spur m2 z24 (g1):1` (ids 2 and 7). Renaming `Spur m2
+  z24` to `Fresh` gave `Fresh:1`. So the number after the colon counts the placements of that
+  component, not of the name (V5's `Spur m2 z20:2` was a second component *created* under a
+  taken name; a rename does not renumber). A rebuild reads the renamed placement's name back from
+  `component.list` by its id rather than making it (case `edit-after-rename` on `spur-z24.sc`).
 - `component.rename` to a name another component already has is accepted: both components are then
   named `Other`, both placements `Other:1` (probe: `component.create {name: "Other"}`, then
   `component.rename` of `Spur m2 z20` to `Other`).
@@ -601,7 +618,9 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   skip its id, `list` reports it under `unreadable: [{gear, reason}]`, and only `create`/`edit`
   with its `gear_id` or a pick of its body is refused ("the saved data of gear <id> cannot be
   read"). Only a document that cannot be read as a whole fails every entry.
-- **Same-named components.** Reconcile takes the bodies of all components sharing a gear's
+- **Same-named components.** A record with an `occurrence_id` is checked against the component
+  holding that placement only, while it still has the stored name (a stale id, or one whose
+  component was renamed, drops the gear). For a record without one (stage 1), reconcile takes the bodies of all components sharing a gear's
   component name together. A renamed body is adopted only if no other gear names it and it is the
   only such body, or, among several, the one named `<id> ...`; otherwise the stored name stays.
 

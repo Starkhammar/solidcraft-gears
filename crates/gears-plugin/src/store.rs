@@ -106,6 +106,9 @@ pub struct Store {
     pub unreadable_links: Vec<Unreadable>,
     /// Every component name [`Store::reconcile`] saw in the design; not part of the document.
     pub component_names: BTreeSet<String>,
+    /// The gears whose `lock` [`Store::check_links`] did not find among the design's joints: they
+    /// no longer turn with their shaft. Not part of the document.
+    pub lost_locks: BTreeSet<String>,
 }
 
 /// A stored record that cannot be read: its JSON as saved, and why.
@@ -122,6 +125,7 @@ impl Default for Store {
             gears: BTreeMap::new(), links: Vec::new(), formats: Formats::default(), unreadable: BTreeMap::new(),
             unreadable_links: Vec::new(),
             component_names: BTreeSet::new(),
+            lost_locks: BTreeSet::new(),
         }
     }
 }
@@ -237,7 +241,7 @@ impl Store {
             };
             gears.insert(id, record);
         }
-        Ok(Store { next_id: stored.next_id, gears, links, formats, unreadable, unreadable_links, component_names: BTreeSet::new() })
+        Ok(Store { next_id: stored.next_id, gears, links, formats, unreadable, unreadable_links, ..Store::default() })
     }
 
     /// Writes the store into the design (one undo step with the rest of the run).
@@ -383,7 +387,15 @@ impl Store {
     /// kept while `joints` has a `gear` coupling between the two gears' `joint`s (either way
     /// round), a `shaft` link while `joints` has gear `b`'s `lock` (without one it is lost). A link of
     /// another kind, or naming a gear that is not readable here, is kept. Nothing is saved here.
+    ///
+    /// Also records in `lost_locks` the readable gears whose `lock` is not among `joints`.
     pub fn check_links(&mut self, joints: &Joints) -> Vec<Link> {
+        self.lost_locks = self
+            .gears
+            .iter()
+            .filter(|(_, r)| r.lock.as_ref().is_some_and(|lock| !joints.ids.contains_key(lock)))
+            .map(|(id, _)| id.clone())
+            .collect();
         let id_of = |gear: &str| Some(joints.ids.get(&self.gears.get(gear)?.joint).copied());
         let holds = |link: &Link| -> bool {
             match link.kind.as_str() {
@@ -418,6 +430,39 @@ impl Store {
             .collect();
         mates.sort();
         mates
+    }
+
+    /// The id of the gear that owns gear `id`'s axis joint: `id` itself when it has no `lock`,
+    /// else the gear, readable or not, that names the same `joint` without a `lock` (none when
+    /// there is no such gear).
+    pub fn shaft_base(&self, id: &str) -> Option<String> {
+        let record = self.gears.get(id)?;
+        if record.lock.is_none() {
+            return Some(id.to_string());
+        }
+        let readable = self.gears.iter().find(|(_, r)| r.joint == record.joint && r.lock.is_none()).map(|(g, _)| g.clone());
+        readable.or_else(|| {
+            self.unreadable
+                .iter()
+                .find(|(_, u)| u.raw["joint"] == record.joint.as_str() && u.raw["lock"].is_null())
+                .map(|(g, _)| g.clone())
+        })
+    }
+
+    /// The other readable gears on gear `id`'s shaft: those naming the same axis joint, of
+    /// which one owns it and the others are locked to it (a gear whose lock is lost is on no
+    /// shaft). Derived from the records and joints, so a deleted gear between two others leaves
+    /// them on one shaft. Sorted.
+    pub fn shaft_members(&self, id: &str) -> Vec<String> {
+        let Some(record) = self.gears.get(id).filter(|_| !self.lost_locks.contains(id)) else { return Vec::new() };
+        let mut members: Vec<String> = self
+            .gears
+            .iter()
+            .filter(|(g, r)| g.as_str() != id && r.joint == record.joint && !self.lost_locks.contains(g.as_str()))
+            .map(|(g, _)| g.clone())
+            .collect();
+        members.sort();
+        members
     }
 
     /// A fresh gear id: "g1", "g2", ..., never one a record already has.

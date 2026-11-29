@@ -91,6 +91,9 @@ pub struct FakeComponent {
     /// Its id and its placement's id (`component.create` gives 2k and 2k + 1 for the k-th).
     pub id: u64,
     pub occurrence_id: u64,
+    /// The number in its placement's name, `<name>:<number>` (none: 1). A rename makes it 1, as
+    /// SolidCraft does (commands.md).
+    pub number: Option<u32>,
     /// Its placement's transform, column-major (`m[column][row]`); none leaves it out.
     pub transform: Option<[[f64; 4]; 4]>,
     /// Every `body_name` a feature made in it gave, until a test changes the list.
@@ -101,6 +104,11 @@ pub struct FakeComponent {
 
 #[cfg(test)]
 impl FakeComponent {
+    /// Its placement's name.
+    fn placement(&self) -> String {
+        format!("{}:{}", self.name, self.number.unwrap_or(1))
+    }
+
     /// Whether a command's `component` names this one: by name, or by its numeric id (V5).
     fn is(&self, component: &Value) -> bool {
         *component == self.name.as_str() || component.as_u64() == Some(self.id)
@@ -134,7 +142,7 @@ impl FakeHost {
         }
         self.parts
             .iter()
-            .find(|p| *occurrence == format!("{}:1", p.name).as_str() || occurrence.as_u64() == Some(p.occurrence_id))
+            .find(|p| *occurrence == p.placement().as_str() || occurrence.as_u64() == Some(p.occurrence_id))
             .map(|p| p.occurrence_id)
     }
 
@@ -292,6 +300,7 @@ impl Host for FakeHost {
                     return Err(HostError { kind: HostErrorKind::CommandFailed, message });
                 };
                 self.parts[i].name = params["name"].as_str().unwrap_or_default().to_string();
+                self.parts[i].number = None;
                 json!({"component": i + 1, "name": params["name"]})
             }
             "component.activate.parent" => {
@@ -303,7 +312,7 @@ impl Host for FakeHost {
                     self.parts
                         .iter()
                         .map(|p| {
-                            let mut occurrence = json!({"id": p.occurrence_id, "component": p.id, "name": format!("{}:1", p.name)});
+                            let mut occurrence = json!({"id": p.occurrence_id, "component": p.id, "name": p.placement()});
                             if let Some(t) = p.transform {
                                 occurrence["transform"] = json!(t);
                             }

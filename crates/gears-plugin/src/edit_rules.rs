@@ -4,11 +4,11 @@
 
 use crate::build::assembly::component_frame_from;
 use crate::frame::{dot, Frame};
-use crate::host::HostError;
-use crate::mate::hub_height;
+use crate::mate::{cylinders_overlap, hub_height};
 use crate::store::{kinds, Store};
 use gear_math::dims::cyl_dims;
-use gear_math::spec::{GearSpec, GearType, SpecError};
+use gear_math::mesh::check_external;
+use gear_math::spec::{GearSpec, GearType, ShiftMode, SpecError};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -24,12 +24,11 @@ pub fn linked(store: &Store, id: &str) -> Vec<String> {
     ids
 }
 
-/// Where each readable gear of `ids` now stands, from a `component.list` reply (an id that is
-/// not a readable gear is left out).
-pub fn gear_frames(list: &Value, store: &Store, ids: &[String]) -> Result<BTreeMap<String, Frame>, HostError> {
+/// Where each readable gear of `ids` now stands, from a `component.list` reply. An id that is
+/// not a readable gear, or whose placement cannot be found there, is left out.
+pub fn gear_frames(list: &Value, store: &Store, ids: &[String]) -> BTreeMap<String, Frame> {
     ids.iter()
-        .filter_map(|id| store.gears.get(id).map(|record| (id, record)))
-        .map(|(id, record)| component_frame_from(list, id, record).map(|frame| (id.clone(), frame)))
+        .filter_map(|id| Some((id.clone(), component_frame_from(list, id, store.gears.get(id)?).ok()?)))
         .collect()
 }
 
@@ -75,10 +74,14 @@ fn overlap(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// Only the links in `store` count (those `check_links` kept), either way round. A gear that
 /// meshes (`gear` or `crossed` links) keeps its tooth shape ([`locked_change`]), and a meshing
 /// herringbone or double helical gear its face width (its apex or rows stay matched to the
-/// mate's). A face width change must leave at least 1 mm of axial overlap with a parallel mate
-/// and the contact with a crossed mate at least 1 mm inside the teeth. A gear on a shaft may not
-/// grow into a neighbour on it (neighbours are not moved); a gap that changes is warned. Where a
-/// gear stands is read from `frames`; a gear missing there is not checked against.
+/// mate's); a change of its tooth profile (root fillet, tooth chamfer) must still pass the pair
+/// check with each parallel mate. A face width change must leave at least 1 mm of axial overlap
+/// with a parallel mate and the contact with a crossed mate at least 1 mm inside the teeth. A gear
+/// may not grow into another gear on its shaft (the gears naming its axis joint, whatever the
+/// links say; neighbours are not moved); a changed gap to the next gear up is warned. Any other
+/// gear the edited gear's bounding cylinder now overlaps, and did not before, is warned
+/// (`overlaps_gear`), as `mate` warns. Where a gear stands is read from `frames`: a linked gear or
+/// shaft neighbour missing there is refused, any other is not checked against.
 pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, Frame>) -> Result<Vec<Value>, SpecError> {
     let Some(old) = store.gears.get(id).map(|r| &r.spec) else { return Ok(Vec::new()) };
     let mates = store.mates_of(id);
@@ -92,7 +95,9 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
     };
     if !mates.is_empty() {
         if let Some(field) = locked_change(old, new) {
-            return refuse(field, keeps(field));
+            // The shift's value is shown only for a manual shift.
+            let shown = if field == "profile_shift" && !matches!(new.shift, ShiftMode::Manual(_)) { "profile_shift_mode" } else { field };
+            return refuse(shown, keeps(field));
         }
         let paired = matches!(old.gear_type, GearType::Herringbone | GearType::DoubleHelical);
         if paired && old.face_width != new.face_width {
@@ -100,18 +105,28 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
         }
     }
     let Some(f) = frames.get(id) else { return Ok(Vec::new()) };
+    let members = store.shaft_members(id);
+    let neighbours = linked(store, id).into_iter().chain(members.iter().cloned());
+    if let Some(gone) = neighbours.filter(|g| store.gears.contains_key(g)).find(|g| !frames.contains_key(g)) {
+        return refuse("gear_id", format!("the placement of gear {gone}, linked to gear {id}, cannot be found"));
+    }
+    let profile_changed = old.print.root_fillet != new.print.root_fillet || old.print.tooth_chamfer != new.print.tooth_chamfer;
     let width_changed = old.face_width != new.face_width;
-    let (old_top, new_top) = (old.face_width + hub_height(old), new.face_width + hub_height(new));
-    let mut warnings = Vec::new();
+    let towards = |m: &Frame| dot(std::array::from_fn(|i| m.origin[i] - f.origin[i]), f.z);
     for link in &store.links {
         let other = if link.a == id { &link.b } else if link.b == id { &link.a } else { continue };
         let (Some(m), Some(mate)) = (frames.get(other), store.gears.get(other)) else { continue };
-        let towards = |m: &Frame| dot(std::array::from_fn(|i| m.origin[i] - f.origin[i]), f.z);
         match link.kind.as_str() {
-            kinds::GEAR if width_changed => {
+            kinds::GEAR => {
+                if profile_changed {
+                    if let Err(e) = check_external(new, &mate.spec) {
+                        let field = if old.print.root_fillet != new.print.root_fillet { "root_fillet" } else { "tooth_chamfer" };
+                        return refuse(field, format!("with this change gear {id} no longer meshes with gear {other}: {}", e.reason));
+                    }
+                }
                 let s = towards(m);
                 let shared = overlap((0.0, new.face_width), (s, s + mate.spec.face_width));
-                if shared < 1.0 {
+                if width_changed && shared < 1.0 {
                     let reason = format!("gear {id} would overlap gear {other} by only {shared:.2} mm along the axis (at least 1 mm)");
                     return refuse("face_width", reason);
                 }
@@ -125,20 +140,38 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
                     return refuse("face_width", format!("the contact with gear {other} would leave the teeth of gear {id}"));
                 }
             }
-            kinds::SHAFT if old_top != new_top => {
-                let s = towards(m);
-                let theirs = (s, s + mate.spec.face_width + hub_height(&mate.spec));
-                let (before, after) = (overlap((0.0, old_top), theirs), overlap((0.0, new_top), theirs));
-                if after > 1e-6 {
-                    let field = if new.face_width > old.face_width { "face_width" } else { "hub_height" };
-                    return refuse(field, format!("gear {id} would run into gear {other} on the same shaft"));
-                }
-                if (after - before).abs() > 1e-9 {
-                    let message = format!("the gap to gear {other} on the same shaft is now {:.2} mm", -after);
-                    warnings.push(json!({"code": "shaft_gap", "message": message}));
-                }
-            }
             _ => {}
+        }
+    }
+
+    let mut warnings = Vec::new();
+    let (old_top, new_top) = (old.face_width + hub_height(old), new.face_width + hub_height(new));
+    if old_top != new_top {
+        // Every gear on the shaft, as a range along this gear's axis.
+        let ranges: Vec<(&String, (f64, f64))> = members
+            .iter()
+            .map(|g| {
+                let (s, spec) = (towards(&frames[g]), &store.gears[g].spec);
+                (g, (s, s + spec.face_width + hub_height(spec)))
+            })
+            .collect();
+        if let Some((other, _)) = ranges.iter().find(|(_, theirs)| overlap((0.0, new_top), *theirs) > 1e-6) {
+            let field = if new.face_width > old.face_width { "face_width" } else { "hub_height" };
+            return refuse(field, format!("gear {id} would run into gear {other} on the same shaft"));
+        }
+        let above = ranges.iter().filter(|(_, (start, _))| *start >= old_top - 1e-9).min_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+        if let Some((other, (start, _))) = above {
+            let message = format!("the gap to gear {other} on the same shaft is now {:.2} mm", start - new_top);
+            warnings.push(json!({"code": "shaft_gap", "message": message}));
+        }
+    }
+    for (other, record) in &store.gears {
+        if other == id || mates.contains(other) || members.contains(other) {
+            continue;
+        }
+        let Some(o) = frames.get(other) else { continue };
+        if cylinders_overlap(f, new, o, &record.spec) && !cylinders_overlap(f, old, o, &record.spec) {
+            warnings.push(json!({"code": "overlaps_gear", "message": format!("gear {id} now overlaps gear {other}")}));
         }
     }
     Ok(warnings)
@@ -317,6 +350,105 @@ mod tests {
         assert_eq!(reply["warnings"], json!([]));
         // the neighbour was not moved
         assert!(host.calls.iter().all(|(c, _)| c != "occurrence.move"));
+    }
+
+    /// g1 spur m2 z20 (z 0..10, tip radius 22); g2 m1.5 z18 on its shaft below (z -10..0); g3 z40
+    /// meshing g2 (tip radius 31.5, 43.5 from the axis, z -10..0). Without `with_g1`, g2 is made
+    /// by create at z -10 instead (no g1).
+    fn train_below(with_g1: bool) -> FakeHost {
+        let mut host = FakeHost::default();
+        if with_g1 {
+            execute(&mut host, "create", &json!({})).unwrap();
+            let below = json!({"gear_id": "g1", "relation": "same_shaft", "side": "below", "gap": 0, "type": "spur", "module": 1.5, "teeth": 18});
+            execute(&mut host, "mate", &below).unwrap();
+            execute(&mut host, "mate", &json!({"gear_id": "g2", "size_by": "teeth", "teeth": 40})).unwrap();
+        } else {
+            execute(&mut host, "create", &json!({"module": 1.5, "teeth": 18, "pos_z": -10})).unwrap();
+            execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 40})).unwrap();
+        }
+        host.calls.clear();
+        host
+    }
+
+    fn g3_wider() -> Value {
+        json!({"module": 1.5, "teeth": 40, "profile_shift_mode": "none", "face_width": 14})
+    }
+
+    #[test]
+    fn an_edit_that_grows_into_a_gear_one_link_away_warns() {
+        let mut host = train_below(true);
+        // 10 mm overlap with g2 is kept, but g3 (z -10..4) now reaches g1 (z 0..10): 22 + 31.5 > 43.5
+        let reply = edit(&mut host, "g3", g3_wider()).unwrap();
+        assert_eq!(reply["warnings"], json!([{"code": "overlaps_gear", "message": "gear g3 now overlaps gear g1"}]));
+        // the same edit with no g1 in the design
+        let mut host = train_below(false);
+        let reply = edit(&mut host, "g2", g3_wider()).unwrap();
+        assert_eq!(reply["warnings"], json!([]));
+        // a hub growing upwards does it too
+        let mut host = train_below(true);
+        let hub = json!({"module": 1.5, "teeth": 40, "profile_shift_mode": "none", "hub": true, "hub_height": 3});
+        let reply = edit(&mut host, "g3", hub).unwrap();
+        assert_eq!(reply["warnings"][0]["code"], "overlaps_gear");
+    }
+
+    #[test]
+    fn an_overlap_that_was_there_before_is_not_reported_again() {
+        // g2 and g3 both on +x of g1: they overlap each other from the start
+        let mut host = pair(json!({}), json!({"teeth": 20}));
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 20})).unwrap();
+        let reply = edit(&mut host, "g3", json!({"profile_shift_mode": "none", "face_width": 12})).unwrap();
+        assert_eq!(reply["warnings"], json!([]));
+    }
+
+    #[test]
+    fn a_shaft_gear_whose_middle_neighbour_was_deleted_still_counts() {
+        // g2 on g1's shaft (z 10..20), g3 on g2's (z 20..30), both locked to g1; then g2 is deleted
+        let mut host = pair(json!({}), json!({"relation": "same_shaft", "side": "above", "gap": 0}));
+        execute(&mut host, "mate", &json!({"gear_id": "g2", "relation": "same_shaft", "side": "above", "gap": 0, "teeth": 30})).unwrap();
+        host.parts.retain(|p| p.name != "Spur m2 z40 (g2)");
+        host.joints.retain(|j| j.name != "g2 Shaft");
+        let e = refused(edit(&mut host, "g1", json!({"face_width": 25})));
+        assert_eq!((e.field, e.reason.as_str()), ("face_width", "gear g1 would run into gear g3 on the same shaft"));
+        let reply = edit(&mut host, "g1", json!({"face_width": 8})).unwrap();
+        assert_eq!(reply["warnings"][0]["message"], "the gap to gear g3 on the same shaft is now 12.00 mm");
+        let listed = execute(&mut host, "list", &json!({})).unwrap();
+        let g3 = listed["gears"].as_array().unwrap().iter().find(|g| g["gear"] == "g3").unwrap().clone();
+        assert_eq!(g3["shaft_of"], "g1");
+    }
+
+    #[test]
+    fn a_shift_refusal_names_the_mode_unless_it_is_manual() {
+        // 12 teeth: the auto shift is above 0
+        let mut host = pair(json!({"teeth": 12}), json!({}));
+        let e = refused(edit(&mut host, "g1", json!({"teeth": 12, "profile_shift_mode": "none"})));
+        assert_eq!(e.field, "profile_shift_mode", "{}", e.reason);
+        assert!(e.reason.contains("so its profile shift cannot change"), "{}", e.reason);
+        let e = refused(edit(&mut host, "g1", json!({"teeth": 12, "profile_shift_mode": "manual", "profile_shift": 0.9})));
+        assert_eq!(e.field, "profile_shift");
+    }
+
+    #[test]
+    fn a_profile_change_that_breaks_the_pair_is_refused() {
+        let mut host = pair(json!({}), json!({}));
+        // a mate whose stored spec no longer meshes with g1 (saved specs are read unvalidated)
+        // (g2's tips, 1.5 module, would reach into g1's root)
+        host.document["gears"]["g2"]["spec"]["addendum"] = json!(1.5);
+        host.document["gears"]["g2"]["spec"]["dedendum"] = json!(2.0);
+        let e = refused(edit(&mut host, "g1", json!({"root_fillet": false})));
+        assert_eq!(e.field, "root_fillet", "{}", e.reason);
+        assert!(e.reason.starts_with("with this change gear g1 no longer meshes with gear g2: "), "{}", e.reason);
+        assert!(built_nothing(&host));
+        // a change that leaves the tooth profile alone does not re-run the pair check
+        edit(&mut host, "g1", json!({"bore_type": "none"})).unwrap();
+    }
+
+    #[test]
+    fn a_mate_whose_placement_is_gone_is_a_refusal() {
+        let mut host = pair(json!({}), json!({}));
+        host.document["gears"]["g2"]["occurrence"] = json!("Elsewhere:1");
+        let e = refused(edit(&mut host, "g1", json!({"face_width": 12})));
+        assert_eq!((e.field, e.reason.as_str()), ("gear_id", "the placement of gear g2, linked to gear g1, cannot be found"));
+        assert!(built_nothing(&host));
     }
 
     #[test]

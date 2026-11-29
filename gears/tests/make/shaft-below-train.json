@@ -1,0 +1,4 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "same_shaft", "side": "below", "gap": 0, "type": "spur", "module": 1.5, "teeth": 18, "bore_type": "none", "root_fillet": false}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g2", "relation": "meshes", "size_by": "teeth", "teeth": 40, "bore_type": "none", "root_fillet": false}}}
+]}

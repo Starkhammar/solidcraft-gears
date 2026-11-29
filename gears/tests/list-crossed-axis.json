@@ -1,0 +1,13 @@
+{
+  "description": "crossed-pair.sc: list gives where each gear now stands. g1 (stored axis Z at the origin) is unchanged: axis_now (0, 0, 1), origin_now (0, 0, 0). g2's stored axis is Z, but its placement tilts it -45 degrees about +x through the contact centre C = (37.834224, 0, 5): axis_now (0, sin 45, cos 45) = (0, 0.707107, 0.707107), origin_now = C - 5 axis_now = (37.834224, -3.535534, 1.464466). Neither is on a shaft with another gear: shaft_of is its own id.",
+  "entry": "list",
+  "params": {},
+  "design": "crossed-pair.sc",
+  "expect": {
+    "reply": {"result": {"gears": [
+      {"gear": "g1", "axis_now": [0, 0, 1], "origin_now": [0, 0, 0], "shaft_of": "g1"},
+      {"gear": "g2", "axis_now": [0, 0.707107, 0.707107], "origin_now": [37.834224, -3.535534, 1.464466], "shaft_of": "g2", "spec": {"axis": "Z"}}
+    ]}},
+    "tolerance": 0.000001
+  }
+}

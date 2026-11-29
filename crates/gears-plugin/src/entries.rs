@@ -4,7 +4,7 @@ use crate::build::assembly::{
     begin_component, component_frame_from, component_ref, find_component, finish_component, placement_id, remove_geometry,
     rename_component,
 };
-use crate::edit_rules::{check_edit, gear_frames, linked};
+use crate::edit_rules::{check_edit, gear_frames};
 use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
 use crate::frame::Frame;
@@ -106,14 +106,12 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
             if moves_the_gear(raw, &params.placement, &old.placement) {
                 notes.push(json!({"code": "placement_ignored", "message": PLACEMENT_IGNORED}));
             }
-            // A linked gear may change only what keeps its meshes and shaft whole.
-            let mut ids = linked(&store, id);
-            if !ids.is_empty() {
-                let list = host.run("component.list", json!({}))?;
-                ids.push(id.clone());
-                let frames = gear_frames(&list, &store, &ids)?;
-                notes.extend(check_edit(&store, id, spec, &frames).map_err(EntryError::Invalid)?);
-            }
+            // An edit may change only what keeps its meshes and shaft whole, and warns of a gear
+            // it now runs into.
+            let list = host.run("component.list", json!({}))?;
+            let ids: Vec<String> = store.gears.keys().cloned().collect();
+            let frames = gear_frames(&list, &store, &ids);
+            notes.extend(check_edit(&store, id, spec, &frames).map_err(EntryError::Invalid)?);
             (id.clone(), rebuild(host, &store, id, old, spec, &dims, preview)?)
         }
     };
@@ -184,7 +182,7 @@ fn rebuild(
     build_centre(host, id, spec, dims, &frame, &mut built, preview)?;
     host.run("component.activate.parent", json!({}))?;
     let (component, occurrence) = if component_name(spec, id) != component_name(&old.spec, id) {
-        rename_component(host, id, old, &unique_component_name(store, spec, id))?
+        rename_component(host, id, old, occurrence_id, &unique_component_name(store, spec, id))?
     } else {
         (old.component.clone(), old.occurrence.clone())
     };
@@ -215,16 +213,22 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
     let mut store = Store::load(host)?;
     let dropped = store.reconcile(host)?.dropped;
     let lost = store.check_links(&read_joints(host)?);
+    let list = host.run("component.list", json!({}))?;
+    let frames = gear_frames(&list, &store, &store.gears.keys().cloned().collect::<Vec<_>>());
     let gears: Vec<Value> = store
         .gears
         .iter()
         .map(|(id, r)| {
+            let now = frames.get(id);
             json!({
                 "gear": id,
                 "component": r.component,
                 "body": r.body,
                 "joint": r.joint,
                 "spec": to_params(&r.spec, &r.placement, None),
+                "axis_now": now.map(|f| f.z),
+                "origin_now": now.map(|f| f.origin),
+                "shaft_of": store.shaft_base(id),
             })
         })
         .collect();
@@ -491,8 +495,13 @@ mod tests {
         execute(&mut host, "create", &json!({"type": "helical", "teeth": 31, "pos_x": 50})).unwrap();
         host.parts[0].bodies.clear();
         host.calls.clear();
-        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        let mut reply = execute(&mut host, "list", &json!({})).unwrap();
         let record = Store::load(&mut host).unwrap().gears["g2"].clone();
+        // the keys added after stage 1, then the stage 1 reply exactly
+        let item = reply["gears"][0].as_object_mut().unwrap();
+        assert_eq!(item.remove("axis_now"), Some(json!([0.0, 0.0, 1.0])));
+        assert_eq!(item.remove("origin_now"), Some(json!([50.0, 0.0, 0.0])));
+        assert_eq!(item.remove("shaft_of"), Some(json!("g2")));
         assert_eq!(
             reply,
             json!({
@@ -1136,6 +1145,50 @@ mod tests {
         assert_eq!(unique_component_name(&store, &spec, "g2"), "Spur m2 z20 (g2 2)");
     }
 
+    fn near3(v: &Value, expected: [f64; 3]) -> bool {
+        v.as_array().is_some_and(|a| a.len() == 3 && a.iter().zip(expected).all(|(x, e)| (x.as_f64().unwrap() - e).abs() < 1e-6))
+    }
+
+    #[test]
+    fn list_gives_where_each_gear_now_stands() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "helical", "bore_type": "none"})).unwrap();
+        let crossed = json!({"gear_id": "g1", "relation": "crossed", "helix_angle": 25, "hand": "right", "teeth": 15});
+        execute(&mut host, "mate", &crossed).unwrap();
+        execute(&mut host, "create", &json!({"axis": "X", "pos_x": 50, "pos_y": 100, "pos_z": 7})).unwrap();
+        // g1 turned 30 degrees on its joint: axis and origin unchanged
+        let (sn, c) = 30f64.to_radians().sin_cos();
+        host.parts[0].transform = Some([[c, sn, 0.0, 0.0], [-sn, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        let gear = |id: &str| reply["gears"].as_array().unwrap().iter().find(|g| g["gear"] == id).unwrap().clone();
+        assert!(near3(&gear("g1")["axis_now"], [0.0, 0.0, 1.0]) && near3(&gear("g1")["origin_now"], [0.0, 0.0, 0.0]), "{}", gear("g1"));
+        // the crossed partner: stored axis Z, real axis tilted 45 degrees about +x
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(gear("g2")["spec"]["axis"], "Z");
+        assert!(near3(&gear("g2")["axis_now"], [0.0, h, h]), "{}", gear("g2"));
+        assert!(near3(&gear("g2")["origin_now"], [37.834224, -5.0 * h, 5.0 - 5.0 * h]), "{}", gear("g2"));
+        assert!(near3(&gear("g3")["axis_now"], [1.0, 0.0, 0.0]) && near3(&gear("g3")["origin_now"], [50.0, 100.0, 7.0]), "{}", gear("g3"));
+        assert_eq!((&gear("g1")["shaft_of"], &gear("g2")["shaft_of"], &gear("g3")["shaft_of"]), (&json!("g1"), &json!("g2"), &json!("g3")));
+        // a gear whose placement cannot be found: null, and list still answers
+        host.document["gears"]["g3"]["occurrence"] = json!("Elsewhere:1");
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        let g3 = reply["gears"].as_array().unwrap().iter().find(|g| g["gear"] == "g3").unwrap().clone();
+        assert_eq!((&g3["axis_now"], &g3["origin_now"]), (&Value::Null, &Value::Null));
+    }
+
+    #[test]
+    fn a_rebuild_reads_the_renamed_placement_from_the_design() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        // the gear's placement is the second of its name (as when another component shared it)
+        host.parts[0].number = Some(2);
+        host.document["gears"]["g1"]["occurrence"] = json!("Spur m2 z20:2");
+        execute(&mut host, "create", &json!({"gear_id": "g1", "teeth": 30})).unwrap();
+        // SolidCraft names a renamed component's placement <name>:1 (commands.md)
+        assert_eq!(host.document["gears"]["g1"]["occurrence"], "Spur m2 z30:1");
+        execute(&mut host, "create", &json!({"gear_id": "g1", "teeth": 30, "face_width": 12})).unwrap();
+    }
+
     #[test]
     fn list_reports_lost_links_only_when_some() {
         let mut host = FakeHost::default();
@@ -1220,10 +1273,12 @@ mod tests {
         for gear in gears {
             let mut keys: Vec<&str> = gear.as_object().unwrap().keys().map(String::as_str).collect();
             keys.sort();
-            assert_eq!(keys, ["body", "component", "gear", "joint", "spec"], "{gear}");
+            // the stage 1 keys, and the three added in stage 2a
+            assert_eq!(keys, ["axis_now", "body", "component", "gear", "joint", "origin_now", "shaft_of", "spec"], "{gear}");
         }
         // the shaft gear lists the shared axis joint, as stage 1 lists a gear's joint
         assert_eq!(gears[1]["joint"], "g1 Axis");
+        assert_eq!((&gears[0]["shaft_of"], &gears[1]["shaft_of"]), (&json!("g1"), &json!("g1")));
     }
 
     #[test]

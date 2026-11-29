@@ -141,8 +141,11 @@ fn size_field(params: &MateParams) -> &'static str {
     }
 }
 
+/// The reason of a refusal of a copied tooth value, for the size field: its advice for a field
+/// the dialog does not show (": use ...") left out.
 fn copied_tooth(e: &SpecError, picked_id: &str) -> String {
-    format!("{} (with gear {picked_id}'s {}): choose another tooth count", e.reason, e.field.replace('_', " "))
+    let rule = e.reason.split(": use ").next().unwrap_or(&e.reason);
+    format!("{rule} (with gear {picked_id}'s {}): choose another tooth count", e.field.replace('_', " "))
 }
 
 /// The direction at `angle` (radians) from `reference`'s x, in its plane.
@@ -285,12 +288,21 @@ fn same_shaft(
     let placed = picked.reference.moved(picked.current.z.map(|c| offset * c));
 
     // Every gear of a shaft is locked to the gear that owns its axis joint, so one broken lock
-    // strands no other gear. A picked gear on a shaft whose owner cannot be read: to the picked.
-    let owner = match picked.record.lock {
-        None => &picked.record,
-        Some(_) => store.gears.values().find(|r| r.joint == picked.record.joint && r.lock.is_none()).unwrap_or(&picked.record),
+    // strands no other gear. An unreadable owner is found by its raw placement id, or refused.
+    let unread = |base: &str| {
+        let reason = format!("the base gear {base} of gear {}'s shaft cannot be read, so nothing can be locked to the shaft", picked.id);
+        refuse(target_field(&params.target), reason)
     };
-    let base = owner.occurrence_id.map_or_else(|| json!(owner.occurrence), |id| json!(id));
+    let base = match store.shaft_base(&picked.id) {
+        Some(owner) => match store.gears.get(&owner) {
+            Some(r) => r.occurrence_id.map_or_else(|| json!(r.occurrence), |id| json!(id)),
+            None => match store.unreadable[&owner].raw["occurrence_id"].as_u64() {
+                Some(id) => json!(id),
+                None => return Err(unread(&owner)),
+            },
+        },
+        None => return Err(unread("owning its axis joint")),
+    };
     let joining = Joining::Locked { base, shared: picked.record.joint.clone() };
     let axis = picked.record.placement.axis;
     let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, joining, preview)?;
@@ -336,18 +348,26 @@ pub(crate) fn pick(store: &Store, joints: &Joints, target: &Target, list: &Value
     let record = store.gears[id].clone();
     if !joints.ids.contains_key(&record.joint) {
         let reason = format!("gear {id} has lost its axis joint {}, so nothing can be linked to it", record.joint);
-        return Err(refuse("gear", reason));
+        return Err(refuse(target_field(target), reason));
     }
     // A gear on a shaft turns with the shared axis only through its own rigid joint.
     if let Some(lock) = record.lock.as_ref().filter(|lock| !joints.ids.contains_key(*lock)) {
-        let field = if matches!(target, Target::Id(_)) { "gear_id" } else { "gear" };
-        return Err(refuse(field, format!("gear {id} has lost its lock {lock}")));
+        return Err(refuse(target_field(target), format!("gear {id} has lost its lock {lock}")));
     }
     let current = component_frame_from(list, id, &record)?;
     let built = Frame::new(record.placement.origin, record.placement.axis);
     let reference = reference_frame(&built, &current);
     let rotation = rotation_in(&reference, &current);
     Ok(Picked { id: id.to_string(), record, current, reference, rotation })
+}
+
+/// The field a refusal of the picked gear names: `gear_id` when it was named by id, else `gear`.
+fn target_field(target: &Target) -> &'static str {
+    if matches!(target, Target::Id(_)) {
+        "gear_id"
+    } else {
+        "gear"
+    }
 }
 
 /// How a new gear is held: on a revolute joint of its own, or locked by a rigid joint to the
@@ -396,33 +416,43 @@ pub(crate) fn build_partner(
     Ok((id, record))
 }
 
+/// Whether the bounding cylinders of gear `a` at `fa` and gear `b` at `fb` overlap: the tip
+/// radius, from the lower face up to the top of the hub. Axes parallel (within 1e-9): the spans
+/// along the axis overlap and the centres are closer across it than the two tip radii summed
+/// (less 1e-6). Other axes: the bounding spheres of the two cylinders overlap, which never
+/// misses an overlap of the cylinders.
+pub(crate) fn cylinders_overlap(fa: &Frame, a: &GearSpec, fb: &Frame, b: &GearSpec) -> bool {
+    let (ra, rb) = (cyl_dims(a).tip_r, cyl_dims(b).tip_r);
+    let (ha, hb) = (a.face_width + hub_height(a), b.face_width + hub_height(b));
+    let v: [f64; 3] = std::array::from_fn(|i| fb.origin[i] - fa.origin[i]);
+    let c = cross(fa.z, fb.z);
+    if dot(c, c).sqrt() > 1e-9 {
+        let mid = |f: &Frame, h: f64| -> [f64; 3] { std::array::from_fn(|i| f.origin[i] + h / 2.0 * f.z[i]) };
+        let (ma, mb) = (mid(fa, ha), mid(fb, hb));
+        let d: [f64; 3] = std::array::from_fn(|i| mb[i] - ma[i]);
+        let reach = |r: f64, h: f64| (r * r + h * h / 4.0).sqrt();
+        return dot(d, d).sqrt() < reach(ra, ha) + reach(rb, hb) - 1e-6;
+    }
+    let along = dot(v, fa.z);
+    // The other gear's span along this gear's axis: its axis may point either way.
+    let reach = hb * dot(fb.z, fa.z).signum();
+    let (low, high) = (along.min(along + reach), along.max(along + reach));
+    if high <= 0.0 || low >= ha {
+        return false;
+    }
+    let across: [f64; 3] = std::array::from_fn(|i| v[i] - along * fa.z[i]);
+    dot(across, across).sqrt() < ra + rb - 1e-6
+}
+
 /// An `overlaps_gear` warning for each readable gear, other than `new_id` and those in `skip`,
-/// whose teeth the new gear's reach into: axes parallel (within 1e-9), face widths overlapping
-/// along the axis, and centres closer across it than the two tip radii summed (less 1e-6). Where a
-/// gear stands is read from `list`; a gear whose placement cannot be read there is left out.
+/// that the new gear's bounding cylinder overlaps ([`cylinders_overlap`]). Where a gear stands is
+/// read from `list`; a gear whose placement cannot be read there is left out.
 pub(crate) fn overlap_warnings(store: &Store, list: &Value, new_id: &str, spec: &GearSpec, placed: &Frame, skip: &[&str]) -> Vec<Value> {
-    let tip = cyl_dims(spec).tip_r;
     store
         .gears
         .iter()
         .filter(|(id, _)| id.as_str() != new_id && !skip.contains(&id.as_str()))
-        .filter(|(id, record)| {
-            let Ok(other) = component_frame_from(list, id, record) else { return false };
-            let c = cross(placed.z, other.z);
-            if dot(c, c).sqrt() > 1e-9 {
-                return false;
-            }
-            let v: [f64; 3] = std::array::from_fn(|i| other.origin[i] - placed.origin[i]);
-            let along = dot(v, placed.z);
-            // The other gear's faces along the new gear's axis: its axis may point either way.
-            let reach = record.spec.face_width * dot(other.z, placed.z).signum();
-            let (low, high) = (along.min(along + reach), along.max(along + reach));
-            if high <= 0.0 || low >= spec.face_width {
-                return false;
-            }
-            let across: [f64; 3] = std::array::from_fn(|i| v[i] - along * placed.z[i]);
-            dot(across, across).sqrt() < tip + cyl_dims(&record.spec).tip_r - 1e-6
-        })
+        .filter(|(id, record)| component_frame_from(list, id, record).is_ok_and(|other| cylinders_overlap(placed, spec, &other, &record.spec)))
         .map(|(id, _)| json!({"code": "overlaps_gear", "message": format!("the new gear overlaps gear {id}")}))
         .collect()
 }
@@ -577,7 +607,7 @@ mod tests {
         let mut host = with_g1(json!({}));
         host.joints.retain(|j| j.name != "g1 Axis");
         let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1"})));
-        assert_eq!((e.field, e.reason.as_str()), ("gear", "gear g1 has lost its axis joint g1 Axis, so nothing can be linked to it"));
+        assert_eq!((e.field, e.reason.as_str()), ("gear_id", "gear g1 has lost its axis joint g1 Axis, so nothing can be linked to it"));
         assert!(find(&host, "component.create").is_empty() && find(&host, "storage.set").is_empty());
         // the ratio refusal names the neighbouring whole-tooth ratios
         let mut host = with_g1(json!({}));
@@ -804,6 +834,41 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_axis_joint_names_the_field_the_gear_was_picked_by() {
+        let mut host = with_g1(json!({}));
+        host.joints.retain(|j| j.name != "g1 Axis");
+        let e = invalid(execute(&mut host, "mate", &json!({"gear": [{"type": "body", "name": "g1 Gear"}]})));
+        assert_eq!(e.field, "gear");
+        let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1"})));
+        assert_eq!(e.field, "gear_id");
+    }
+
+    /// g1, g2 on its shaft, then g1's record made unreadable (`occurrence_id` kept or removed).
+    fn shaft_with_unreadable_base(keep_id: bool) -> FakeHost {
+        let mut host = with_g1(json!({}));
+        execute(&mut host, "mate", &shaft("g1", json!({"teeth": 30}))).unwrap();
+        host.document["gears"]["g1"]["spec"]["teeth"] = json!("many");
+        if !keep_id {
+            host.document["gears"]["g1"].as_object_mut().unwrap().remove("occurrence_id");
+        }
+        host.calls.clear();
+        host
+    }
+
+    #[test]
+    fn stacking_on_a_shaft_whose_base_is_unreadable() {
+        // the base's raw placement id (3) is still the lock target
+        let mut host = shaft_with_unreadable_base(true);
+        execute(&mut host, "mate", &shaft("g2", json!({"teeth": 40}))).unwrap();
+        assert_eq!(find(&host, "joint.as_built")[0]["a"], 3);
+        // without it, refused: no chain to g2
+        let mut host = shaft_with_unreadable_base(false);
+        let e = invalid(execute(&mut host, "mate", &shaft("g2", json!({"teeth": 40}))));
+        assert_eq!((e.field, e.reason.as_str()), ("gear_id", "the base gear g1 of gear g2's shaft cannot be read, so nothing can be locked to the shaft"));
+        assert!(built_nothing(&host));
+    }
+
+    #[test]
     fn same_shaft_refuses_a_pick_it_cannot_use() {
         let mut host = with_g1(json!({}));
         let e = invalid(execute(&mut host, "mate", &json!({"gear": [{"type": "body", "name": "Body1"}], "relation": "same_shaft"})));
@@ -819,7 +884,7 @@ mod tests {
         // a gear whose axis joint is gone
         host.joints.retain(|j| j.name != "g1 Axis");
         let e = invalid(execute(&mut host, "mate", &shaft("g1", json!({}))));
-        assert_eq!((e.field, e.reason.as_str()), ("gear", "gear g1 has lost its axis joint g1 Axis, so nothing can be linked to it"));
+        assert_eq!((e.field, e.reason.as_str()), ("gear_id", "gear g1 has lost its axis joint g1 Axis, so nothing can be linked to it"));
         assert!(built_nothing(&host));
     }
 
@@ -888,6 +953,12 @@ mod tests {
             assert!(shown.reason.ends_with("): choose another tooth count"), "{}", shown.reason);
             assert_eq!(on_shown_field(e(field), &params(json!({"size_by": "ratio", "ratio": 2})), "g1", &picked).field, "ratio");
         }
+        // advice for a field the dialog does not show is left out
+        let shift = SpecError { field: "profile_shift", reason: "these profile shifts are too large to mesh without play: use less shift".into() };
+        assert_eq!(
+            on_shown_field(shift, &params(json!({})), "g1", &picked).reason,
+            "these profile shifts are too large to mesh without play (with gear g1's profile shift): choose another tooth count"
+        );
         // crossed: helix angle and hand are the partner's own fields
         for field in ["helix_angle", "hand", "teeth", "type", "gear", "angle"] {
             assert_eq!(on_shown_field(e(field), &params(json!({"relation": "crossed"})), "g1", &picked).field, field);
@@ -991,6 +1062,23 @@ mod tests {
         let g2 = &Store::load(&mut host).unwrap().gears["g2"];
         assert_eq!(g2.spec.face_width, 6.0);
         assert!((0..3).all(|i| (g2.placement.origin[i] - origin[i]).abs() < 1e-6), "{:?}", g2.placement);
+    }
+
+    #[test]
+    fn bounding_cylinders_count_the_hub_and_any_axis() {
+        let spec = GearSpec::default(); // tip radius 22, 10 wide
+        let hub = GearSpec { centre: gear_math::spec::Centre { hub: Some((12.0, 6.0)), ..GearSpec::default().centre }, ..GearSpec::default() };
+        let here = Frame::new([0.0; 3], Axis::Z);
+        // 40 apart (< 44), above the face: only the hub reaches z 10..16
+        let above = Frame::new([40.0, 0.0, 12.0], Axis::Z);
+        assert!(!cylinders_overlap(&here, &spec, &above, &spec));
+        assert!(cylinders_overlap(&here, &hub, &above, &spec));
+        // side by side, apart across the axis
+        assert!(!cylinders_overlap(&here, &spec, &Frame::new([44.5, 0.0, 0.0], Axis::Z), &spec));
+        // a crossed axis: bounding spheres (radius sqrt(22^2 + 5^2) = 22.56 each, centres at mid-width)
+        let tilted = Frame::new([0.0; 3], Axis::X);
+        assert!(cylinders_overlap(&here, &spec, &tilted.moved([35.0, 0.0, 5.0]), &spec));
+        assert!(!cylinders_overlap(&here, &spec, &tilted.moved([41.0, 0.0, 5.0]), &spec));
     }
 
     #[test]

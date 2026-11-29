@@ -1,0 +1,11 @@
+{
+  "description": "spur-z24.sc: g1 was rebuilt from 20 to 24 teeth, which renamed its component to Spur m2 z24 and its placement to Spur m2 z24:1 (read back from the design). A second rebuild of the same gear, 12 wide, finds it by its placement id and name: one body, z 0..12, at the origin (x and y +-tip_r = +-26: 24 teeth put one on each axis).",
+  "entry": "create",
+  "params": {"gear_id": "g1", "teeth": 24, "face_width": 12, "bore_type": "none", "root_fillet": false},
+  "design": "spur-z24.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Spur m2 z24", "warnings": []}},
+    "model": {"body_count": 1, "bodies": [{"name": "g1 Gear", "bbox": {"min": [-26, -26, 0], "max": [26, 26, 12]}}]},
+    "tolerance": 0.001
+  }
+}
