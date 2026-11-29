@@ -233,7 +233,8 @@ fn pieces_gap_counted(sa: &[Piece], sb: &[Piece], materials: Option<(f64, f64)>)
     let mut sorted_b: Vec<&Piece> = sb.iter().collect();
     sorted_a.sort_unstable_by(by_low_end);
     sorted_b.sort_unstable_by(by_low_end);
-    let longest = sb.iter().map(|t| t.max[ax] - t.min[ax]).fold(0.0, f64::max);
+    let longest = |set: &[Piece]| set.iter().map(|t| t.max[ax] - t.min[ax]).fold(0.0, f64::max);
+    let longest_b = longest(sb);
     let mut best = f64::INFINITY;
     let mut crossed = false;
     let mut touched = false;
@@ -241,8 +242,8 @@ fn pieces_gap_counted(sa: &[Piece], sb: &[Piece], materials: Option<(f64, f64)>)
     // The first piece of `sorted_b` that does not end before the current piece of `sa` starts,
     // less the best gap; it only moves on, as the pieces of `sa` start later and the best shrinks.
     let mut first = 0;
-    for s in sorted_a {
-        while first < sorted_b.len() && sorted_b[first].min[ax] < s.min[ax] - best - longest {
+    for s in &sorted_a {
+        while first < sorted_b.len() && sorted_b[first].min[ax] < s.min[ax] - best - longest_b {
             first += 1;
         }
         for t in &sorted_b[first..] {
@@ -273,8 +274,9 @@ fn pieces_gap_counted(sa: &[Piece], sb: &[Piece], materials: Option<(f64, f64)>)
     }
     if let (false, Some((material_a, material_b))) = (crossed, materials) {
         if touched || best <= TOUCH {
-            let (inside_b, looked_b) = vertex_inside(sa, sb, material_b);
-            let (inside_a, looked_a) = if inside_b { (false, 0) } else { vertex_inside(sb, sa, material_a) };
+            let (inside_b, looked_b) = vertex_inside(sa, &Sorted { pieces: &sorted_b, ax, longest: longest_b }, material_b);
+            let (inside_a, looked_a) =
+                if inside_b { (false, 0) } else { vertex_inside(sb, &Sorted { pieces: &sorted_a, ax, longest: longest(sa) }, material_a) };
             compared += looked_a + looked_b;
             if inside_a || inside_b {
                 crossed = true;
@@ -301,25 +303,39 @@ fn pieces_gap_counted(sa: &[Piece], sb: &[Piece], materials: Option<(f64, f64)>)
 /// its nearest point to that gear's centre being an end for the outlines' short segments), so
 /// below the margin the nearest kept piece is the nearest piece. A vertex deeper than the margin
 /// with no shallower one and no counted crossing is not seen.
-fn vertex_inside(points_of: &[Piece], other: &[Piece], material: f64) -> (bool, usize) {
-    if other.is_empty() {
+///
+/// Each vertex is tested once (consecutive pieces share an end), only when it lies within the
+/// margin of the other side's pieces' box, against those pieces as [`pieces_gap_counted`] sorted
+/// them; the count is of vertices tested and pieces looked at.
+fn vertex_inside(points_of: &[Piece], other: &Sorted, material: f64) -> (bool, usize) {
+    let sorted = other.pieces;
+    if sorted.is_empty() {
         return (false, 0);
     }
-    let mut sorted: Vec<&Piece> = other.iter().collect();
-    sorted.sort_unstable_by(|p, q| p.min[0].total_cmp(&q.min[0]));
-    let longest = other.iter().map(|t| t.max[0] - t.min[0]).fold(0.0, f64::max);
+    let (ax, cross_ax) = (other.ax, 1 - other.ax);
+    let reach = REACH_MARGIN;
+    // The other side's pieces' box, grown by the margin: no vertex outside it can be within it.
+    let (lo, hi) = sorted.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), t| {
+        ([lo[0].min(t.min[0]), lo[1].min(t.min[1])], [hi[0].max(t.max[0]), hi[1].max(t.max[1])])
+    });
+    let within = |p: P| (0..2).all(|i| p[i] > lo[i] - reach && p[i] < hi[i] + reach);
+    // Each vertex once: a piece's start, and its end where the next piece does not start there.
+    let vertices = points_of.iter().enumerate().flat_map(|(i, s)| {
+        let shared = points_of.get(i + 1).is_some_and(|next| next.from == s.to);
+        std::iter::once(s.from).chain((!shared).then_some(s.to))
+    });
     let mut looked = 0;
-    for p in points_of.iter().flat_map(|s| [s.from, s.to]) {
-        let reach = REACH_MARGIN;
-        let start = sorted.partition_point(|t| t.min[0] < p[0] - reach - longest);
+    for p in vertices.filter(|&p| within(p)) {
+        looked += 1;
+        let start = sorted.partition_point(|t| t.min[ax] < p[ax] - reach - other.longest);
         // The nearest distance so far and the farthest line among the pieces at it.
         let (mut nearest, mut side) = (reach, 0.0_f64);
         for t in &sorted[start..] {
-            if t.min[0] > p[0] + nearest {
+            if t.min[ax] > p[ax] + nearest {
                 break;
             }
             looked += 1;
-            if t.min[1] > p[1] + nearest || t.max[1] < p[1] - nearest || t.max[0] < p[0] - nearest {
+            if t.min[cross_ax] > p[cross_ax] + nearest || t.max[cross_ax] < p[cross_ax] - nearest || t.max[ax] < p[ax] - nearest {
                 continue;
             }
             let (dx, dy) = (t.to[0] - t.from[0], t.to[1] - t.from[1]);
@@ -342,6 +358,14 @@ fn vertex_inside(points_of: &[Piece], other: &[Piece], material: f64) -> (bool, 
         }
     }
     (false, looked)
+}
+
+/// Pieces sorted by the low end of their boxes along axis `ax`, and the longest extent of a piece
+/// along it.
+struct Sorted<'a> {
+    pieces: &'a [&'a Piece],
+    ax: usize,
+    longest: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -368,13 +392,14 @@ pub fn external_mesh_gap(
     samples: usize,
 ) -> MeshGap {
     let how = Sampling { samples, refine_below: None, periodic: true, stop_at_interference: false };
-    external_gap(picked, partner, centre_distance, picked_rotation, partner_rotation, position_angle, how)
+    external_gap(picked, partner, centre_distance, picked_rotation, partner_rotation, position_angle, how, &Work::unlimited())
 }
 
 /// Whether [`external_mesh_gap`]'s sections interfere ([`sections_interfere`]) on any of
 /// `samples` samples, or, about each sample whose gap is small, on any position the refinement
 /// down to 1/1440 of a pitch visits ([`sample_pitch`]); stops at the first that does (m2 pa25
 /// z35 with z8, backlash 0.03: 48 samples find a least gap of 0.0000009 mm, 1440 a crossing).
+#[cfg(test)]
 pub(crate) fn external_interferes(
     picked: &GearSpec,
     partner: &GearSpec,
@@ -384,12 +409,33 @@ pub(crate) fn external_interferes(
     position_angle: f64,
     samples: usize,
 ) -> bool {
-    let how = Sampling { samples, refine_below: Some(refine_threshold(picked, partner)), periodic: true, stop_at_interference: true };
-    let g = external_gap(picked, partner, centre_distance, picked_rotation, partner_rotation, position_angle, how);
-    sections_interfere(g.min_gap, g.overlap)
+    let verdict =
+        external_interferes_within(picked, partner, centre_distance, picked_rotation, partner_rotation, position_angle, samples, &Work::unlimited());
+    verdict.unwrap_or(true)
 }
 
-/// [`external_mesh_gap`], sampled as `how` says.
+/// [`external_interferes`], counting its work into `work`: None when `work` passes its limit
+/// before the check is done (also when the check began with it passed).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn external_interferes_within(
+    picked: &GearSpec,
+    partner: &GearSpec,
+    centre_distance: f64,
+    picked_rotation: f64,
+    partner_rotation: f64,
+    position_angle: f64,
+    samples: usize,
+    work: &Work,
+) -> Option<bool> {
+    let how = Sampling { samples, refine_below: Some(refine_threshold(picked, partner)), periodic: true, stop_at_interference: true };
+    let g = external_gap(picked, partner, centre_distance, picked_rotation, partner_rotation, position_angle, how, work);
+    (!work.exhausted()).then_some(sections_interfere(g.min_gap, g.overlap))
+}
+
+/// [`external_mesh_gap`], sampled as `how` says, its work counted into `work` as
+/// [`internal_gap`] counts it (once `work` has passed its limit every further position counts as
+/// crossing, which ends a check that stops at the first; the caller asks `work`).
+#[allow(clippy::too_many_arguments)]
 fn external_gap(
     picked: &GearSpec,
     partner: &GearSpec,
@@ -398,7 +444,11 @@ fn external_gap(
     partner_rotation: f64,
     position_angle: f64,
     how: Sampling,
+    work: &Work,
 ) -> MeshGap {
+    if work.exhausted() {
+        return MeshGap { min_gap: f64::NEG_INFINITY, max_gap: f64::NEG_INFINITY, overlap: true };
+    }
     let (tip1, tip2) = (cyl_dims(picked).tip_r, cyl_dims(partner).tip_r);
     let (z1, z2) = (picked.teeth as f64, partner.teeth as f64);
     let (s, c) = position_angle.sin_cos();
@@ -407,6 +457,7 @@ fn external_gap(
     let (reach1, reach2) = (tip2 + REACH_MARGIN, tip1 + REACH_MARGIN);
     let side1 = Side::new(gear_outline(picked), picked.teeth, centre_distance, reach1);
     let side2 = Side::new(gear_outline(partner), partner.teeth, centre_distance, reach2);
+    work.spend(side1.points.len() + side2.points.len());
     let near_partner = |p: P| {
         let (dx, dy) = (p[0] - centre[0], p[1] - centre[1]);
         dx * dx + dy * dy < reach1 * reach1
@@ -414,10 +465,14 @@ fn external_gap(
     let near_picked = |p: P| p[0] * p[0] + p[1] * p[1] < reach2 * reach2;
     let (base1, base2) = (picked_rotation + mid_twist(picked), partner_rotation + mid_twist(partner));
     sample_pitch(how, &mut |t| {
+        if work.exhausted() {
+            return (f64::NEG_INFINITY, true);
+        }
         let e = 2.0 * PI / z1 * t;
-        let a = side1.placed_pieces(base1 + e, [0.0, 0.0], position_angle, &near_partner);
-        let b = side2.placed_pieces(base2 - e * z1 / z2, centre, position_angle + PI, &near_picked);
-        let (gap, crossed, _) = pieces_gap_counted(&a, &b, Some((side1.material, side2.material)));
+        let (a, looked_a) = side1.placed_pieces_counted(base1 + e, [0.0, 0.0], position_angle, &near_partner);
+        let (b, looked_b) = side2.placed_pieces_counted(base2 - e * z1 / z2, centre, position_angle + PI, &near_picked);
+        let (gap, crossed, compared) = pieces_gap_counted(&a, &b, Some((side1.material, side2.material)));
+        work.spend(looked_a + looked_b + a.len() + b.len() + compared);
         (gap, crossed)
     })
 }
@@ -682,7 +737,7 @@ pub fn rack_mesh_gap(
     samples: usize,
 ) -> MeshGap {
     let how = Sampling { samples, refine_below: None, periodic: false, stop_at_interference: false };
-    rack_gap(pinion, rack, pinion_rotation, position_angle, shift, how)
+    rack_gap(pinion, rack, pinion_rotation, position_angle, shift, how, &Work::unlimited())
 }
 
 /// Whether [`rack_mesh_gap`]'s sections cross or touch (overlap, or a least gap of 0 or less) on
@@ -691,6 +746,7 @@ pub fn rack_mesh_gap(
 ///
 /// `endless`: the rack stands for an endless one (its ends beyond the pinion's reach), so the
 /// position one pitch on is the position at 0, and the refinement wraps round as for wheels.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rack_interferes(
     pinion: &GearSpec,
@@ -701,13 +757,33 @@ pub(crate) fn rack_interferes(
     samples: usize,
     endless: bool,
 ) -> bool {
-    let how = Sampling { samples, refine_below: Some(refine_threshold(pinion, rack)), periodic: endless, stop_at_interference: true };
-    let g = rack_gap(pinion, rack, pinion_rotation, position_angle, shift, how);
-    sections_interfere(g.min_gap, g.overlap)
+    rack_interferes_within(pinion, rack, pinion_rotation, position_angle, shift, samples, endless, &Work::unlimited()).unwrap_or(true)
 }
 
-/// [`rack_mesh_gap`], sampled as `how` says.
-fn rack_gap(pinion: &GearSpec, rack: &GearSpec, pinion_rotation: f64, position_angle: f64, shift: f64, how: Sampling) -> MeshGap {
+/// [`rack_interferes`], counting its work into `work`: None when `work` passes its limit before
+/// the check is done (also when the check began with it passed).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rack_interferes_within(
+    pinion: &GearSpec,
+    rack: &GearSpec,
+    pinion_rotation: f64,
+    position_angle: f64,
+    shift: f64,
+    samples: usize,
+    endless: bool,
+    work: &Work,
+) -> Option<bool> {
+    let how = Sampling { samples, refine_below: Some(refine_threshold(pinion, rack)), periodic: endless, stop_at_interference: true };
+    let g = rack_gap(pinion, rack, pinion_rotation, position_angle, shift, how, work);
+    (!work.exhausted()).then_some(sections_interfere(g.min_gap, g.overlap))
+}
+
+/// [`rack_mesh_gap`], sampled as `how` says, its work counted into `work` as [`internal_gap`]
+/// counts it (the rack's points placed on each position count too).
+fn rack_gap(pinion: &GearSpec, rack: &GearSpec, pinion_rotation: f64, position_angle: f64, shift: f64, how: Sampling, work: &Work) -> MeshGap {
+    if work.exhausted() {
+        return MeshGap { min_gap: f64::NEG_INFINITY, max_gap: f64::NEG_INFINITY, overlap: true };
+    }
     let d1 = cyl_dims(pinion);
     let r1 = d1.pitch_r;
     let pitch_line = r1 + d1.x * d1.m_n;
@@ -729,19 +805,24 @@ fn rack_gap(pinion: &GearSpec, rack: &GearSpec, pinion_rotation: f64, position_a
     // The rack's outline runs clockwise (along its teeth to +x, back along its back), so its
     // material lies right of its segments; the placement turns it without mirroring.
     let rack_material = orientation(&rack_base);
+    work.spend(pinion_side.points.len() + rack_base.len());
     let near_pinion = |p: P| p[0] * p[0] + p[1] * p[1] < reach * reach;
     let beyond_line = |p: P| p[0] * n[0] + p[1] * n[1] > line;
     let base = pinion_rotation + mid_twist(pinion);
     let mut placed = Vec::with_capacity(rack_base.len());
     sample_pitch(how, &mut |t| {
+        if work.exhausted() {
+            return (f64::NEG_INFINITY, true);
+        }
         let e = 2.0 * PI / pinion.teeth as f64 * t;
         let moved = r1 * e;
         placed.clear();
         placed.extend(rack_base.iter().map(|p| [p[0] + moved * d[0], p[1] + moved * d[1]]));
-        let a = pinion_side.placed_pieces(base + e, [0.0, 0.0], position_angle, &beyond_line);
+        let (a, looked_a) = pinion_side.placed_pieces_counted(base + e, [0.0, 0.0], position_angle, &beyond_line);
         // The outline repeats its first point last: open, it is closed.
         let b = pieces(&placed, false, &near_pinion);
-        let (gap, crossed, _) = pieces_gap_counted(&a, &b, Some((pinion_side.material, rack_material)));
+        let (gap, crossed, compared) = pieces_gap_counted(&a, &b, Some((pinion_side.material, rack_material)));
+        work.spend(looked_a + placed.len() + a.len() + b.len() + compared);
         (gap, crossed)
     })
 }
@@ -765,10 +846,8 @@ fn rack_pinion_side(pinion: &GearSpec, rack: &GearSpec) -> Side {
     let out: Vec<bool> = points.iter().map(|p| limit <= 0.0 || p[0] * p[0] + p[1] * p[1] >= limit * limit).collect();
     let far = (0..n).map(|j| out[j] || out[(j + 1) % n]).collect();
     let window = line_window(&points, teeth, line);
-    {
-        let material = orientation(&points);
-        Side { points, far, teeth, window, material }
-    }
+    let material = orientation(&points);
+    Side { points, far, teeth, window, material }
 }
 
 /// The window of a pinion's `points` (as for [`tooth_window`]) outside which no point lies beyond
@@ -835,10 +914,8 @@ impl Side {
         let out: Vec<bool> = points.iter().map(|p| limit <= 0.0 || p[0] * p[0] + p[1] * p[1] >= limit * limit).collect();
         let far = (0..n).map(|j| out[j] || out[(j + 1) % n]).collect();
         let window = tooth_window(&points, teeth, centre_distance, reach);
-        {
         let material = orientation(&points);
         Side { points, far, teeth, window, material }
-    }
     }
 
     /// `outline` of a pinion with `teeth` teeth whose points take part only beyond `inside` of a
@@ -853,10 +930,8 @@ impl Side {
         let out: Vec<bool> = points.iter().map(|p| limit <= 0.0 || p[0] * p[0] + p[1] * p[1] >= limit * limit).collect();
         let far = (0..n).map(|j| out[j] || out[(j + 1) % n]).collect();
         let window = beyond_window(&points, teeth, centre_distance, inside);
-        {
         let material = orientation(&points);
         Side { points, far, teeth, window, material }
-    }
     }
 
     /// The ranges of segment indices that can take part when the other gear's centre lies in
@@ -885,12 +960,8 @@ impl Side {
     }
 
     /// The segments that can take part, turned by `angle` and moved by `offset`, as pieces, those
-    /// with an end point `keep` accepts; the other gear's centre lies in direction `towards`.
-    fn placed_pieces(&self, angle: f64, offset: P, towards: f64, keep: &dyn Fn(P) -> bool) -> Vec<Piece> {
-        self.placed_pieces_counted(angle, offset, towards, keep).0
-    }
-
-    /// [`Side::placed_pieces`], and how many segments it looked at.
+    /// with an end point `keep` accepts (the other gear's centre lies in direction `towards`), and
+    /// how many segments it looked at.
     fn placed_pieces_counted(&self, angle: f64, offset: P, towards: f64, keep: &dyn Fn(P) -> bool) -> (Vec<Piece>, usize) {
         let n = self.points.len();
         let mut looked = 0;
@@ -1103,9 +1174,6 @@ mod tests {
         result
     }
 
-    /// The smallest distance between two closed polygons and whether they cross, every segment of
-    /// one against every segment of the other: nothing sorted, pruned or shared with the fast path.
-    /// Only segments with an end point that `keep_a` / `keep_b` accepts take part, as there.
     /// Whether one of `vertices` lies in the material of the closed `polygon` (its inside, or its
     /// outside with `material_inside` false) by more than [`TOUCH`]: the polygon's crossing
     /// number for a ray to +x, and the distance to every one of its segments. The reference's own
@@ -1134,6 +1202,13 @@ mod tests {
         segments.iter().flat_map(|&(p, q)| [p, q]).collect()
     }
 
+    /// The smallest distance between two closed polygons and whether they interfere, every segment
+    /// of one against every segment of the other: nothing sorted, pruned or shared with the fast
+    /// path. Only segments with an end point that `keep_a` / `keep_b` accepts take part, as there.
+    /// The touching rule in the reference's own form: a crossing counts only with every end more
+    /// than [`TOUCH`] from the other's line, and where the boundaries touch a kept vertex inside
+    /// the other outline (`reference_vertex_in_material`, both outlines the insides of their
+    /// material) interferes.
     fn reference_gap(a: &[P], b: &[P], keep_a: &dyn Fn(P) -> bool, keep_b: &dyn Fn(P) -> bool) -> (f64, bool) {
         let segments = |pts: &[P], keep: &dyn Fn(P) -> bool| -> Vec<(P, P)> {
             let n = pts.len();

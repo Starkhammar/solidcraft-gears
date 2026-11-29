@@ -146,8 +146,8 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
             "backlash",
             format!(
                 "a ring gear and its pinion need a backlash of at least {least:.3} mm: \
-                 the ring's built flanks may lie up to {:.3} mm outside their exact shape",
-                ring_flank_fit(ring.module)
+                 the ring's built flanks may lie up to {} mm outside their exact shape",
+                up_to_hundred_thousandths(ring_flank_fit(ring.module))
             ),
         );
     }
@@ -168,8 +168,14 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
     }
 }
 
-/// The most work ([`Work`]) the check of an internal pair may spend. A pair whose check needs
-/// more is refused as too long to check. The plugin's fuel is 2e10 (raised from 5e9 in the
+/// The most work ([`Work`]) the 2D check of a pair may spend: of an internal pair here, and of an
+/// external pair (`check_external`) and a rack pair (`check_rack`), which count their work the
+/// same way (outline points made, segments looked at and placed, pairs of pieces compared,
+/// vertices tested and pieces looked at by the vertex test). A pair whose check needs more is
+/// refused as too long to check, never accepted. External and rack pairs reach it only at module
+/// 0.3 with 400 teeth and no backlash (the stage 2b math fix round 3 search: the worst at module
+/// 1 needs 29.7 million externally and 14.8 million on a rack); the external check spends it in
+/// about 200 ms natively, the internal one in up to about 300 ms. The plugin's fuel is 2e10 (raised from 5e9 in the
 /// stage 2b math fix round; SolidCraft's ceiling is 1e11); this limit and [`REFUSAL_WORK`] are
 /// four times stage 2b Task 7's, keeping its margin (measured through the plugin then: a run
 /// that spent 13 million passed with 3.25e9 of 5e9 fuel; natively about 175 thousand a
@@ -196,6 +202,13 @@ enum Misfit {
     Rule(String),
     /// The outlines cross or touch.
     Interferes,
+}
+
+/// `mm` rounded up to 0.00001 mm, without trailing zeros: an upper bound stated so that it is
+/// never below the value (the flank fit of module 1.7 is 0.00255 mm).
+fn up_to_hundred_thousandths(mm: f64) -> String {
+    let up = ((mm - 1e-12) * 1e5).ceil() / 1e5;
+    format!("{up:.5}").trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// The refusal of a pinion that does not fit inside a ring, with its remedy (the pair has at least
@@ -829,6 +842,20 @@ mod tests {
                 let (p, r) = with(figure - 0.001);
                 assert_eq!(check_internal(&p, &r).unwrap_err().field, "backlash", "module {module}: {figure} - 0.001");
             }
+        }
+    }
+
+    #[test]
+    fn the_flank_fit_is_stated_without_rounding_it_down() {
+        // Module 1.7 fits its flanks to 0.00255 mm: not "0.003" (rounded) nor anything below it.
+        let reason = |module: f64| {
+            let p = GearSpec { module, ..with_backlash(&spur(20, ShiftMode::None, true), 0.0) };
+            let r = GearSpec { module, ring_rim: module.max(5.0), ..with_backlash(&straight_ring(60), 0.0) };
+            check_internal(&p, &r).unwrap_err().reason
+        };
+        for (module, fit) in [(1.7, "0.00255"), (2.0, "0.003"), (0.3, "0.001"), (20.0, "0.0075"), (1.3, "0.00195")] {
+            let text = reason(module);
+            assert!(text.ends_with(&format!("the ring's built flanks may lie up to {fit} mm outside their exact shape")), "module {module}: {text}");
         }
     }
 

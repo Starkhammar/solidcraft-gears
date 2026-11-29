@@ -295,13 +295,22 @@ fn on_rack_field(e: SpecError, params: &MateParams, picked: &Picked) -> SpecErro
         "module" | "pressure_angle" | "addendum" | "dedendum" | "backlash" | "helix_angle" | "hand" if !picked_rack => {
             format!("gear {id}'s {} does not suit a rack ({}): change it with Edit Gear", e.field.replace('_', " "), e.reason)
         }
-        "teeth" if !picked_rack && (e.reason.starts_with("the teeth of the pinion and rack") || e.reason.starts_with("this pair would mesh")) => {
+        "teeth" if !picked_rack && decided_by_the_pinion(&e.reason) => {
             format!("gear {id} cannot mesh with a rack: {}", e.reason)
         }
         "teeth" if picked_rack && e.reason.starts_with("the rack is too short") => format!("gear {id} cannot carry this pinion: {}", e.reason),
         _ => return on_shown_field(e, params, id, &picked.record.spec),
     };
     SpecError { field: target_field(&params.target), reason }
+}
+
+/// Whether a `teeth` refusal of a rack pair is decided by the pinion's own shape, not by the rack's
+/// tooth count: a collision, a contact ratio under 1, or a check too long for a plugin run (the
+/// check runs on the endless rack, so the rack's teeth do not change its cost).
+fn decided_by_the_pinion(reason: &str) -> bool {
+    reason.starts_with("the teeth of the pinion and rack")
+        || reason.starts_with("this pair would mesh")
+        || reason.starts_with(gear_math::rack_pair::TOO_LONG_TO_CHECK)
 }
 
 /// The reply's numbers of a rack pair.
@@ -688,6 +697,18 @@ pub(crate) fn overlap_warnings(store: &Store, list: &Value, new_id: &str, spec: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rack pair's refusal decided by the picked pinion's own shape goes on the field the gear
+    /// was picked by: a collision, a contact ratio under 1, and a check too long for a plugin run
+    /// (the rack's tooth count, the size field, cannot change its cost); a rack too short does not.
+    #[test]
+    fn rack_refusals_decided_by_the_pinion() {
+        assert!(decided_by_the_pinion("the teeth of the pinion and rack would collide"));
+        assert!(decided_by_the_pinion("this pair would mesh with a contact ratio of 0.95, under 1"));
+        assert!(decided_by_the_pinion(gear_math::rack_pair::TOO_LONG_TO_CHECK));
+        assert!(gear_math::rack_pair::TOO_LONG_TO_CHECK.contains("takes longer to check than a plugin run may"));
+        assert!(!decided_by_the_pinion("the rack is too short to keep this pinion in mesh through one tooth: use a rack of at least 6 teeth"));
+    }
     use crate::entries::execute;
     use crate::frame::{placement_matrix, Axis, Frame};
     use crate::host::FakeHost;

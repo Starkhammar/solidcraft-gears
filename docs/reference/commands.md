@@ -725,6 +725,29 @@ fuel, inside the plugin's 2e10 and `deadline_ms` 5000 with a margin of 2 or more
 (`plugin test`, mostly SolidCraft building): `mate-rack-400-backlash-0` 22 to 39 s,
 `mate-rack-on-300` 10 to 18 s, the small rack cases 0.1 to 1.6 s.
 
+**The external and rack checks, bounded** (stage 2b math fix round 3). `check_external` and
+`check_rack` count their work as the internal check does and stop at the same `CHECK_WORK` (52
+million); a pair that needs more is refused on `teeth` ("this pair takes longer to check than a
+plugin run may: give it some backlash or use gears with fewer teeth", for a rack "... or use a
+pinion with fewer teeth"; `mate` puts a rack's on the picked pinion's field). The vertex test of
+the touching rule was made cheaper (each vertex once, the gap's sort reused, only vertices near
+the other outline), which took the costliest rack check from 366 to 140 ms natively and
+`mate-rack-400-backlash-0` from 125 to 80 ms. A search over the corners of the valid ranges
+finds the limit reached only at module 0.3 with 400 teeth and no backlash, and only for
+external pairs (the worst rack needs 25.0 million; the worst external and rack pairs at module
+1 need 29.7 and 14.8 million). Measured through the plugin as above:
+
+| Case | Work | Passes with | Runs out at |
+|---|---|---|---|
+| `mate-m03-400-backlash-0-too-long-to-check` (spur m0.3 z400 at 30 deg, backlash 0, with its twin: needs about 67 million; refused for cost after the limit) | 52 million | fuel 1e10; deadline 1000 ms | fuel 5e9; deadline 400 ms |
+| `mate-rack-m03-400-tall-backlash-0` (spur m0.3 z400 at 14.5 deg, addendum 1.5, dedendum 2, backlash 0, + rack z200, accepted: the costliest rack check) | 24.3 million | fuel 1e10; deadline 1000 ms | fuel 5e9; deadline 400 ms |
+| `mate-rack-400-backlash-0` (after the cheaper vertex test) | at most 14.8 million (the worst at module 1) | fuel 5e9; deadline 400 ms | |
+
+Both new cases keep a margin of 2 or more under the fuel; the heaviest runs still take 0.4 to 1 s
+of guest compute. The review's worst external input (spur m0.3 z400 at 25 deg, addendum 1.5,
+dedendum 2, automatic shift) cannot be built as a design: `create` of it fails in
+`sketch.spline.fit_tolerance` ("a curve needs at least 2 distinct points").
+
 ## Mating (stage 2a)
 
 Verified for the stage 2a plan (its Appendix A, V1-V17, `solidcraft-cli` 0.51.2, `run --results`

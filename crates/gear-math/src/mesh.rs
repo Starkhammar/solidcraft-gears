@@ -2,7 +2,8 @@
 //! Lengths in mm, angles in radians.
 
 use crate::dims::{cyl_dims, inv, undercut_free_shift, CylDims};
-use crate::mesh_check::{external_interferes, MESH_SAMPLES};
+use crate::internal::CHECK_WORK;
+use crate::mesh_check::{external_interferes_within, Work, MESH_SAMPLES};
 use crate::phase::external_phase;
 use crate::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError};
 use std::f64::consts::PI;
@@ -172,11 +173,18 @@ pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelP
     }
     // The rules above can miss a collision; the sections through one pitch cannot.
     let partner_rotation = external_phase(picked, partner, 0.0, 0.0);
-    if external_interferes(picked, partner, pair.centre_distance, 0.0, partner_rotation, 0.0, MESH_SAMPLES) {
-        return collision_refusal(picked, partner);
+    let work = Work::limited(CHECK_WORK);
+    match external_interferes_within(picked, partner, pair.centre_distance, 0.0, partner_rotation, 0.0, MESH_SAMPLES, &work) {
+        None => refuse("teeth", TOO_LONG_TO_CHECK),
+        Some(true) => collision_refusal(picked, partner),
+        Some(false) => Ok(pair),
     }
-    Ok(pair)
 }
+
+/// The refusal of a pair whose 2D check needs more work than [`CHECK_WORK`]: large gears of a
+/// small module without backlash, their flanks touching on every position the check visits.
+pub const TOO_LONG_TO_CHECK: &str =
+    "this pair takes longer to check than a plugin run may: give it some backlash or use gears with fewer teeth";
 
 /// The refusal of a pair the 2D guard finds colliding.
 fn collision_refusal<T>(picked: &GearSpec, partner: &GearSpec) -> Result<T, SpecError> {
