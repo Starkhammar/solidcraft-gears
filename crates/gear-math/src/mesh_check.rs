@@ -6,6 +6,7 @@ use crate::outline::{tooth_segments, Seg};
 use crate::phase::mid_twist;
 use crate::spec::GearSpec;
 use std::f64::consts::PI;
+use std::ops::Range;
 
 /// Samples through one pitch of the picked gear.
 pub const MESH_SAMPLES: usize = 48;
@@ -17,11 +18,6 @@ const ARC_POINTS: usize = 17;
 const REACH_MARGIN: f64 = 0.5;
 
 type P = [f64; 2];
-
-fn rotate(p: P, a: f64) -> P {
-    let (s, c) = a.sin_cos();
-    [p[0] * c - p[1] * s, p[0] * s + p[1] * c]
-}
 
 /// A closed polygon of the whole gear in its own frame, tooth 0 on +x. Its vertices lie on the
 /// true outline, so it is a hair inside the gear.
@@ -67,7 +63,12 @@ pub fn gear_outline(spec: &GearSpec) -> Outline {
     // The last point is the next tooth's first.
     tooth.pop();
     let pitch = 2.0 * PI / spec.teeth as f64;
-    let points = (0..spec.teeth).flat_map(|k| tooth.iter().map(move |p| rotate(*p, pitch * k as f64))).collect();
+    let points = (0..spec.teeth)
+        .flat_map(|k| {
+            let (s, c) = (pitch * k as f64).sin_cos();
+            tooth.iter().map(move |p| [p[0] * c - p[1] * s, p[0] * s + p[1] * c])
+        })
+        .collect();
     Outline { points }
 }
 
@@ -93,11 +94,17 @@ fn pieces(pts: &[P], closed: bool, keep: &dyn Fn(P) -> bool) -> Vec<Piece> {
         .collect()
 }
 
-fn point_to_segment(p: P, a: P, b: P) -> f64 {
+/// The distance from `p` to the segment `a`-`b`, or infinity when it is plainly above `bound`.
+fn point_to_segment(p: P, a: P, b: P, bound: f64) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let len2 = dx * dx + dy * dy;
     let t = if len2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
-    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+    let (ex, ey) = (p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+    // The squared distance is cheaper than hypot; the slack is far above its rounding.
+    if ex * ex + ey * ey > bound * bound * (1.0 + 1e-6) {
+        return f64::INFINITY;
+    }
+    ex.hypot(ey)
 }
 
 /// Twice the signed area of the triangle o, a, b.
@@ -126,10 +133,33 @@ pub fn polyline_gap(
 
 /// Smallest distance between two sets of pieces, and whether any of them cross.
 fn pieces_gap(sa: &[Piece], sb: &[Piece]) -> (f64, bool) {
+    // Sorted by the low end of their boxes along the axis on which they spread more, the pieces of
+    // `sb` near a piece of `sa` form a short run: those before it end too early, those after it
+    // start too late to be within the best gap so far.
+    let spread = |ax: usize| {
+        let (lo, hi) = sb.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t.min[ax]), hi.max(t.max[ax])));
+        hi - lo
+    };
+    let ax = if spread(0) >= spread(1) { 0 } else { 1 };
+    let by_low_end = |p: &&Piece, q: &&Piece| p.min[ax].total_cmp(&q.min[ax]);
+    let mut sorted_a: Vec<&Piece> = sa.iter().collect();
+    let mut sorted_b: Vec<&Piece> = sb.iter().collect();
+    sorted_a.sort_unstable_by(by_low_end);
+    sorted_b.sort_unstable_by(by_low_end);
+    let longest = sb.iter().map(|t| t.max[ax] - t.min[ax]).fold(0.0, f64::max);
     let mut best = f64::INFINITY;
     let mut crossed = false;
-    for s in sa {
-        for t in sb {
+    // The first piece of `sorted_b` that does not end before the current piece of `sa` starts,
+    // less the best gap; it only moves on, as the pieces of `sa` start later and the best shrinks.
+    let mut first = 0;
+    for s in sorted_a {
+        while first < sorted_b.len() && sorted_b[first].min[ax] < s.min[ax] - best - longest {
+            first += 1;
+        }
+        for t in &sorted_b[first..] {
+            if t.min[ax] - s.max[ax] > best {
+                break;
+            }
             // Boxes further apart than the best gap so far can neither be nearer nor cross.
             let apart_x = (t.min[0] - s.max[0]).max(s.min[0] - t.max[0]);
             let apart_y = (t.min[1] - s.max[1]).max(s.min[1] - t.max[1]);
@@ -141,11 +171,10 @@ fn pieces_gap(sa: &[Piece], sb: &[Piece]) -> (f64, bool) {
                 best = 0.0;
                 continue;
             }
-            best = best
-                .min(point_to_segment(s.from, t.from, t.to))
-                .min(point_to_segment(s.to, t.from, t.to))
-                .min(point_to_segment(t.from, s.from, s.to))
-                .min(point_to_segment(t.to, s.from, s.to));
+            best = best.min(point_to_segment(s.from, t.from, t.to, best));
+            best = best.min(point_to_segment(s.to, t.from, t.to, best));
+            best = best.min(point_to_segment(t.from, s.from, s.to, best));
+            best = best.min(point_to_segment(t.to, s.from, s.to, best));
         }
     }
     (best, crossed)
@@ -174,16 +203,14 @@ pub fn external_mesh_gap(
     position_angle: f64,
     samples: usize,
 ) -> MeshGap {
-    let (p1, p2) = (gear_outline(picked), gear_outline(partner));
     let (tip1, tip2) = (cyl_dims(picked).tip_r, cyl_dims(partner).tip_r);
     let (z1, z2) = (picked.teeth as f64, partner.teeth as f64);
     let (s, c) = position_angle.sin_cos();
     let centre = [centre_distance * c, centre_distance * s];
-    // A point takes part only within its reach of the other gear's centre; its own radius does not
-    // change as it turns, so the points that can never reach are left out once, here.
+    // A point takes part only within its reach of the other gear's centre.
     let (reach1, reach2) = (tip2 + REACH_MARGIN, tip1 + REACH_MARGIN);
-    let s1 = reachable_segments(&p1.points, centre_distance - reach1);
-    let s2 = reachable_segments(&p2.points, centre_distance - reach2);
+    let side1 = Side::new(gear_outline(picked), picked.teeth, centre_distance, reach1);
+    let side2 = Side::new(gear_outline(partner), partner.teeth, centre_distance, reach2);
     let near_partner = |p: P| {
         let (dx, dy) = (p[0] - centre[0], p[1] - centre[1]);
         dx * dx + dy * dy < reach1 * reach1
@@ -193,8 +220,8 @@ pub fn external_mesh_gap(
     let mut result = MeshGap { min_gap: f64::INFINITY, max_gap: f64::NEG_INFINITY, overlap: false };
     for i in 0..samples {
         let e = 2.0 * PI / z1 * i as f64 / samples as f64;
-        let a = placed_pieces(&s1, base1 + e, [0.0, 0.0], &near_partner);
-        let b = placed_pieces(&s2, base2 - e * z1 / z2, centre, &near_picked);
+        let a = side1.placed_pieces(base1 + e, [0.0, 0.0], position_angle, &near_partner);
+        let b = side2.placed_pieces(base2 - e * z1 / z2, centre, position_angle + PI, &near_picked);
         let (g, crossed) = pieces_gap(&a, &b);
         result.min_gap = result.min_gap.min(g);
         result.max_gap = result.max_gap.max(g);
@@ -203,25 +230,126 @@ pub fn external_mesh_gap(
     result
 }
 
-/// The segments of the closed polygon `pts` with an end point at least `min_r` from its centre.
-fn reachable_segments(pts: &[P], min_r: f64) -> Vec<(P, P)> {
-    let n = pts.len();
-    // A hair of slack so that rounding cannot drop a point the exact test would keep.
-    let limit = min_r - 1e-9;
-    let far: Vec<bool> = pts.iter().map(|p| limit <= 0.0 || p[0] * p[0] + p[1] * p[1] >= limit * limit).collect();
-    (0..n).filter(|&i| far[i] || far[(i + 1) % n]).map(|i| (pts[i], pts[(i + 1) % n])).collect()
+/// One gear's outline as the mesh check uses it: which of its segments can reach the other gear
+/// at all, and the angular window about the line of centres outside which none can.
+struct Side {
+    /// The closed outline; segment `j` runs from point `j` to point `j + 1`.
+    points: Vec<P>,
+    /// Per segment: whether an end point lies far enough out to reach the other gear.
+    far: Vec<bool>,
+    teeth: usize,
+    /// `None`: every tooth takes part on every sample.
+    window: Option<Window>,
 }
 
-/// `segs` turned by `angle` and moved by `offset`, as pieces, those with an end point `keep` accepts.
-fn placed_pieces(segs: &[(P, P)], angle: f64, offset: P, keep: &dyn Fn(P) -> bool) -> Vec<Piece> {
-    let (s, c) = angle.sin_cos();
-    let place = |p: P| [p[0] * c - p[1] * s + offset[0], p[0] * s + p[1] * c + offset[1]];
-    segs.iter()
-        .filter_map(|&(from, to)| {
-            let (from, to) = (place(from), place(to));
-            (keep(from) || keep(to)).then(|| piece(from, to))
-        })
-        .collect()
+/// The teeth that can take part, as angles in the gear's own frame.
+#[derive(Debug)]
+struct Window {
+    /// How far a kept point's direction may lie from the line of centres, with one pitch of margin.
+    half: f64,
+    /// The extent of tooth 0's segments (its points and the next tooth's first point) about +x.
+    lo: f64,
+    hi: f64,
+}
+
+impl Side {
+    /// `outline` of a gear with `teeth` teeth whose points take part only within `reach` of the
+    /// other gear's centre, `centre_distance` away.
+    fn new(outline: Outline, teeth: u32, centre_distance: f64, reach: f64) -> Side {
+        let points = outline.points;
+        let teeth = teeth as usize;
+        let n = points.len();
+        // A point's own radius does not change as it turns, so the points that can never reach are
+        // left out once, here; a hair of slack so that rounding cannot drop a point the exact test
+        // would keep.
+        let limit = centre_distance - reach - 1e-9;
+        let out: Vec<bool> = points.iter().map(|p| limit <= 0.0 || p[0] * p[0] + p[1] * p[1] >= limit * limit).collect();
+        let far = (0..n).map(|j| out[j] || out[(j + 1) % n]).collect();
+        let window = tooth_window(&points, teeth, centre_distance, reach);
+        Side { points, far, teeth, window }
+    }
+
+    /// The ranges of segment indices that can take part when the other gear's centre lies in
+    /// direction `towards` in this gear's own frame.
+    // `!(x < y)` is meant: it also takes NaN to every tooth.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    fn candidates(&self, towards: f64) -> Vec<Range<usize>> {
+        let n = self.points.len();
+        let all = std::iter::once(0..n).collect();
+        let Some(w) = &self.window else { return all };
+        let per_tooth = n / self.teeth;
+        let pitch = 2.0 * PI / self.teeth as f64;
+        // Tooth k's segments lie between k pitch + lo and k pitch + hi.
+        let first = ((towards - w.half - w.hi) / pitch).ceil();
+        let last = ((towards + w.half - w.lo) / pitch).floor();
+        if !(last - first + 1.0 < self.teeth as f64) {
+            return all;
+        }
+        let teeth = self.teeth as i64;
+        (first as i64..=last as i64)
+            .map(|k| {
+                let t = k.rem_euclid(teeth) as usize;
+                t * per_tooth..(t + 1) * per_tooth
+            })
+            .collect()
+    }
+
+    /// The segments that can take part, turned by `angle` and moved by `offset`, as pieces, those
+    /// with an end point `keep` accepts; the other gear's centre lies in direction `towards`.
+    fn placed_pieces(&self, angle: f64, offset: P, towards: f64, keep: &dyn Fn(P) -> bool) -> Vec<Piece> {
+        let n = self.points.len();
+        let (s, c) = angle.sin_cos();
+        let place = |p: P| [p[0] * c - p[1] * s + offset[0], p[0] * s + p[1] * c + offset[1]];
+        let mut out = Vec::new();
+        for range in self.candidates(towards - angle) {
+            for j in range.filter(|&j| self.far[j]) {
+                let (from, to) = (place(self.points[j]), place(self.points[(j + 1) % n]));
+                if keep(from) || keep(to) {
+                    out.push(piece(from, to));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The window of `points` (a closed outline of `teeth` copies of one tooth, tooth 0 about +x)
+/// outside which no point lies within `reach` of a centre `centre_distance` away; `None` (every
+/// tooth takes part) when the reach covers the gear's centre, the circles do not meet, or the
+/// window is half a turn or more.
+// `!(x < y)` and the like are meant: NaN gives no window, so every tooth takes part.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn tooth_window(points: &[P], teeth: usize, centre_distance: f64, reach: f64) -> Option<Window> {
+    let a = centre_distance;
+    let per_tooth = points.len() / teeth.max(1);
+    if teeth < 2 || per_tooth == 0 || !(a > reach) {
+        return None;
+    }
+    // A point at radius r and angle psi from the line of centres is within reach when
+    // r^2 + a^2 - 2 r a cos psi < reach^2, i.e. cos psi > f(r) = (r^2 + a^2 - reach^2) / (2 r a).
+    // Such a point has r > a - reach, and no point is beyond the outline's largest radius; f falls
+    // to its least value at sqrt(a^2 - reach^2) and rises on either side. Every tooth is tooth 0
+    // turned; a hair of slack on the largest radius covers the rounding of the turn.
+    let r_max = points[..per_tooth].iter().map(|p| p[0] * p[0] + p[1] * p[1]).fold(0.0, f64::max).sqrt() * (1.0 + 1e-12);
+    let r = (a * a - reach * reach).sqrt().clamp(a - reach, r_max.max(a - reach));
+    let cos = (r * r + a * a - reach * reach) / (2.0 * r * a);
+    if !(cos.abs() < 1.0) {
+        return None;
+    }
+    let pitch = 2.0 * PI / teeth as f64;
+    let half = cos.acos() + pitch;
+    let angle = |p: &P| p[1].atan2(p[0]);
+    let next_first = angle(&points[0]) + pitch;
+    let (lo, hi) = points[..per_tooth]
+        .iter()
+        .map(angle)
+        .chain([next_first])
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)));
+    // Past half a turn the window saves little and the tooth extent may wrap: every tooth instead.
+    if !(2.0 * half < PI && hi - lo < PI) {
+        return None;
+    }
+    Some(Window { half, lo, hi })
 }
 
 #[cfg(test)]
@@ -297,8 +425,13 @@ mod tests {
         }
     }
 
-    /// `external_mesh_gap` as it was before the radius pre-filter: every point turned and tested
-    /// on every sample.
+    fn rotate(p: P, a: f64) -> P {
+        let (s, c) = a.sin_cos();
+        [p[0] * c - p[1] * s, p[0] * s + p[1] * c]
+    }
+
+    /// `external_mesh_gap` without its radius pre-filter and tooth window: every point turned and
+    /// tested on every sample.
     fn reference_mesh_gap(
         picked: &GearSpec,
         partner: &GearSpec,
@@ -336,59 +469,113 @@ mod tests {
         result
     }
 
+    /// A gear of each family the guard checks, module 2, face width 10.
+    fn of_family(family: usize, teeth: u32, hand: Hand, shift: ShiftMode) -> GearSpec {
+        let s = helical(teeth, hand, shift, 10.0);
+        match family {
+            0 => GearSpec { gear_type: GearType::Spur, hand: Hand::Right, ..s },
+            1 => s,
+            2 => GearSpec { helix_angle_deg: 35.0, ..s },
+            3 => GearSpec { gear_type: GearType::Herringbone, ..s },
+            _ => GearSpec { gear_type: GearType::DoubleHelical, groove_width: 3.0, ..s },
+        }
+    }
+
     #[test]
-    fn the_pre_filtered_check_matches_the_reference() {
-        let auto = ShiftMode::Auto;
-        let none = ShiftMode::None;
-        // (picked, partner, theta, psi in degrees, extra partner turn in pitches)
-        let cases = [
-            (spur(20, none.clone()), spur(40, none.clone()), 0.0_f64, 0.0_f64, 0.0),
-            (spur(20, none.clone()), spur(40, none.clone()), 37.0, 11.0, 0.0),
-            (spur(20, none.clone()), spur(40, none.clone()), 0.0, 0.0, 0.5),
-            (spur(4, auto.clone()), spur(40, auto.clone()), 0.0, 0.0, 0.0),
-            (spur(4, auto.clone()), spur(4, auto.clone()), 0.0, 0.0, 0.0),
-            (spur(5, auto.clone()), spur(400, auto.clone()), 120.0, 3.0, 0.0),
-            (spur(7, none.clone()), spur(20, none.clone()), 0.0, 0.0, 0.0),
-            (spur(8, none.clone()), spur(40, none.clone()), 0.0, 0.0, 0.0),
-            (spur(10, auto.clone()), spur(10, auto.clone()), 0.0, 0.0, 0.0),
-            (spur(10, auto.clone()), spur(20, auto.clone()), -45.0, 2.0, 0.0),
-            (spur(17, auto.clone()), spur(100, auto.clone()), 0.0, 0.0, 0.0),
-            (spur(20, ShiftMode::Manual(0.5)), spur(20, none.clone()), 0.0, 0.0, 0.0),
-            (spur(30, ShiftMode::Manual(-0.3)), spur(50, ShiftMode::Manual(0.3)), 200.0, 0.0, 0.0),
-            (spur(100, auto.clone()), spur(400, auto.clone()), 0.0, 0.0, 0.0),
-            (spur(400, auto.clone()), spur(400, auto.clone()), 0.0, 0.0, 0.0),
-            (spur(400, auto.clone()), spur(400, auto.clone()), 0.0, 0.0, 0.25),
-            (helical(12, Hand::Right, auto.clone(), 10.0), helical(30, Hand::Left, auto.clone(), 10.0), 0.0, 0.0, 0.0),
-            (helical(20, Hand::Right, none.clone(), 10.0), helical(30, Hand::Left, none.clone(), 6.0), 30.0, 7.0, 0.0),
-            (helical(6, Hand::Left, auto.clone(), 8.0), helical(60, Hand::Right, auto.clone(), 8.0), 90.0, 0.0, 0.0),
-            (helical(41, Hand::Right, auto.clone(), 10.0), helical(100, Hand::Left, auto.clone(), 10.0), 0.0, 0.0, 0.3),
-            (helical(250, Hand::Right, none.clone(), 10.0), helical(400, Hand::Left, none.clone(), 10.0), 0.0, 0.0, 0.0),
-            (
-                GearSpec { helix_angle_deg: 35.0, ..helical(10, Hand::Right, ShiftMode::Manual(0.4), 10.0) },
-                GearSpec { helix_angle_deg: 35.0, ..helical(23, Hand::Left, ShiftMode::Manual(0.1), 10.0) },
-                0.0,
-                0.0,
-                0.0,
-            ),
+    fn the_windowed_check_matches_the_reference() {
+        let (auto, none) = (ShiftMode::Auto, ShiftMode::None);
+        // (picked teeth, partner teeth, picked shift, partner shift): very unequal pairs, equal
+        // small ones, the extremes, and undercut pinions the guard refuses.
+        let pairs = [
+            (4, 40, auto.clone(), auto.clone()),
+            (4, 4, auto.clone(), auto.clone()),
+            (5, 400, auto.clone(), auto.clone()),
+            (400, 5, auto.clone(), auto.clone()),
+            (6, 6, auto.clone(), auto.clone()),
+            (7, 20, none.clone(), none.clone()),
+            (8, 40, none.clone(), none.clone()),
+            (10, 10, auto.clone(), auto.clone()),
+            (12, 30, ShiftMode::Manual(0.4), ShiftMode::Manual(0.1)),
+            (17, 100, auto.clone(), none.clone()),
+            (20, 40, none.clone(), none.clone()),
+            (25, 25, ShiftMode::Manual(-0.2), ShiftMode::Manual(0.3)),
+            (41, 100, auto.clone(), auto.clone()),
+            (100, 400, none.clone(), none.clone()),
+            (250, 400, none.clone(), none.clone()),
+            (400, 400, auto.clone(), auto.clone()),
         ];
-        let mut overlapping = 0;
-        for (picked, partner, theta_deg, psi_deg, turn) in cases {
-            for root_fillet in [false, true] {
-                let (a, b) = (with_fillet(&picked, root_fillet), with_fillet(&partner, root_fillet));
-                let (theta, psi) = (theta_deg.to_radians(), psi_deg.to_radians());
-                let a_w = parallel_geometry(&a, &b).centre_distance;
-                let phi = external_phase(&a, &b, psi, theta) + turn * 2.0 * PI / b.teeth as f64;
-                let new = external_mesh_gap(&a, &b, a_w, psi, phi, theta, MESH_SAMPLES);
-                let old = reference_mesh_gap(&a, &b, a_w, psi, phi, theta, MESH_SAMPLES);
-                let what = format!("z{} + z{} theta {theta_deg} fillet {root_fillet}: {new:?} != {old:?}", a.teeth, b.teeth);
-                assert_eq!(new.overlap, old.overlap, "{what}");
-                assert!((new.min_gap - old.min_gap).abs() < 1e-12, "{what}");
-                assert!((new.max_gap - old.max_gap).abs() < 1e-12, "{what}");
-                overlapping += usize::from(old.overlap);
+        // Turns of the partner in its pitches beyond the phase: 0.5 puts its teeth on the picked
+        // gear's, so collisions are among the cases too.
+        let turns = [0.0, 0.25, 0.5];
+        // Fewer samples than the guard's keep the reference's cost down; both checks see the same
+        // samples, so their number does not matter to the comparison.
+        let samples = 12;
+        let (mut compared, mut overlapping, mut clear) = (0, 0, 0);
+        for family in 0..5 {
+            for (i, (z1, z2, shift1, shift2)) in pairs.iter().enumerate() {
+                let k = family * pairs.len() + i;
+                let (hand1, hand2) = if k % 2 == 0 { (Hand::Right, Hand::Left) } else { (Hand::Left, Hand::Right) };
+                let picked = of_family(family, *z1, hand1, shift1.clone());
+                let partner = of_family(family, *z2, hand2, shift2.clone());
+                // Position angles round the whole turn and picked rotations within a few pitches.
+                let theta_deg = (k * 37 % 360) as f64 - 180.0;
+                let psi_deg = (k * 11 % 23) as f64;
+                let turn = turns[k % turns.len()];
+                for root_fillet in [false, true] {
+                    let (a, b) = (with_fillet(&picked, root_fillet), with_fillet(&partner, root_fillet));
+                    let (theta, psi) = (theta_deg.to_radians(), psi_deg.to_radians());
+                    let a_w = parallel_geometry(&a, &b).centre_distance;
+                    let what = format!(
+                        "{:?} z{} + z{} theta {theta_deg} psi {psi_deg} turn {turn} fillet {root_fillet}",
+                        a.gear_type, a.teeth, b.teeth
+                    );
+                    assert!(a_w.is_finite(), "{what}");
+                    let phi = external_phase(&a, &b, psi, theta) + turn * 2.0 * PI / b.teeth as f64;
+                    let new = external_mesh_gap(&a, &b, a_w, psi, phi, theta, samples);
+                    let old = reference_mesh_gap(&a, &b, a_w, psi, phi, theta, samples);
+                    let what = format!("{what}: {new:?} != {old:?}");
+                    assert!(old.min_gap.is_finite() && old.max_gap.is_finite(), "{what}");
+                    assert_eq!(new.overlap, old.overlap, "{what}");
+                    assert!((new.min_gap - old.min_gap).abs() < 1e-12, "{what}");
+                    assert!((new.max_gap - old.max_gap).abs() < 1e-12, "{what}");
+                    compared += 1;
+                    overlapping += usize::from(old.overlap);
+                    clear += usize::from(!old.overlap && old.min_gap > 0.0);
+                }
             }
         }
-        // The cases include collisions, not only clean meshes.
-        assert!(overlapping >= 4, "{overlapping}");
+        assert_eq!(compared, 160);
+        // The cases include collisions, not only clean meshes, and clean meshes, not only collisions.
+        assert!(overlapping >= 20 && clear >= 20, "{overlapping} overlapping, {clear} clear");
+    }
+
+    #[test]
+    fn the_window_keeps_few_teeth_of_a_large_gear() {
+        let (picked, partner) = (spur(400, ShiftMode::None), spur(400, ShiftMode::None));
+        let a_w = parallel_geometry(&picked, &partner).centre_distance;
+        let reach = cyl_dims(&partner).tip_r + REACH_MARGIN;
+        let side = Side::new(gear_outline(&picked), picked.teeth, a_w, reach);
+        let per_tooth = side.points.len() / 400;
+        let window = side.window.as_ref().expect("a window");
+        // The tip circle meets the partner's reach 6.1 degrees from the line of centres, 6.8 teeth;
+        // with a pitch of margin on each side and whole teeth, at most 17 of the 400 take part.
+        for towards in [0.0, 1.0, -2.5, 100.0] {
+            let kept: usize = side.candidates(towards).iter().map(|r| r.len()).sum();
+            assert!(kept > 0 && kept <= 17 * per_tooth, "towards {towards}: {kept} of {}, {window:?}", side.points.len());
+        }
+        // A 5 tooth pinion with the 400 tooth gear: its window is more than half a turn, so every
+        // tooth takes part; the big gear's window for the pinion's reach is narrow.
+        let small = spur(5, ShiftMode::Auto);
+        let a_w = parallel_geometry(&small, &partner).centre_distance;
+        let side = Side::new(gear_outline(&small), small.teeth, a_w, reach);
+        assert!(side.window.is_none(), "{:?}", side.window);
+        let side = Side::new(gear_outline(&partner), partner.teeth, a_w, cyl_dims(&small).tip_r + REACH_MARGIN);
+        let kept: usize = side.candidates(0.0).iter().map(|r| r.len()).sum();
+        assert!(kept > 0 && kept <= 5 * per_tooth, "{kept}, {:?}", side.window);
+        // A reach beyond the centre distance leaves every tooth in.
+        let side = Side::new(gear_outline(&small), small.teeth, 10.0, 11.0);
+        assert!(side.window.is_none());
+        assert_eq!(side.candidates(0.3).iter().map(|r| r.len()).sum::<usize>(), side.points.len());
     }
 
     #[test]

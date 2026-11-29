@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"module": 1, "teeth": 300, "bore_type": "none"}}}
+]}

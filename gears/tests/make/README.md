@@ -24,3 +24,4 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `herringbone-base.sc` | `herringbone-base.json`: the same as a herringbone gear (kept: one body) | an empty design |
 | `double-helical-base.sc` | `double-helical-base.json`: the same as a double helical gear (groove 3) | an empty design |
 | `spur-pair.sc` | `spur-pair.json`: `mate` of g1 with a 40-tooth partner (g2, `Spur m2 z40 (g2)`, at 60 mm), `bore_type: "none"`, `root_fillet: false` | `spur-base.sc` |
+| `spur-300-base.sc` | `spur-300-base.json`: `create` of a spur, module 1, 300 teeth, `bore_type: "none"`, root fillet on (the default) (g1, `Spur m1 z300`) | an empty design |

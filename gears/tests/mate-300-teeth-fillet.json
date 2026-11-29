@@ -1,0 +1,54 @@
+{
+  "description": "spur-300-base.sc (g1: spur m1 z300, no bore, root fillet on). A 300-tooth partner with the root fillet (the default) meshes at the working centre distance 300 on +x (pitch radii 150 + 150, no shift). Before the 2D mesh check tested only the teeth near the line of centres, this mate used all 5e9 fuel inside that check (from about 300 + 300 teeth with the fillet). Volume: 2 x face width 10 x outline area 70601.019 (backlash 0.1, fillet) = 1412020.38; the partner's centre of mass is its axis at mid-face. Scripts send the controlling fields (relation, size_by): SolidCraft drops a field whose controller is absent.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "bore_type": "none",
+    "teeth": 300
+  },
+  "design": "spur-300-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Spur m1 z300 (g2)",
+        "joint": "g2 Axis",
+        "relation": "meshes",
+        "centre_distance": 300,
+        "ratio": 1,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "gear"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 1412020.38
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            300,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}
