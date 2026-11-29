@@ -19,7 +19,9 @@ pub struct CylDims {
     /// radians
     pub base_half_angle: f64,
     pub tip_land: f64,
-    /// Over the full face width; positive = counter-clockwise seen from +axis.
+    /// The helix's twist over the whole face width (for a double helical gear the groove counts
+    /// too); positive = counter-clockwise seen from +axis. Informational: builders and the twist
+    /// limit use `row_twist_rad`.
     pub twist_rad: f64,
     /// The width one sweep (or the spur extrude) makes: the face width, half of it for a
     /// herringbone, (face width - groove width) / 2 for a double helical gear.

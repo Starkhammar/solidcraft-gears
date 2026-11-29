@@ -30,7 +30,11 @@ pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
         GearType::DoubleHelical => dims.row_width,
     };
     if printed_width < 0.4 {
-        warn("thin_face", "a face width under 0.4 mm is thinner than a print line".into());
+        let message = match spec.gear_type {
+            GearType::Spur | GearType::Helical | GearType::Herringbone => "a face width under 0.4 mm is thinner than a print line",
+            GearType::DoubleHelical => "a tooth row under 0.4 mm wide is thinner than a print line",
+        };
+        warn("thin_face", message.into());
     }
     out
 }
@@ -129,6 +133,13 @@ mod tests {
         // rows of 1 mm
         assert!(!thin(10.0, 8.0));
         assert!(!thin(5.0, 3.0));
+        // the message names the row, not the face width
+        let spec = GearSpec { gear_type: crate::spec::GearType::DoubleHelical, face_width: 10.0, groove_width: 9.4, ..GearSpec::default() };
+        let w = warnings(&spec, &cyl_dims(&spec)).into_iter().find(|w| w.code == "thin_face").unwrap();
+        assert_eq!(w.message, "a tooth row under 0.4 mm wide is thinner than a print line");
+        let spur = GearSpec { face_width: 0.3, ..GearSpec::default() };
+        let w = warnings(&spur, &cyl_dims(&spur)).into_iter().find(|w| w.code == "thin_face").unwrap();
+        assert_eq!(w.message, "a face width under 0.4 mm is thinner than a print line");
     }
 
     #[test]

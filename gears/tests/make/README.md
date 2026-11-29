@@ -17,4 +17,4 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `deleted-spur.sc` | `deleted-spur.json`: a native delete of the body `g1 Gear` | `one-spur.sc` |
 | `renamed-body-spur.sc` | `renamed-body-spur.json`: `body.rename` of `g1 Gear` to `Drive gear` | `one-spur.sc` |
 | `turned-d-spur.sc` | `turned-d-spur.json`: a spur with an 8 mm D bore (flat 1.5), backlash 0, no fillet, its joint driven to 30 degrees | an empty design |
-| `turned-double-helical.sc` | `turned-double-helical.json`: a double helical gear (groove 3) with an 8 mm D bore (flat 1.5), backlash 0, no fillet, its joint driven to 30 degrees | an empty design |
+| `turned-double-helical.sc` | `turned-double-helical.json`: a 9-tooth double helical gear (groove 3) with an 8 mm D bore (flat 1.5), backlash 0, no fillet, its joint driven to 30 degrees | an empty design |

@@ -1,14 +1,14 @@
 {
-  "description": "turned-double-helical.sc: a double helical gear (groove 3) with an 8 mm D bore (flat 1.5, oversize 0.2), backlash 0, no fillet, made by plugin.run in a run script, its joint driven to 30 degrees with joint.drive, saved with run --save. Rebuilt with groove 5 by gear_id: rows of 2.5. Outline area (20 teeth, helix 20, backlash 0, no fillet) 1394.121621, root_r 18.783555; the bore cuts a circle of r 4.1 less the segment beyond the flat at 2.6 (16.81 acos(2.6/4.1) - 2.6 sqrt 10.05 = 7.3925), so 10 x (pi 4.1^2 - 7.3925) = 454.856. V = 2 x 1394.121621 x 2.5 + pi x 18.783555^2 x 5 - 454.856 = 12050.778 (groove 3, as saved: 12622.176, measured 12622.317). The rows are symmetric and each slice has 20-fold symmetry, so the centre of mass comes from the bore alone: the flat side holds the missing segment's moment 10 x (2/3)(4.1^2 - 2.6^2)^1.5 = 212.39, so 212.39 / 12050.778 = 0.017626 from the axis towards the flat, at z 5; at 30 degrees (0.015264, 0.008813). A rebuild at 0 degrees would give (0.017626, 0). It keeps its joint.",
+  "description": "turned-double-helical.sc: a double helical gear, 9 teeth (Auto shift 0.375288), groove 3, an 8 mm D bore (flat 1.5, oversize 0.2), backlash 0, no fillet, made by plugin.run in a run script, its joint driven to 30 degrees with joint.drive, saved with run --save. Rebuilt with groove 5 by gear_id: rows of 2.5. Outline area (gear_math::outline_area, 9 teeth, helix 20, backlash 0, no fillet, x 0.375288) 319.243696, root_r 7.828176; the bore cuts a circle of r 4.1 less the segment beyond the flat at 2.6 (16.81 acos(2.6/4.1) - 2.6 sqrt 10.05 = 6.615779), so 10 x (pi 4.1^2 - 6.615779) = 461.944. V = 2 x 319.243696 x 2.5 + pi x 7.828176^2 x 5 - 461.944 = 1596.218 + 962.589 - 461.944 = 2096.864 (groove 3, as saved: 2350.316, measured 2350.311). The rows are mirror images and each slice has 9-fold symmetry, so the centre of mass comes from the bore alone: the flat side holds the missing segment's moment 10 x (2/3)(4.1^2 - 2.6^2)^1.5 = 212.402, so 212.402 / 2096.864 = 0.101295 from the axis towards the flat, at z 5; at 30 degrees (0.087724, 0.050647). A rebuild at 0 degrees would give (0.101295, 0). It keeps its joint and its component name.",
   "entry": "create",
-  "params": {"gear_id": "g1", "type": "double_helical", "groove_width": 5, "bore_type": "d", "bore_diameter": 8, "d_flat_depth": 1.5, "backlash": 0, "root_fillet": false},
+  "params": {"gear_id": "g1", "type": "double_helical", "teeth": 9, "groove_width": 5, "bore_type": "d", "bore_diameter": 8, "d_flat_depth": 1.5, "backlash": 0, "root_fillet": false},
   "design": "turned-double-helical.sc",
   "expect": {
-    "reply": {"result": {"gear": "g1", "body": "g1 Gear", "joint": "g1 Axis", "component": "Double helical m2 z20 β20"}},
+    "reply": {"result": {"gear": "g1", "body": "g1 Gear", "joint": "g1 Axis", "component": "Double helical m2 z9 β20"}},
     "model": {
       "body_count": 1,
-      "total": {"volume_mm3": 12050.778},
-      "bodies": [{"name": "g1 Gear", "center_of_mass": [0.015264, 0.008813, 5]}]
+      "total": {"volume_mm3": 2096.864},
+      "bodies": [{"name": "g1 Gear", "center_of_mass": [0.087724, 0.050647, 5]}]
     },
     "tolerance": 0.0001
   }

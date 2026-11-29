@@ -20,7 +20,8 @@ const CHAMFER_OVERREACH: f64 = 1.0;
 pub struct Built {
     /// The gear's body.
     pub body: String,
-    /// Further bodies the build left apart: the upper half of a herringbone in preview.
+    /// Further bodies the build left apart: in preview, the upper half of a herringbone or the
+    /// upper row of a double helical gear.
     pub extra_bodies: Vec<String>,
     pub features: Vec<String>,
     pub sketches: Vec<String>,
@@ -31,7 +32,9 @@ pub struct Built {
 /// of SolidCraft commands grows only with log2 of the tooth count. Assumes `spec` is valid.
 ///
 /// In `preview` the slow steps are left out: a herringbone's halves and a double helical gear's
-/// rows are not joined (about 17 s and 4 s for the default gears) and the tooth chamfer is not cut.
+/// rows are not joined (the union takes about 17 s and 1.4 s for the default gears; a double
+/// helical preview saves only about 1.2 s, as the mirror itself is the slow part) and the tooth
+/// chamfer is not cut.
 pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame, preview: bool) -> Result<Built, HostError> {
     let d = cyl_dims(spec);
     let profile = format!("{id} Profile");
