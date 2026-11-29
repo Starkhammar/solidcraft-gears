@@ -19,6 +19,12 @@ const FLANK_POINTS: usize = 41;
 const FILLET_POINTS: usize = 41;
 /// Resampled points per spline interval when integrating the area (40 intervals -> 2000 per flank).
 const AREA_SUBDIVISIONS: usize = 50;
+/// The shortest spline the outline of a valid gear has, end to end, mm: SolidCraft fits a spline
+/// to its points within 0.001 mm and refuses one whose points coincide ("a curve needs at least 2
+/// distinct points"). `validate` refuses the gears whose flank or fillet would be shorter: tooth
+/// spaces that close above the root circle (the fillet shrinks to a point), and a tip circle
+/// within this of the base circle (the flank between them).
+pub const MIN_SPLINE_CHORD: f64 = 0.001;
 /// Fillet radius as a multiple of the normal module (the rack tip radius).
 /// Uses the normal module in the transverse plane, without helix correction, by choice.
 const FILLET_RADIUS_PER_MODULE: f64 = 0.38;
@@ -505,5 +511,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every spline the outline emits is a curve SolidCraft can fit: its points, at least 2, run
+    /// further than the fit tolerance (`MIN_SPLINE_CHORD`, 0.001 mm) from end to end, over a sweep
+    /// of the corners of the valid range (module, teeth, pressure angle, tooth heights, shift,
+    /// backlash, fillet). Before the fix, 582 of the 12012 valid corners gave a fillet spline of
+    /// length 0 or under 0.001 mm (spur m0.3 z400 at 25 degrees with addendum 1.5 and dedendum 2,
+    /// Auto, backlash 0, failed in SolidCraft's `sketch.spline.fit_tolerance`): 574 of them have
+    /// tooth spaces that close above the root circle, so the fillet fitted into them shrinks to a
+    /// point (now refused by `validate`, on `dedendum`), 8 a tip circle less than 0.001 mm
+    /// outside the base circle, so the flank between them is that short (module 0.3 and 0.5, 10
+    /// teeth, heights 0.3 / 0.4, shift -0.6; now refused on `addendum`).
+    #[test]
+    fn every_spline_of_a_valid_gear_can_be_fitted() {
+        use crate::dims::cyl_dims;
+        use crate::spec::{GearSpec, ShiftMode};
+        let mut checked = 0;
+        for &m in &[0.3, 0.5, 1.0, 2.0, 5.0, 20.0] {
+            for &z in &[6u32, 10, 20, 50, 100, 200, 300, 400] {
+                for &pa in &[14.5, 20.0, 25.0, 30.0] {
+                    for &(ha, hf) in &[(1.0, 1.25), (1.5, 2.0), (1.0, 2.0), (1.5, 1.6), (0.3, 0.4), (1.25, 1.5)] {
+                        for shift in [ShiftMode::None, ShiftMode::Auto, ShiftMode::Manual(1.0), ShiftMode::Manual(-0.6)] {
+                            for &backlash in &[0.0, 0.1] {
+                                for &fillet in &[true, false] {
+                                    let mut s = GearSpec { module: m, teeth: z, pressure_angle_deg: pa, addendum: ha, dedendum: hf, shift: shift.clone(), ..GearSpec::default() };
+                                    s.centre.bore = crate::spec::Bore::None;
+                                    s.print.backlash = backlash;
+                                    s.print.root_fillet = fillet;
+                                    if s.validate().is_err() {
+                                        continue;
+                                    }
+                                    checked += 1;
+                                    for seg in tooth_segments(&cyl_dims(&s), z, fillet) {
+                                        if let Seg::Spline { points } = seg {
+                                            let (a, b) = (points[0], points[points.len() - 1]);
+                                            let chord = (b[0] - a[0]).hypot(b[1] - a[1]);
+                                            assert!(points.len() >= 2 && chord >= MIN_SPLINE_CHORD, "m{m} z{z} pa{pa} {ha}/{hf} {shift:?} b{backlash} fillet {fillet}: chord {chord:e}");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 10000, "{checked}");
     }
 }

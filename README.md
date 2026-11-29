@@ -309,6 +309,8 @@ A design saved by Gears 0.2.0 opens in Gears 0.1.0, but do not edit it with 0.1.
 
 The four controls in `gears/tests/mesh/control/` take the 45° crossed pair, the right-angle crossed pair, the shaft train and the helical pair, turn the partner half a pitch off its phase, and must collide. They prove the check can tell a wrong phase from a right one: a clear result means the teeth really sit in each other's gaps, not that the check saw nothing.
 
+Run `just mesh-check` on its own, not alongside `just test` or another SolidCraft run: each study has a time budget (`budget_s`), and a study that runs out of it before its last sample is reported UNFINISHED and fails the check (it is neither a pass nor a collision).
+
 ## Build
 
 You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `jq` and `solidcraft-cli` 0.51.2.
@@ -317,7 +319,7 @@ You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `j
 just build         # compile and make gears/gears.wasm
 just check         # solidcraft-cli plugin check gears
 just test          # cargo test --workspace, the plugin test cases and the 0.1.0-design check
-just mesh-check    # turn a sample of mated pairs through a pitch on real solids
+just mesh-check    # turn a sample of mated pairs through a pitch on real solids (run it alone: about 40 minutes, timed studies)
 just test-designs  # remake the .sc designs the test cases start from
 just zip           # build, then make gears.zip for Install plugin...
 ```

@@ -1,0 +1,7 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "helical", "helix_angle": 20, "hand": "right"}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "rack", "form": "helical", "helix_angle": 20, "hand": "left", "teeth": 10, "rack_height": 12, "pos_x": -33.432131, "pos_y": -21.283555}}},
+  {"command": "joint.rack_pinion", "params": {"a": "g1 Axis", "b": "g2 Slide", "radius": 21.283555}},
+  {"command": "motion.study", "params": {"name": "pitch", "steps": 18, "keys": [{"joint": "g1 Axis", "points": [[0, 0.0], [18, 18.0]]}]}},
+  {"command": "motion.interference", "params": {"study": "pitch", "budget_s": 600}}
+]}

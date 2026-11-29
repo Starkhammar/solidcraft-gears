@@ -1,0 +1,64 @@
+{
+  "description": "x-turned-spur.sc (g1: spur m2 z20 on axis X at (50, 10, 0), no bore, no fillet, its joint driven to 7 degrees). A rack of 10 teeth beside it at angle 0: in the pinion's reference (axis X: x = +Y, y = +Z) n = +Y, d = X x Y = +Z; rack_shift r1 psi = 20 x 7 deg = 2.443461 (a turn of -7 would give -2.443461); the rack's frame has x = +Z, y = -Y, z = +X and its origin (50, 10, 0) + 20 n + (2.443461 - 5p) d = (50, 30, -28.972466). So the rack spans z -28.972466 .. 33.859387 (its length), y 28 .. 40 (tips at y_rack 2 towards the pinion, back at -10), x 50 .. 60 (its width, the pinion's mid-plane x 55); its centre of mass (55, 30 + 4.910435, -28.972466 + 31.415927) = (55, 34.910435, 2.443461). Volumes 12216.615 + 6185.499 = 18402.114. What this case can see and what it cannot: a missing, misplaced or wrongly sized partner shows in the body count, the total volume and the partner's centre of mass and bbox; its numbers and link kind only through the reply. The rack and pinion link is not visible to a case: the placement matrix, the slider and the joint.rack_pinion call are proven by the native tests in mate.rs, and the mesh itself on real solids by the scripts in gears/tests/mesh/rack*.json.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "rack",
+    "teeth": 10,
+    "rack_height": 12
+  },
+  "design": "x-turned-spur.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "pitch_line_distance": 20,
+        "rack_shift": 2.443461,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "rack"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 18402.114
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            55,
+            34.910435,
+            2.443461
+          ],
+          "bbox": {
+            "min": [
+              50,
+              28,
+              -28.972466
+            ],
+            "max": [
+              60,
+              40,
+              33.859387
+            ]
+          }
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

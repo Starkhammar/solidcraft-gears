@@ -119,8 +119,9 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
     let untracked_keeps = |u: &Untracked, field: &str| {
         let other = if u.joints[0] == *joint { 1 } else { 0 };
         let kind = if u.coupling == "rack_pinion" { "a rack and pinion link" } else { "a gear link" };
+        let own = if old.gear_type == GearType::Rack { "slider joint" } else { "axis joint" };
         format!(
-            "gear {id}'s axis joint {joint} has {kind} to {} (gear {}) that Gears does not track, so its {} cannot change: \
+            "gear {id}'s {own} {joint} has {kind} to {} (gear {}) that Gears does not track, so its {} cannot change: \
              delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again",
             u.joints[other],
             u.gears[other],
@@ -546,6 +547,23 @@ mod tests {
         assert!(built_nothing(&host));
         host.motion_links.clear();
         edit(&mut host, "g1", json!({"teeth": 21})).unwrap();
+    }
+
+    /// A rack whose pinion was deleted by hand: its joint is named as the slider it is.
+    #[test]
+    fn an_untracked_rack_link_names_the_rack_s_slider() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "rack", "teeth": 10})).unwrap();
+        host.parts[0].bodies.clear();
+        host.calls.clear();
+        let e = refused(edit(&mut host, "g2", json!({"type": "rack", "form": "straight", "teeth": 10, "module": 2.5})));
+        assert_eq!(e.field, "module", "{}", e.reason);
+        assert!(
+            e.reason.starts_with("gear g2's slider joint g2 Slide has a rack and pinion link to g1 Axis (gear g1) that Gears does not track"),
+            "{}",
+            e.reason
+        );
     }
 
     #[test]

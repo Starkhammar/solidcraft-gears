@@ -242,7 +242,9 @@ impl GearSpec {
         if !(dims.root_r > 0.0) {
             return err("dedendum", "the root circle would pass the centre: use a smaller dedendum or more teeth");
         }
-        if !(dims.tip_r > dims.base_r) {
+        // The flank runs from the base circle (or the root circle above it) to the tip circle:
+        // SolidCraft cannot fit a spline shorter than `MIN_SPLINE_CHORD`.
+        if !(dims.tip_r - dims.base_r.max(dims.root_r) >= crate::outline::MIN_SPLINE_CHORD) {
             return err("addendum", "the tip circle would be inside the base circle: use a larger addendum or profile shift");
         }
         // Copies of the tooth stop closing into a profile at several metres (commands.md).
@@ -266,6 +268,14 @@ impl GearSpec {
         if !(dims.tip_land > 0.0) {
             let field = if matches!(self.shift, ShiftMode::Manual(_)) { "profile_shift" } else { "teeth" };
             return err(field, "the teeth come to a point at this tooth count and profile shift");
+        }
+        // The flanks start at the root circle, or radially below the base circle; a tooth as wide
+        // as the angular pitch there leaves no space to reach the root circle in.
+        let start = dims.root_r.max(dims.base_r);
+        let roll = ((start / dims.base_r).powi(2) - 1.0).max(0.0).sqrt();
+        let half_tooth = dims.base_half_angle - (roll - roll.atan());
+        if !(half_tooth < PI / self.teeth as f64) {
+            return err("dedendum", "the tooth spaces close above the root circle at this tooth count and pressure angle: use a smaller dedendum");
         }
         Ok(())
     }
@@ -1238,5 +1248,33 @@ mod tests {
             assert!(j.contains("\"herringbone\"") || j.contains("\"helical\""), "{j}");
             assert_eq!(serde_json::from_str::<GearSpec>(&j).unwrap(), s);
         }
+    }
+
+    /// A wheel whose tooth spaces close above its root circle (the neighbouring flanks meet before
+    /// they reach it: a large dedendum at a high pressure angle) cannot be drawn: refused on
+    /// `dedendum`. Spur m0.3 z400 at 25 degrees, addendum 1.5, dedendum 2, Auto, backlash 0 was
+    /// accepted and then failed in SolidCraft; with dedendum 1.6 it is open.
+    #[test]
+    fn tooth_spaces_that_close_above_the_root_are_refused() {
+        let gear = |hf: f64| {
+            let mut s = GearSpec { module: 0.3, teeth: 400, pressure_angle_deg: 25.0, addendum: 1.5, dedendum: hf, ..GearSpec::default() };
+            s.centre.bore = Bore::None;
+            s.print.backlash = 0.0;
+            s
+        };
+        let e = gear(2.0).validate().unwrap_err();
+        assert_eq!(
+            (e.field, e.reason.as_str()),
+            ("dedendum", "the tooth spaces close above the root circle at this tooth count and pressure angle: use a smaller dedendum")
+        );
+        assert_eq!(gear(1.6).validate(), Ok(()));
+        // a tip circle 0.00046 mm outside the base circle leaves a flank SolidCraft cannot fit
+        let mut short = GearSpec { module: 0.3, teeth: 10, addendum: 0.3, dedendum: 0.4, shift: ShiftMode::Manual(-0.6), ..GearSpec::default() };
+        short.centre.bore = Bore::None;
+        assert_eq!(short.validate().unwrap_err().field, "addendum");
+        assert_eq!(GearSpec { addendum: 0.35, dedendum: 0.45, ..short }.validate(), Ok(()));
+        // the default gear and a deep one at 20 degrees are open
+        assert_eq!(GearSpec::default().validate(), Ok(()));
+        assert_eq!(GearSpec { dedendum: 2.0, ..GearSpec::default() }.validate(), Ok(()));
     }
 }

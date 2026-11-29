@@ -72,7 +72,7 @@ test-designs: build
     mkdir -p target/test-designs
     fill() { sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "gears/tests/make/$1.json" > "target/test-designs/$1.json"; }
     # --save keeps a .bak of a file it replaces, so each design is removed first
-    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc gears/tests/spur-400-backlash-0-base.sc gears/tests/rack-pair.sc gears/tests/spur-m03-400-tall-backlash-0-base.sc gears/tests/spur-m03-400-pa30-backlash-0-base.sc
+    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc gears/tests/spur-400-backlash-0-base.sc gears/tests/rack-pair.sc gears/tests/spur-m03-400-tall-backlash-0-base.sc gears/tests/spur-m03-400-pa30-backlash-0-base.sc gears/tests/rack-20-with-pinion.sc
     fill one-spur && solidcraft-cli run target/test-designs/one-spur.json --quiet --save gears/tests/one-spur.sc
     fill turned-d-spur && solidcraft-cli run target/test-designs/turned-d-spur.json --quiet --save gears/tests/turned-d-spur.sc
     fill turned-double-helical && solidcraft-cli run target/test-designs/turned-double-helical.json --quiet --save gears/tests/turned-double-helical.sc
@@ -89,6 +89,7 @@ test-designs: build
     fill rack-moved && solidcraft-cli run target/test-designs/rack-moved.json --in gears/tests/rack-base.sc --quiet --save gears/tests/rack-moved.sc
     fill ring-pair && solidcraft-cli run target/test-designs/ring-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/ring-pair.sc
     fill rack-pair && solidcraft-cli run target/test-designs/rack-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/rack-pair.sc
+    fill rack-20-with-pinion && solidcraft-cli run target/test-designs/rack-20-with-pinion.json --quiet --save gears/tests/rack-20-with-pinion.sc
     fill train-deleted-shaft-gear && solidcraft-cli run target/test-designs/train-deleted-shaft-gear.json --in gears/tests/shaft-below-train.sc --quiet --save gears/tests/train-deleted-shaft-gear.sc
 
 # Run every mesh script in gears/tests/mesh/ (create, mate, then motion.interference over one tooth
@@ -102,7 +103,11 @@ test-designs: build
 # measure the volume (null), of a depth above 0.5 mm: touching contact is at most about 0.09 mm
 # deep, the controls' collisions 1.89 mm or more. `run --json-out` writes the step results as a JSON array (an object
 # with `results` under --timings), and a collision does not fail the run, so the results are
-# read from the file.
+# read from the file. A study that did not finish (`truncated`: motion.interference ran out of its
+# `budget_s`, as a kept herringbone ring pair can when the machine is busy) is reported UNFINISHED
+# and fails the run, never taken for a collision or a pass; a control that found its collision
+# before stopping still passes. Run mesh-check alone, not alongside `just test` or another
+# SolidCraft run: it takes about 40 minutes and its studies are timed.
 mesh-check: build
     #!/bin/sh
     gears="$PWD/gears"
@@ -122,7 +127,11 @@ mesh-check: build
         elif jq -e "$results | length > 0 and all(.clear or $touching)" "target/mesh/$name.out" > /dev/null; then
             echo "$name: touching only, shared volume 0"
         else
-            echo "$name: COLLIDES (target/mesh/$name.out)"
+            if jq -e "$results | any(.truncated)" "target/mesh/$name.out" > /dev/null; then
+                echo "$name: UNFINISHED, a study ran out of its budget_s before its last sample (target/mesh/$name.out)"
+            else
+                echo "$name: COLLIDES (target/mesh/$name.out)"
+            fi
             failed="$failed $name"
         fi
     done
@@ -133,7 +142,11 @@ mesh-check: build
             && jq -e "$results | length > 0 and any((.clear | not) and any(.collisions[]?; ((.volume_mm3 | type) == \"number\" and .volume_mm3 > 0) or (.volume_mm3 == null and .depth_mm > 0.5)))" "target/mesh/$name.out" > /dev/null; then
             echo "$name: collides, as it must"
         else
-            echo "$name: DID NOT COLLIDE (target/mesh/$name.out)"
+            if jq -e "$results | any(.truncated)" "target/mesh/$name.out" > /dev/null 2>&1; then
+                echo "$name: UNFINISHED, a study ran out of its budget_s before it found a collision (target/mesh/$name.out)"
+            else
+                echo "$name: DID NOT COLLIDE (target/mesh/$name.out)"
+            fi
             failed="$failed $name"
         fi
     done

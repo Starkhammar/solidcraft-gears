@@ -20,7 +20,10 @@ use gear_math::internal::{internal_geometry, internal_phase, pinion_for_ring, pi
 use gear_math::mesh::{mesh_partner, parallel_geometry, teeth_for_ratio};
 use gear_math::phase::external_phase;
 use gear_math::rack::{rack_length, rack_pitch, rack_shear, rack_space_x};
-use gear_math::rack_pair::{pinion_for_rack, pinion_on_rack_phase, rack_geometry, rack_holds_pinion, rack_partner, rack_shift, RackPair};
+use gear_math::rack_pair::{
+    pinion_for_rack_with_cause, pinion_on_rack_phase, rack_geometry, rack_holds_pinion_both_ways, rack_partner_with_cause, rack_shift, RackCause, RackPair,
+    RackRefusal,
+};
 use gear_math::spec::{Form, GearSpec, GearType, Hand, Print, SpecError};
 use serde_json::{json, Value};
 
@@ -283,34 +286,30 @@ fn plan_pinion_in_ring(picked: &Picked, params: &MateParams, teeth: u32) -> Resu
     Ok(internal_planned(picked, pinion, &pair, angle, phase))
 }
 
-/// A refusal of a rack row put on a field the dialog shows. A rack made for a picked pinion takes
-/// its tooth values, and the pinion's own shape alone decides a collision or a contact ratio
-/// under 1: neither changes with the rack's tooth count, so both name the field the gear was
-/// picked by, as does a picked rack too short for the pinion. Everything else as
-/// [`on_shown_field`] puts it.
-fn on_rack_field(e: SpecError, params: &MateParams, picked: &Picked) -> SpecError {
+/// A refusal of a rack row put on a field the dialog shows, by its cause ([`RackCause`]). With a
+/// picked pinion the rack takes the pinion's tooth values and the pair is judged on the endless
+/// rack, so a copied value the rack's teeth cannot take, a tip clearance, a collision, a contact
+/// ratio under 1 and a check too costly are the picked gear's to change and name the field it was
+/// picked by; only a rack too short names `teeth`. With a picked rack the pinion takes the rack's
+/// values: a rack too short for the pinion, or tooth heights that leave no tip clearance, no
+/// pinion tooth count can mend, so they name the pick field; a collision, contact ratio or cost
+/// the pinion's size may change stay on `teeth`. Everything else as [`on_shown_field`] puts it.
+fn on_rack_field(refusal: RackRefusal, params: &MateParams, picked: &Picked) -> SpecError {
+    let RackRefusal { cause, error: e } = refusal;
     let id = &picked.id;
     let picked_rack = picked.record.spec.gear_type == GearType::Rack;
-    let reason = match e.field {
-        "module" | "pressure_angle" | "addendum" | "dedendum" | "backlash" | "helix_angle" | "hand" if !picked_rack => {
+    let copied = matches!(e.field, "module" | "pressure_angle" | "addendum" | "dedendum" | "backlash" | "helix_angle" | "hand");
+    let reason = match (picked_rack, cause) {
+        (false, RackCause::Spec) if copied => {
             format!("gear {id}'s {} does not suit a rack ({}): change it with Edit Gear", e.field.replace('_', " "), e.reason)
         }
-        "teeth" if !picked_rack && decided_by_the_pinion(&e.reason) => {
+        (false, RackCause::TipClearance | RackCause::Collision | RackCause::ContactRatio | RackCause::Cost) => {
             format!("gear {id} cannot mesh with a rack: {}", e.reason)
         }
-        "teeth" if picked_rack && e.reason.starts_with("the rack is too short") => format!("gear {id} cannot carry this pinion: {}", e.reason),
+        (true, RackCause::TooShort | RackCause::TipClearance) => format!("gear {id} cannot carry this pinion: {}", e.reason),
         _ => return on_shown_field(e, params, id, &picked.record.spec),
     };
     SpecError { field: target_field(&params.target), reason }
-}
-
-/// Whether a `teeth` refusal of a rack pair is decided by the pinion's own shape, not by the rack's
-/// tooth count: a collision, a contact ratio under 1, or a check too long for a plugin run (the
-/// check runs on the endless rack, so the rack's teeth do not change its cost).
-fn decided_by_the_pinion(reason: &str) -> bool {
-    reason.starts_with("the teeth of the pinion and rack")
-        || reason.starts_with("this pair would mesh")
-        || reason.starts_with(gear_math::rack_pair::TOO_LONG_TO_CHECK)
 }
 
 /// The reply's numbers of a rack pair.
@@ -336,7 +335,7 @@ fn rack_numbers(pair: &RackPair) -> Vec<(&'static str, Value)> {
 fn plan_rack(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
     let spec = &picked.record.spec;
     let shown = |e| EntryError::Invalid(on_rack_field(e, params, picked));
-    let rack = rack_partner(spec, &params.request(spec, teeth), params.rack_height).map_err(shown)?;
+    let rack = rack_partner_with_cause(spec, &params.request(spec, teeth), params.rack_height).map_err(shown)?;
     let pair = rack_geometry(spec, &rack);
     let angle = params.angle_deg.to_radians();
     let (reference, current) = (&picked.reference, &picked.current);
@@ -352,15 +351,16 @@ fn plan_rack(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned
     Ok(Planned { partner: rack, placed, phase: None, relation: "meshes", kind: kinds::RACK, numbers, joining: Joining::Slide })
 }
 
-/// The `rack_offset`s at which `pinion` stands over `rack` ([`rack_holds_pinion`]: its contact
-/// on the teeth through one pitch of the rack's travel along its +x), rounded inwards to 0.01 mm.
+/// The `rack_offset`s at which `pinion` stands over `rack` ([`rack_holds_pinion_both_ways`]: its
+/// contact on the teeth through one pitch of the rack's travel either way), rounded inwards to
+/// 0.01 mm.
 /// The pinion over the rack's middle plus `offset` has the rack's middle space at shift
 /// `rack_space_x(k*) - (L/2 + offset)` from its pitch point; the shifts that hold form one range
 /// round shift 0 (`check_rack` holds the pinion at any shift within half a pitch), whose ends are
 /// found by bisection from there.
 fn rack_offset_range(rack: &GearSpec, pinion: &GearSpec) -> (f64, f64) {
     let middle = rack_space_x(rack, rack.teeth / 2) - rack_length(rack) / 2.0;
-    let holds = |offset: f64| rack_holds_pinion(pinion, rack, middle - offset);
+    let holds = |offset: f64| rack_holds_pinion_both_ways(pinion, rack, middle - offset);
     let far = rack_length(rack) + rack_pitch(rack);
     let edge = |outside: f64| {
         // offset `middle` puts the middle space at the pitch point: shift 0
@@ -387,20 +387,20 @@ fn rack_offset_range(rack: &GearSpec, pinion: &GearSpec) -> (f64, f64) {
 /// first. Its face is turned by `pinion_on_rack_phase` so that a tooth faces the space nearest
 /// the foot, measured in the rack's reference. The angle is not used (the pinion is placed along
 /// the rack), and an offset that would leave the pinion's contact off the rack's teeth during one
-/// pitch of travel is refused, naming the offsets that hold.
+/// pitch of travel either way (a rack slides both ways) is refused, naming the offsets that hold.
 fn plan_pinion_on_rack(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
     let rack = &picked.record.spec;
     if params.angle_deg != 0.0 {
         return Err(refuse("angle", "a pinion on a rack is placed along it by rack_offset; leave angle at 0".into()));
     }
     let shown = |e| EntryError::Invalid(on_rack_field(e, params, picked));
-    let pinion = pinion_for_rack(rack, &params.request(rack, teeth)).map_err(shown)?;
+    let pinion = pinion_for_rack_with_cause(rack, &params.request(rack, teeth)).map_err(shown)?;
     let foot = rack_length(rack) / 2.0 + params.rack_offset;
     let middle = rack_space_x(rack, rack.teeth / 2);
-    if !rack_holds_pinion(&pinion, rack, middle - foot) {
+    if !rack_holds_pinion_both_ways(&pinion, rack, middle - foot) {
         let (low, high) = rack_offset_range(rack, &pinion);
         let reason = format!(
-            "the pinion must stand over the rack, its contact on the teeth through one tooth of travel: rack_offset from {low:.2} to {high:.2} mm"
+            "the pinion must stand over the rack, its contact on the teeth through one tooth of travel either way: rack_offset from {low:.2} to {high:.2} mm"
         );
         return Err(refuse("rack_offset", reason));
     }
@@ -698,17 +698,6 @@ pub(crate) fn overlap_warnings(store: &Store, list: &Value, new_id: &str, spec: 
 mod tests {
     use super::*;
 
-    /// A rack pair's refusal decided by the picked pinion's own shape goes on the field the gear
-    /// was picked by: a collision, a contact ratio under 1, and a check too long for a plugin run
-    /// (the rack's tooth count, the size field, cannot change its cost); a rack too short does not.
-    #[test]
-    fn rack_refusals_decided_by_the_pinion() {
-        assert!(decided_by_the_pinion("the teeth of the pinion and rack would collide"));
-        assert!(decided_by_the_pinion("this pair would mesh with a contact ratio of 0.95, under 1"));
-        assert!(decided_by_the_pinion(gear_math::rack_pair::TOO_LONG_TO_CHECK));
-        assert!(gear_math::rack_pair::TOO_LONG_TO_CHECK.contains("takes longer to check than a plugin run may"));
-        assert!(!decided_by_the_pinion("the rack is too short to keep this pinion in mesh through one tooth: use a rack of at least 6 teeth"));
-    }
     use crate::entries::execute;
     use crate::frame::{placement_matrix, Axis, Frame};
     use crate::host::FakeHost;
@@ -1909,28 +1898,75 @@ mod tests {
     }
 
     /// A pinion stands only where the rack keeps its contact on the teeth through one tooth of
-    /// travel (the rack moving +x): a z20 pinion's contact runs 5.494955 either way of the pitch
-    /// point, so on a 10-tooth rack (5 pitches either side of its middle) rack_offset may reach
-    /// 5p - 5.494955 = 25.920972 towards the rack's end ahead, and -(4p - 5.494955) = -19.637786
-    /// towards the end the travel brings nearer.
+    /// travel either way (a rack slides both ways): a z20 pinion's contact runs 5.494955 either way
+    /// of the pitch point, so on a 10-tooth rack (5 pitches either side of its middle) rack_offset
+    /// may reach 4p - 5.494955 = 19.637786 either way. One way only, +25.92 would pass (the
+    /// contact at the end ahead at rest, run off by any backward slide).
     #[test]
     fn a_pinion_stands_only_where_the_rack_holds_it() {
         let offset = |x: f64| json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 20, "rack_offset": x});
-        for x in [25.92, -19.63, 0.0, 3.0] {
+        for x in [19.63, -19.63, 0.0, 3.0] {
             let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 10}));
             execute(&mut host, "mate", &offset(x)).unwrap();
         }
-        for x in [25.93, -19.64, 30.0, -40.0] {
+        for x in [19.64, -19.64, 25.92, 30.0, -40.0] {
             let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 10}));
             let e = invalid(execute(&mut host, "mate", &offset(x)));
             assert_eq!(e.field, "rack_offset", "{x}: {}", e.reason);
             assert_eq!(
                 e.reason,
-                "the pinion must stand over the rack, its contact on the teeth through one tooth of travel: rack_offset from -19.63 to 25.92 mm",
+                "the pinion must stand over the rack, its contact on the teeth through one tooth of travel either way: rack_offset from -19.63 to 19.63 mm",
                 "{x}"
             );
             assert!(built_nothing(&host), "{x}");
         }
+        // an 11-tooth pinion (Auto shift 0.356622, contact reach 4.93) may stand within ±20.20
+        let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 10}));
+        let z11 = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 11, "rack_offset": 30});
+        assert!(invalid(execute(&mut host, "mate", &z11)).reason.ends_with("rack_offset from -20.20 to 20.20 mm"));
+    }
+
+    /// A second pinion on a rack already linked to one: allowed, a second `joint.rack_pinion` from
+    /// the same slider, both links recorded; a second pinion over the first is warned.
+    #[test]
+    fn a_second_pinion_on_a_linked_rack() {
+        let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 20}));
+        let at = |x: f64| json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 20, "rack_offset": x});
+        assert_eq!(execute(&mut host, "mate", &at(-40.0)).unwrap()["warnings"], json!([]));
+        let reply = execute(&mut host, "mate", &at(40.0)).unwrap();
+        assert_eq!(reply["warnings"], json!([]));
+        let links: Vec<(String, String)> = rack_pinion_calls(&host).into_iter().map(|(a, b, _)| (a, b)).collect();
+        assert_eq!(links, [("g1 Slide".to_string(), "g2 Axis".to_string()), ("g1 Slide".to_string(), "g3 Axis".to_string())]);
+        let store = Store::load(&mut host).unwrap();
+        assert_eq!(store.links, [Link { a: "g1".into(), b: "g2".into(), kind: "rack".into() }, Link { a: "g1".into(), b: "g3".into(), kind: "rack".into() }]);
+        let joints = crate::store::read_joints(&mut host).unwrap();
+        assert!(store.clone().check_links(&joints).is_empty());
+        // a third 20 mm from the first (tip radii 22) and 60 from the second is warned of the first
+        let reply = execute(&mut host, "mate", &at(-20.0)).unwrap();
+        assert_eq!(reply["warnings"], json!([{"code": "overlaps_gear", "message": "the new gear overlaps gear g2"}]));
+    }
+
+    /// The picked-rack helical phase: a right-hand z12 pinion (Auto shift, r1 12.770133, 16 wide like
+    /// its rack) over a left-hand z20 rack 16 wide at rack_offset 2. The foot lies at 10p + 2 =
+    /// 68.864261; the nearest mid-width space, 10p + shear/2 = 69.776023, is 0.911762 ahead, so the
+    /// pinion turns by -90 + 0.911762/r1 rad - its mid-plane twist 8 tan 20 / r1 rad (13.064206 deg)
+    /// = -98.973404, which is 21.026596 in its 30 degree pitch. With the twist's sign flipped it
+    /// would be 17.155008 (twice the twist on, less a pitch). The fix order's 15.555404 was not
+    /// reproduced: on real solids 21.026596 is clear (mesh script `rack-picked-helical-wide`) and
+    /// the pinion turned to 15.555404 collides at every sample (depth 1.033 mm).
+    #[test]
+    fn a_helical_pinion_on_a_picked_rack_takes_its_mid_twist() {
+        let mut host = with_g1(json!({"type": "rack", "form": "helical", "helix_angle": 20, "hand": "left", "teeth": 20, "face_width": 16}));
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 12, "rack_offset": 2});
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        assert_eq!((&reply["partner"]["hand"], &reply["partner"]["face_width"]), (&json!("right"), &json!(16.0)));
+        let phase = reply["phase"].as_f64().unwrap();
+        assert!((phase - 21.026596).abs() < 1e-5, "{reply}");
+        let g2 = Store::load(&mut host).unwrap().gears["g2"].spec.clone();
+        let twist = gear_math::phase::mid_twist(&g2).to_degrees();
+        assert!((twist - 13.064206).abs() < 1e-5, "{twist}");
+        let flipped = (phase + 2.0 * twist).rem_euclid(30.0);
+        assert!((flipped - 17.155008).abs() < 1e-5 && (flipped - phase).abs() > 1.0, "{flipped}");
     }
 
     /// The offsets an off-rack refusal names hold, and 0.01 mm beyond either does not, for odd
@@ -1975,7 +2011,14 @@ mod tests {
             (spur.clone(), meshes(json!({"type": "rack", "size_by": "ratio", "ratio": 0.5})), "ratio", "a rack has no turning ratio: give its tooth count"),
             (rack.clone(), meshes(json!({"size_by": "ratio", "ratio": 2})), "ratio", "a rack has no turning ratio: give its tooth count"),
             (rack.clone(), meshes(json!({"teeth": 20, "angle": 30})), "angle", "a pinion on a rack is placed along it by rack_offset; leave angle at 0"),
-            (rack.clone(), meshes(json!({"teeth": 20, "rack_offset": 30})), "rack_offset", "rack_offset from -19.63 to 25.92 mm"),
+            (rack.clone(), meshes(json!({"teeth": 20, "rack_offset": 30})), "rack_offset", "one tooth of travel either way: rack_offset from -19.63 to 19.63 mm"),
+            // a contact ratio under 1 is the picked pinion's shape: 0.5 module tips at 30 degrees
+            (json!({"pressure_angle": 30, "addendum": 0.5, "dedendum": 0.75, "bore_type": "none"}), meshes(json!({"type": "rack", "teeth": 10})), "gear_id",
+             "gear g1 cannot mesh with a rack: this pair would mesh with a contact ratio of"),
+            // the 2000 mm rule: a rack of 200 teeth of module 4 (2513 mm) on teeth; a pinion of 200
+            // teeth for a module 10 rack (tip diameter 2020 mm) on teeth, the size the dialog shows
+            (json!({"module": 4, "bore_type": "none"}), meshes(json!({"type": "rack", "teeth": 200, "rack_height": 30})), "teeth", "the rack is longer than 2000 mm"),
+            (json!({"type": "rack", "form": "straight", "module": 10, "teeth": 60, "rack_height": 40}), meshes(json!({"teeth": 200})), "teeth", "choose another tooth count"),
             (spur.clone(), meshes(json!({"teeth": 20, "rack_offset": 1})), "rack_offset", "rack_offset is used only when the picked gear is a rack"),
             (json!({"type": "ring", "form": "straight", "teeth": 60}), meshes(json!({"teeth": 20, "rack_offset": 1})), "rack_offset", "only when the picked gear is a rack"),
             (json!({"type": "herringbone"}), meshes(json!({"type": "rack", "teeth": 10})), "type", "only spur and helical gears mesh with a rack"),
@@ -2009,5 +2052,60 @@ mod tests {
             assert!(built_nothing(&host), "{g1} {params}");
             assert!(field == "gear_id" || shown_in_mate(&params, field), "{field} is not shown for {params}");
         }
+    }
+
+    /// Rack refusals are put on fields by their cause, not by their text: for a picked pinion a
+    /// collision, a contact ratio under 1 and a check too costly (the rack's teeth change none of
+    /// them) go on the pick field, a rack too short on `teeth`; for a picked rack a rack too short
+    /// for the pinion and a tip clearance its own tooth heights cause go on the pick field, a
+    /// collision, a contact ratio and the cost on `teeth` (the pinion's size can change them).
+    #[test]
+    fn rack_refusals_are_placed_by_their_cause() {
+        use gear_math::rack_pair::{RackCause, RackRefusal};
+        let params = parse_mate(&json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20})).unwrap();
+        let picked = |spec: GearSpec| Picked {
+            id: "g1".into(),
+            record: GearRecord {
+                spec,
+                placement: Placement { origin: [0.0; 3], axis: Axis::Z },
+                component: "C".into(),
+                occurrence: "C:1".into(),
+                body: "g1 Gear".into(),
+                joint: "g1 Axis".into(),
+                features: vec![],
+                sketches: vec![],
+                occurrence_id: None,
+                lock: None,
+            },
+            current: Frame::new([0.0; 3], Axis::Z),
+            reference: Frame::new([0.0; 3], Axis::Z),
+            rotation: 0.0,
+        };
+        let pinion = picked(GearSpec::default());
+        let rack = picked(GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, ..GearSpec::default() });
+        let refusal = |cause, field: &'static str| RackRefusal { cause, error: SpecError { field, reason: "why".into() } };
+        let cases = [
+            (&pinion, RackCause::Collision, "teeth", "gear_id"),
+            (&pinion, RackCause::ContactRatio, "teeth", "gear_id"),
+            (&pinion, RackCause::Cost, "teeth", "gear_id"),
+            (&pinion, RackCause::TooShort, "teeth", "teeth"),
+            (&pinion, RackCause::TipClearance, "addendum", "gear_id"),
+            (&pinion, RackCause::Spec, "dedendum", "gear_id"),
+            (&pinion, RackCause::Spec, "rack_height", "rack_height"),
+            (&pinion, RackCause::Types, "type", "type"),
+            (&rack, RackCause::TooShort, "teeth", "gear_id"),
+            (&rack, RackCause::TipClearance, "addendum", "gear_id"),
+            (&rack, RackCause::Collision, "teeth", "teeth"),
+            (&rack, RackCause::ContactRatio, "teeth", "teeth"),
+            (&rack, RackCause::Cost, "teeth", "teeth"),
+            (&rack, RackCause::Spec, "module", "teeth"),
+        ];
+        for (gear, cause, field, shown) in cases {
+            let e = on_rack_field(refusal(cause, field), &params, gear);
+            assert_eq!(e.field, shown, "{:?} {cause:?} {field}: {}", gear.record.spec.gear_type, e.reason);
+        }
+        // the same text with another cause is placed by the cause
+        let e = on_rack_field(RackRefusal { cause: RackCause::TooShort, error: SpecError { field: "teeth", reason: "the teeth of the pinion and rack would collide".into() } }, &params, &pinion);
+        assert_eq!(e.field, "teeth");
     }
 }

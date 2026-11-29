@@ -659,33 +659,52 @@ nearest the foot; the reply gives it as `phase` (deg) with `rack_offset`. The an
 
 **Which offsets a pinion may take.** gear-math's `rack_holds_pinion(pinion, rack, shift)` (the
 path of contact, the larger of (ha − x1) m_n / tan α_t and the pinion's side, stays over the
-rack's teeth through one pitch of the rack's travel along +x, in every section) judges the
-placement with shift = `rack_space_x(k*)` − x_F. Plan Decision 8's bound L/2 − p/2 (±28.27 mm for a
-z20 pinion on a z10 rack) would let the contact run off the rack's end, so the plugin uses this
-rule instead (stage 2b carry item): a z20 pinion (reach 5.494955 mm) on a straight z10 rack may
-stand from −(4p − 5.494955) = −19.637786 (the end the travel brings nearer) to 5p − 5.494955 =
-25.920972 (the end ahead). An offset outside is refused on `rack_offset`, naming the range
-rounded inwards ("the pinion must stand over the rack, its contact on the teeth through one tooth
-of travel: rack_offset from -19.63 to 25.92 mm", case `mate-pinion-off-rack`).
+rack's teeth through one pitch of the rack's travel along +x, in every section) judges a travel
+by its two ends. A rack slides both ways, so the plugin judges the placement with
+`rack_holds_pinion_both_ways` (that rule at shift and at shift − p: one pitch either way), shift =
+`rack_space_x(k*)` − x_F (Task 8 fix round 1; Task 8 first judged one way only, which accepted
++25.92 mm for a z20 pinion on a z10 rack, its contact at the rack's end at rest). Plan Decision
+8's bound L/2 − p/2 (±28.27 mm) would let the contact run off the end. A z20 pinion (reach 5.494955
+mm) on a straight z10 rack may stand within ±(4p − 5.494955) = ±19.637786 mm; an 11-tooth pinion
+(Auto shift 0.356622, reach 4.93) within ±20.20 (a scan in 0.01 mm steps; the passing offsets are
+one interval). An offset outside is refused on `rack_offset`, naming the range rounded inwards
+("the pinion must stand over the rack, its contact on the teeth through one tooth of travel either
+way: rack_offset from -19.63 to 19.63 mm", case `mate-pinion-off-rack`). A rack made from a picked
+pinion needs no such check: `check_rack`'s worst-phase length rule implies both ways for every
+shift within half a pitch (`a_rack_holds_its_pinion_both_ways`). **`motion.interference` cannot
+see lost contact, only collisions**: a pinion past the rack's end collides with nothing, so the
+scripts `rack-end` and `rack-end-far` show only that the rack's ends do not hit the pinion; the end
+rule itself is proven by the native sweeps.
 
 **Refusals** (before anything is built; each names a field the dialog shows): `size_by` ratio for
 a rack partner or a picked rack on `ratio` ("a rack has no turning ratio: give its tooth count");
 `angle` other than 0 with a picked rack on `angle`; `rack_offset` other than 0 with a picked gear
 that is not a rack on `rack_offset` (`parse_mate` reads `rack_offset` as 0 where the dialog hides
 it: crossed axes, the same shaft, type ring or rack); a herringbone or double helical pinion, a
-rack, ring or wrong-family pinion for a picked rack on `type`; crossed axes on `relation`. A rack
-made for a picked pinion copies its tooth values, so a value its teeth cannot take (spaces that
-close at the root at pressure angle 30 with dedendum 2) and a collision or contact ratio that the
-pinion's shape alone decides are refused on the pick field (`gear`/`gear_id`: "gear g1 cannot
-mesh with a rack: the teeth of the pinion and rack would collide: ... use automatic profile shift
-on it"), as is a picked rack too short for the pinion ("gear g1 cannot carry this pinion: the rack
-is too short ...: use a rack of at least 6 teeth").
+rack, ring or wrong-family pinion for a picked rack on `type`; crossed axes on `relation`. The rack
+refusals are placed by their cause, which gear-math returns beside the field and reason
+(`check_rack_with_cause`, `rack_partner_with_cause`, `pinion_for_rack_with_cause`: `RackCause`
+Types, Mismatch, Spec, TipClearance, ContactRatio, Collision, TooShort, Cost), not by their text.
+With a picked pinion the rack copies its tooth values and the pair is judged on the endless rack,
+so a copied value the rack cannot take (spaces that close at the root at pressure angle 30 with
+dedendum 2), a tip clearance, a collision, a contact ratio under 1 and a check too costly go on
+the pick field (`gear`/`gear_id`: "gear g1 cannot mesh with a rack: this pair would mesh with a
+contact ratio of 0.71, under 1" for addendum 0.5 at 30 degrees); a rack too short, or longer than
+2000 mm, on `teeth`. With a picked rack, a rack too short for the pinion and a tip clearance its
+own heights cause go on the pick field ("gear g1 cannot carry this pinion: the rack is too short
+...: use a rack of at least 6 teeth"); a collision, a contact ratio and the cost on `teeth` (the
+pinion's size can change them), and a pinion over 2000 mm across on `teeth` ("choose another
+tooth count").
 
 **Links.** The link kind is `rack`. `Store::check_links` keeps it while a `rack_pinion` coupling
 joins the two gears' joints (the pinion's axis, the rack's slider), either way round.
 `untracked_links` counts `gear` and `rack_pinion` couplings; `joint_owner` also knows `<id> Slide`;
 an edit of a gear whose axis has an untracked rack and pinion link is refused as for a gear link
-("... has a rack and pinion link to g2 Slide (gear g2) that Gears does not track ...").
+("... has a rack and pinion link to g2 Slide (gear g2) that Gears does not track ..."); for a rack
+the refusal names its own joint as the slider it is ("gear g2's slider joint g2 Slide has a rack
+and pinion link to g1 Axis (gear g1) ..."). A second pinion on a rack already linked is allowed: a
+second `joint.rack_pinion` from the same slider, both links recorded (case
+`mate-second-pinion-on-rack`, design `rack-20-with-pinion.sc`).
 
 **On real solids** (`just mesh-check`, scripts `gears/tests/mesh/rack*.json`, dialog defaults
 unless stated: backlash 0.1, a pinion's 5 mm bore and root fillet; a study of one pitch of the
@@ -700,13 +719,17 @@ plugin made, from either end, is `clear: true`; the link's sign is what the teet
 | `rack-shifted` | spur z10 Auto (x 0.415111) + rack z10, pitch line distance 10.830222 (study 0 → 36) | clear |
 | `rack-picked` | rack z10 slid to 5 + spur z20 at rack_offset 3, phase 9.405633 (study `g1 Slide` 5 → 11.283185) | clear |
 | `rack-helical-wide` | helical rack R z12 (10 wide) + pinion L z20 16 wide at rack_offset 2, mid-planes aligned (study `g1 Slide` 0 → 6.686426) | clear |
-| `rack-end` | rack z10 + spur z20 at rack_offset −19.6, near the end the travel brings nearer (limit −19.637786) (study `g1 Slide` 0 → 6.283185) | clear |
+| `rack-end` | rack z10 + spur z20 at rack_offset −19.6, near the −x end, the rack slid toward it (study `g1 Slide` 0 → 6.283185) | clear |
+| `rack-end-far` | the same at rack_offset +19.6, near the +x end, slid the other way (study `g1 Slide` 0 → −6.283185) | clear |
+| `rack-picked-helical-wide` | helical rack L z20 16 wide + pinion R z12 Auto at rack_offset 2, phase 21.026596 (study `g1 Slide` 0 → 6.686426) | clear; the pinion turned to 15.555404 (a value the Task 8 review proposed) collides at all 19 samples, depth 1.033 mm |
+| `rack-x-turned` | spur z20 on axis X at (50, 10, 0) driven to 7 deg + rack z10 (rack_shift 2.443461, the rack along +Z) (study 7 → 25) | clear |
+| `rack-hand-placed` | helical R z20 + a left-hand rack z10 created at (−33.432131, −21.283555) (its mid-width space under the tooth), linked radius 21.283555: the passing twin of `control/rack-wrong-hand` | clear |
 | `control/rack-half-pitch` | `rack`, link deleted, g2 Slide driven 3.141593 (half a pitch), linked again | collides at all 19 samples, 236.24 mm³, depth 2.133 mm |
 | `control/rack-reversed-link` | `rack`, relinked `joint.rack_pinion {..., reverse: true}` | collides at steps 1-8 and 10-17 (in phase at 0, 9 and 18), 225.67 mm³, depth 2.100 mm |
-| `control/rack-wrong-hand` | helical R z20 + a right-hand rack z10 at (−29.792429, −21.283555) (its mid-width space under the tooth), linked radius 21.283555 | collides at all 19 samples, depth 1.875 mm, `volume_mm3: null` |
+| `control/rack-picked-reversed-link` | `rack-picked`, relinked slider first with `reverse: true` | collides at steps 1-8 and 10-17, 226.24 mm³, depth 2.111 mm |
+| `control/rack-wrong-hand` | `rack-hand-placed` with a right-hand rack, moved by the shear (3.639702) so that its mid-width space is again under the tooth: (−29.792429, −21.283555) | collides at all 19 samples, depth 1.875 mm, `volume_mm3: null` |
 
-The same probe with the picked rack (`rack-picked` relinked reversed) collides likewise (226.24
-mm³, depth 2.111). No pair built as the mathematics says collided.
+No pair built as the mathematics says collided.
 
 **The cost of the check, through the plugin** (`plugin test` of the cases in a scratch copy of
 the package with a lower `fuel` or `deadline_ms`, as for rings). `check_rack` costs 1.6 to 4 ms
@@ -720,8 +743,11 @@ scratch timing program).
 | `mate-rack-turned-backlash-0` (m2 z20 backlash 0, turned 30 deg, + rack z10) | fuel 1.25e9; deadline 200 ms | |
 | `mate-rack-on-300` (m1 z300 + rack z200) | fuel 1.25e9; deadline 200 ms | |
 
-So the costliest rack mate takes 0.4 to 1 s of guest compute and needs between 5e9 and 1e10
-fuel, inside the plugin's 2e10 and `deadline_ms` 5000 with a margin of 2 or more. Wall time
+`mate-rack-400-backlash-0` is the costliest module 1 rack mate, not the costliest rack mate:
+that is `mate-rack-m03-400-tall-backlash-0` (spur m0.3 z400 at 14.5 deg, addendum 1.5, dedendum 2,
+backlash 0, + rack z200; 24.3 to 25.0 million units of work, about 1.8 times the module 1 case,
+the worst of the corner search below), which passes with fuel 1e10 and runs out at 5e9: a margin
+of 2 under the plugin's 2e10, and it passes with `deadline_ms` 1000 (out at 400). Wall time
 (`plugin test`, mostly SolidCraft building): `mate-rack-400-backlash-0` 22 to 39 s,
 `mate-rack-on-300` 10 to 18 s, the small rack cases 0.1 to 1.6 s.
 
@@ -745,8 +771,24 @@ external pairs (the worst rack needs 25.0 million; the worst external and rack p
 
 Both new cases keep a margin of 2 or more under the fuel; the heaviest runs still take 0.4 to 1 s
 of guest compute. The review's worst external input (spur m0.3 z400 at 25 deg, addendum 1.5,
-dedendum 2, automatic shift) cannot be built as a design: `create` of it fails in
-`sketch.spline.fit_tolerance` ("a curve needs at least 2 distinct points").
+dedendum 2, automatic shift) could not be built: `create` of it failed in
+`sketch.spline.fit_tolerance` ("a curve needs at least 2 distinct points"). The cause (Task 8 fix
+round 1, M7): its flanks start at the root circle (r 59.4, above the base circle 54.378467),
+where each tooth is already as wide as the angular pitch, so the tooth spaces close above the
+root circle and the root fillet fitted into them (`fitted_fillet` shrinks it until its root point
+is not past the middle of the space) shrinks to a point, 41 equal points. Without the fillet the
+outline's flanks cross. A sweep of 12012 valid corners (modules 0.3 to 20, 6 to 400 teeth,
+14.5 to 30 degrees, six height pairs, four shifts, backlash 0 and 0.1, fillet on and off) found
+574 such fillet splines of length 0 and 574 crossing outlines without a fillet, at every module
+(the condition is in angles): from dedendum 1.99 at 22.5 degrees (400 teeth), 1.75 to 1.9 at 25
+(400 to 100 teeth), 1.4 to 1.55 at 30 (400 to 50 teeth), with addendum 1 and no shift; and 8 flank
+splines shorter than 0.001 mm (module 0.3 and 0.5, 10 teeth, heights 0.3 / 0.4, shift −0.6: the tip
+circle 0.0005 to 0.0008 mm outside the base circle). `GearSpec::validate` now refuses the first on
+`dedendum` ("the tooth spaces close above the root circle at this tooth count and pressure angle:
+use a smaller dedendum", case `create-spaces-close-at-root`) and the second on `addendum` (the tip
+circle must lie at least `outline::MIN_SPLINE_CHORD`, 0.001 mm, outside the base or root circle),
+and `every_spline_of_a_valid_gear_can_be_fitted` checks every spline of the sweep. Arcs are not
+fitted and build down to at least 0.0004 mm (the root arc of `spur-m03-400-tall-backlash-0-base`).
 
 ## Mating (stage 2a)
 

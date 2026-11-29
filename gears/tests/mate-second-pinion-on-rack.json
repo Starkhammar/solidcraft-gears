@@ -1,0 +1,63 @@
+{
+  "description": "rack-20-with-pinion.sc (g1: straight rack m2 z20, 125.663706 long, height 12; g2: spur z20 at rack_offset -40, no bore, no fillet, linked g1 Slide -> g2 Axis). A second pinion on the same rack at rack_offset 40: allowed (both ways the z20 pinion may stand within 9p - 5.494955 = 51.05 of the middle), its own revolute joint, a second joint.rack_pinion from g1 Slide, link kind rack, 80 mm from the first (tip radii 22: no overlap warning). Its origin (62.831853 + 40, 20, 0); the space nearest its foot (16p + 2.300888) is 2.300888 behind it, so it turns by -90 deg - 2.300888/20 rad, 11.408441 in its 18 deg pitch. Volumes: the rack 10 x (125.663706 x 7.5 + 20 x 4.5 x (pi - 0.05 + 0.5 tan 20)) = 12370.998, the pinions 12216.615 each, so 36804.228; the new pinion's centre of mass (102.831853, 20, 5). What this case can see and what it cannot: a missing, misplaced or wrongly sized partner shows in the body count, the total volume and the partner's centre of mass and bbox; its numbers and link kind only through the reply. The rack and pinion link is not visible to a case: the placement matrix, the slider and the joint.rack_pinion call are proven by the native tests in mate.rs, and the mesh itself on real solids by the scripts in gears/tests/mesh/rack*.json.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "same",
+    "teeth": 20,
+    "rack_offset": 40,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "rack-20-with-pinion.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g3",
+        "phase": 11.408441,
+        "rack_offset": 40,
+        "link": {
+          "a": "g1",
+          "b": "g3",
+          "kind": "rack"
+        },
+        "warnings": []
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {
+        "volume_mm3": 36804.228
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            22.831853,
+            20,
+            5
+          ]
+        },
+        {
+          "name": "g3 Gear",
+          "center_of_mass": [
+            102.831853,
+            20,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

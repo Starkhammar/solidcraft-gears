@@ -1,0 +1,6 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "rack", "form": "helical", "helix_angle": 20, "hand": "left", "teeth": 20, "face_width": 16, "rack_height": 12}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 12, "rack_offset": 2}}},
+  {"command": "motion.study", "params": {"name": "pitch", "steps": 18, "keys": [{"joint": "g1 Slide", "points": [[0, 0.0], [18, 6.686426]]}]}},
+  {"command": "motion.interference", "params": {"study": "pitch", "budget_s": 600}}
+]}

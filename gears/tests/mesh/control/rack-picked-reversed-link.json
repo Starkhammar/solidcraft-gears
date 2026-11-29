@@ -1,0 +1,9 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "rack", "form": "straight", "teeth": 10, "rack_height": 12}}},
+  {"command": "joint.drive", "params": {"joint": "g1 Slide", "value": 5.0}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 20, "rack_offset": 3}}},
+  {"command": "joint.delete", "params": {"link": 0}},
+  {"command": "joint.rack_pinion", "params": {"a": "g1 Slide", "b": "g2 Axis", "radius": 20, "reverse": true}},
+  {"command": "motion.study", "params": {"name": "pitch", "steps": 18, "keys": [{"joint": "g1 Slide", "points": [[0, 5.0], [18, 11.283185]]}]}},
+  {"command": "motion.interference", "params": {"study": "pitch", "budget_s": 600}}
+]}

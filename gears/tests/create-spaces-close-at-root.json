@@ -1,0 +1,19 @@
+{
+  "description": "Spur module 0.3, 400 teeth, pressure angle 25, addendum 1.5, dedendum 2, Auto shift (0 at 400 teeth), backlash 0: its flanks start at the root circle (r 59.4, above the base circle 54.378467) where each tooth is already as wide as the angular pitch, so the tooth spaces close above the root circle and the root fillet fitted into them shrinks to a point (before the fix: SolidCraft's sketch.spline.fit_tolerance failed, 'a curve needs at least 2 distinct points'). Refused on dedendum before anything is built.",
+  "entry": "create",
+  "params": {
+    "type": "spur",
+    "module": 0.3,
+    "teeth": 400,
+    "pressure_angle": 25,
+    "addendum": 1.5,
+    "dedendum": 2,
+    "profile_shift_mode": "auto",
+    "backlash": 0,
+    "bore_type": "none"
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "the tooth spaces close above the root circle"
+  }
+}

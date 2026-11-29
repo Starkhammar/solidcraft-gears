@@ -88,29 +88,74 @@ fn check_types(pinion_type: &GearType, rack: &GearSpec) -> Result<(), SpecError>
     Ok(())
 }
 
-/// Checks that `pinion` meshes with `rack`. Both are judged here, whichever of them was picked:
+/// Why a rack pair is refused, beside the refusal itself: the plugin decides by it which field
+/// the user can change to mend it (the rack's teeth, the pinion's, or the picked gear).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RackCause {
+    /// A type or tooth form that has no rack partner, or a member that is not a rack or a wheel.
+    Types,
+    /// The two do not share a module, pressure angle or helix angle, or have the same hand.
+    Mismatch,
+    /// The partner made for the pair is refused by its own rules ([`GearSpec::validate`]).
+    Spec,
+    /// A tip reaches into the other member's root.
+    TipClearance,
+    /// The contact ratio is under 1.
+    ContactRatio,
+    /// The tooth forms collide (the 2D check on the endless rack).
+    Collision,
+    /// The rack is too short to keep the pinion in mesh through one tooth.
+    TooShort,
+    /// The 2D check needs more work than a plugin run may spend ([`TOO_LONG_TO_CHECK`]).
+    Cost,
+}
+
+/// A refused rack pair: why, and the refusal (field and reason) as [`check_rack`] gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RackRefusal {
+    pub cause: RackCause,
+    pub error: SpecError,
+}
+
+impl RackRefusal {
+    fn new(cause: RackCause, error: SpecError) -> RackRefusal {
+        RackRefusal { cause, error }
+    }
+
+    fn spec(error: SpecError) -> RackRefusal {
+        RackRefusal::new(RackCause::Spec, error)
+    }
+}
+
+/// [`check_rack_with_cause`] without the cause.
+pub fn check_rack(pinion: &GearSpec, rack: &GearSpec) -> Result<RackPair, SpecError> {
+    check_rack_with_cause(pinion, rack).map_err(|r| r.error)
+}
+
+/// Checks that `pinion` meshes with `rack`, saying why it does not ([`RackCause`]). Both are judged here, whichever of them was picked:
 /// their tooth forms wherever along the rack the pinion sits, and that the rack holds the pinion
 /// over its middle space through one pitch of travel at any phase ([`rack_holds_pinion`] at the
 /// worst shift). A pair without backlash is accepted: its flanks touch ([`crate::mesh_check`]'s
 /// touching rule).
 // `!(total >= 1.0)` is meant: it also refuses NaN.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-pub fn check_rack(pinion: &GearSpec, rack: &GearSpec) -> Result<RackPair, SpecError> {
-    check_types(&pinion.gear_type, rack)?;
+pub fn check_rack_with_cause(pinion: &GearSpec, rack: &GearSpec) -> Result<RackPair, RackRefusal> {
+    check_types(&pinion.gear_type, rack).map_err(|e| RackRefusal::new(RackCause::Types, e))?;
+    let refuse = |cause: RackCause, field: &'static str, reason: String| Err(RackRefusal::new(cause, SpecError { field, reason }));
     let same = |what: &str| format!("a rack and its pinion need the same {what}");
     if (pinion.module - rack.module).abs() > SAME {
-        return refuse("module", same("module"));
+        return refuse(RackCause::Mismatch, "module", same("module"));
     }
     if (pinion.pressure_angle_deg - rack.pressure_angle_deg).abs() > SAME {
-        return refuse("pressure_angle", same("pressure angle"));
+        return refuse(RackCause::Mismatch, "pressure_angle", same("pressure angle"));
     }
     // A straight pair ignores its helix angle and hand, as a spur gear does.
     if rack.family() != GearType::Spur {
         if (pinion.helix_angle_deg - rack.helix_angle_deg).abs() > SAME {
-            return refuse("helix_angle", same("helix angle"));
+            return refuse(RackCause::Mismatch, "helix_angle", same("helix angle"));
         }
         if pinion.hand == rack.hand {
-            return refuse("hand", "a rack and its pinion have opposite hands");
+            return refuse(RackCause::Mismatch, "hand", "a rack and its pinion have opposite hands".into());
         }
     }
     // Each member's tips clear the other's roots: (hf - ha) m on either side, whatever the shift.
@@ -118,6 +163,7 @@ pub fn check_rack(pinion: &GearSpec, rack: &GearSpec) -> Result<RackPair, SpecEr
     let tip_clearance = ((rack.dedendum - pinion.addendum) * m).min((pinion.dedendum - rack.addendum) * m);
     if tip_clearance <= 1e-9 {
         return refuse(
+            RackCause::TipClearance,
             "addendum",
             format!(
                 "the tips of the pinion or the rack would reach into the other's root (tip clearance {tip_clearance:.3} mm): \
@@ -128,15 +174,15 @@ pub fn check_rack(pinion: &GearSpec, rack: &GearSpec) -> Result<RackPair, SpecEr
     let pair = rack_geometry(pinion, rack);
     let total = pair.contact_ratio + pair.overlap_ratio;
     if !(total >= 1.0) {
-        return refuse("teeth", format!("this pair would mesh with a contact ratio of {total:.2}, under 1"));
+        return refuse(RackCause::ContactRatio, "teeth", format!("this pair would mesh with a contact ratio of {total:.2}, under 1"));
     }
     // The tooth forms are judged on a rack whose ends lie beyond the pinion's reach, so that the
     // verdict holds wherever along the rack the pinion sits: a rack's teeth repeat every pitch,
     // and one pitch of travel takes the pinion round one tooth.
     let work = Work::limited(CHECK_WORK);
     match teeth_collide_within(pinion, rack, &work) {
-        None => return refuse("teeth", TOO_LONG_TO_CHECK),
-        Some(true) => return refuse("teeth", collision_reason(pinion, rack, &work)),
+        None => return refuse(RackCause::Cost, "teeth", TOO_LONG_TO_CHECK.into()),
+        Some(true) => return refuse(RackCause::Collision, "teeth", collision_reason(pinion, rack, &work)),
         Some(false) => {}
     }
     if !rack_holds_pinion_at_any_phase(pinion, rack) {
@@ -145,7 +191,7 @@ pub fn check_rack(pinion: &GearSpec, rack: &GearSpec) -> Result<RackPair, SpecEr
             Some(n) => format!("use a rack of at least {n} teeth"),
             None => format!("no rack up to {MOST_RACK_TEETH} teeth is long enough"),
         };
-        return refuse("teeth", format!("the rack is too short to keep this pinion in mesh through one tooth: {remedy}"));
+        return refuse(RackCause::TooShort, "teeth", format!("the rack is too short to keep this pinion in mesh through one tooth: {remedy}"));
     }
     Ok(pair)
 }
@@ -262,6 +308,21 @@ pub fn rack_holds_pinion(pinion: &GearSpec, rack: &GearSpec, shift: f64) -> bool
     behind && ahead
 }
 
+/// Whether `rack` keeps `pinion` in mesh through one pitch of travel either way from the
+/// placement with its middle space at `shift`: [`rack_holds_pinion`] at `shift` (the rack moving
+/// one pitch along +d) and at `shift - p` (p the transverse pitch). The travel from `shift - p`
+/// to `shift` passes the same positions as one pitch along -d from `shift`, and [`rack_ends`]
+/// judges a travel by its two ends (the end behind at the travel's last position, the end ahead
+/// at its first), so the two calls cover every position from `shift - p` to `shift + p`. A rack
+/// slides both ways; the plugin judges a pinion placed on a picked rack with it.
+///
+/// A pair [`check_rack`] accepts holds both ways at every shift within half a pitch: for an even
+/// rack the backward travel's ends are the forward travel's mirrored, for an odd rack (one more
+/// pitch ahead of its middle space than behind it) the forward travel is the stricter.
+pub fn rack_holds_pinion_both_ways(pinion: &GearSpec, rack: &GearSpec, shift: f64) -> bool {
+    rack_holds_pinion(pinion, rack, shift) && rack_holds_pinion(pinion, rack, shift - rack_pitch(rack))
+}
+
 /// Whether the end behind the travel and the end ahead each hold the pinion's path of contact,
 /// the middle space at `shift` ([`rack_holds_pinion`]).
 fn rack_ends(pinion: &GearSpec, rack: &GearSpec, shift: f64) -> (bool, bool) {
@@ -277,7 +338,12 @@ fn rack_ends(pinion: &GearSpec, rack: &GearSpec, shift: f64) -> (bool, bool) {
 
 /// The specification of a rack that meshes with `picked`, `rack_height` from its tips to its back.
 pub fn rack_partner(picked: &GearSpec, req: &PartnerRequest, rack_height: f64) -> Result<GearSpec, SpecError> {
-    let form = rack_form_for(&picked.gear_type)?;
+    rack_partner_with_cause(picked, req, rack_height).map_err(|r| r.error)
+}
+
+/// [`rack_partner`], saying why a refusal was made ([`RackCause`]).
+pub fn rack_partner_with_cause(picked: &GearSpec, req: &PartnerRequest, rack_height: f64) -> Result<GearSpec, RackRefusal> {
+    let form = rack_form_for(&picked.gear_type).map_err(|e| RackRefusal::new(RackCause::Types, e))?;
     let hand = match (&form, &picked.hand) {
         (Form::Straight, _) => Hand::Right,
         (_, Hand::Right) => Hand::Left,
@@ -307,15 +373,20 @@ pub fn rack_partner(picked: &GearSpec, req: &PartnerRequest, rack_height: f64) -
         },
         ring_rim: 0.0,
     };
-    rack.validate()?;
-    check_rack(picked, &rack)?;
+    rack.validate().map_err(RackRefusal::spec)?;
+    check_rack_with_cause(picked, &rack)?;
     Ok(rack)
 }
 
 /// The specification of a pinion that meshes with `rack`.
 pub fn pinion_for_rack(rack: &GearSpec, req: &PartnerRequest) -> Result<GearSpec, SpecError> {
+    pinion_for_rack_with_cause(rack, req).map_err(|r| r.error)
+}
+
+/// [`pinion_for_rack`], saying why a refusal was made ([`RackCause`]).
+pub fn pinion_for_rack_with_cause(rack: &GearSpec, req: &PartnerRequest) -> Result<GearSpec, RackRefusal> {
     let gear_type = req.gear_type.clone().unwrap_or_else(|| rack.family());
-    check_types(&gear_type, rack)?;
+    check_types(&gear_type, rack).map_err(|e| RackRefusal::new(RackCause::Types, e))?;
     let hand = match (&gear_type, &rack.hand) {
         (GearType::Spur, _) => Hand::Right,
         (_, Hand::Right) => Hand::Left,
@@ -346,8 +417,8 @@ pub fn pinion_for_rack(rack: &GearSpec, req: &PartnerRequest) -> Result<GearSpec
         rack_height: 0.0,
     };
     pinion.shift = frozen_auto_shift(&pinion);
-    pinion.validate()?;
-    check_rack(&pinion, rack)?;
+    pinion.validate().map_err(RackRefusal::spec)?;
+    check_rack_with_cause(&pinion, rack)?;
     Ok(pinion)
 }
 
@@ -900,7 +971,14 @@ mod tests {
         assert!(work.spent() > 20_000_000 && work.spent() < CHECK_WORK, "{}", work.spent());
         assert!(check_rack(&pinion, &rack).is_ok());
 
-        let gear = tall(GearSpec { pressure_angle_deg: 25.0, ..spur(400, ShiftMode::Auto) });
+        // The review's external input (25 degrees, 1.5 / 2, Auto) has tooth spaces that close
+        // above the root circle and is refused by `validate` (Task 8 fix round 1, M7); the pair
+        // of case `mate-m03-400-backlash-0-too-long-to-check` (30 degrees, standard heights, no
+        // shift) is the one that passes the limit.
+        let review = tall(GearSpec { pressure_angle_deg: 25.0, ..spur(400, ShiftMode::Auto) });
+        assert_eq!(review.validate().unwrap_err().field, "dedendum");
+        let mut gear = GearSpec { module: 0.3, pressure_angle_deg: 30.0, ..spur(400, ShiftMode::None) };
+        gear.print.backlash = 0.0;
         assert_eq!(gear.validate(), Ok(()));
         let a_w = parallel_geometry(&gear, &gear).centre_distance;
         let phi = external_phase(&gear, &gear, 0.0, 0.0);
@@ -1082,5 +1160,78 @@ mod tests {
             }
         }
         assert!(verdicts.contains(&true) && verdicts.contains(&false), "{verdicts:?}");
+    }
+
+    /// A rack slides both ways: a pinion is held at a shift when one pitch of travel along +d and
+    /// one along -d both keep its contact on the teeth. A z20 pinion (reach 5.494955) on a straight
+    /// z10 rack: forward alone holds from -25.920972 to 19.637786, backward alone from -19.637786
+    /// to 25.920972, both from -19.637786 to 19.637786 (rack_offset is minus the shift).
+    #[test]
+    fn a_rack_holds_its_pinion_both_ways() {
+        let z20 = spur(20, ShiftMode::None);
+        let r10 = straight_rack(10);
+        let p = rack_pitch(&r10);
+        for (shift, forward, both) in [(19.63, true, true), (19.65, false, false), (-19.63, true, true), (-19.65, true, false), (-25.9, true, false), (-25.93, false, false)] {
+            assert_eq!(rack_holds_pinion(&z20, &r10, shift), forward, "forward at {shift}");
+            assert_eq!(rack_holds_pinion_both_ways(&z20, &r10, shift), both, "both ways at {shift}");
+            // both ways is forward from here and forward from one pitch back
+            assert_eq!(both, forward && rack_holds_pinion(&z20, &r10, shift - p), "{shift}");
+        }
+        // A pair check_rack accepts holds both ways wherever its phase puts the middle space
+        // (within half a pitch), on even and odd racks, straight and helical, at their shortest.
+        let hz20 = helical(20, Hand::Right, ShiftMode::None);
+        let pairs = [
+            (z20.clone(), straight_rack(6)),
+            (z20.clone(), straight_rack(7)),
+            (z20.clone(), straight_rack(11)),
+            (hz20.clone(), left_rack(6)),
+            (hz20.clone(), left_rack(7)),
+            (spur(10, ShiftMode::Auto), straight_rack(5)),
+            (module_1(spur(400, ShiftMode::None)), module_1(straight_rack(6))),
+        ];
+        for (pinion, rack) in &pairs {
+            if check_rack(pinion, rack).is_err() {
+                continue;
+            }
+            let p = rack_pitch(rack);
+            for i in 0..=100 {
+                let shift = -p / 2.0 + p * i as f64 / 100.0;
+                assert!(rack_holds_pinion_both_ways(pinion, rack, shift), "z{} on z{} at {shift}", pinion.teeth, rack.teeth);
+            }
+        }
+        assert!(pairs.iter().filter(|(pinion, rack)| check_rack(pinion, rack).is_ok()).count() >= 6);
+    }
+
+    /// Every refusal of a rack pair carries its cause, whichever member was picked; the field and
+    /// reason are those `check_rack`, `rack_partner` and `pinion_for_rack` give.
+    #[test]
+    fn rack_refusals_carry_their_cause() {
+        let z20 = spur(20, ShiftMode::None);
+        let hb = GearSpec { gear_type: GearType::Herringbone, ..helical(20, Hand::Right, ShiftMode::None) };
+        let short = |s: GearSpec| GearSpec { addendum: 0.3, dedendum: 0.5, ..s };
+        let cases = [
+            (check_rack_with_cause(&hb, &left_rack(10)), RackCause::Types),
+            (check_rack_with_cause(&GearSpec { module: 1.0, ..z20.clone() }, &straight_rack(10)), RackCause::Mismatch),
+            (check_rack_with_cause(&GearSpec { addendum: 1.25, dedendum: 1.5, ..z20.clone() }, &straight_rack(20)), RackCause::TipClearance),
+            (check_rack_with_cause(&short(z20.clone()), &short(straight_rack(10))), RackCause::ContactRatio),
+            (check_rack_with_cause(&spur(10, ShiftMode::None), &straight_rack(10)), RackCause::Collision),
+            (check_rack_with_cause(&z20, &straight_rack(4)), RackCause::TooShort),
+        ];
+        for (result, cause) in cases {
+            let refusal = result.unwrap_err();
+            assert_eq!(refusal.cause, cause, "{refusal:?}");
+        }
+        let e = rack_partner_with_cause(&z20, &request(10), 5.0).unwrap_err();
+        assert_eq!((e.cause, e.error.field), (RackCause::Spec, "rack_height"));
+        assert_eq!(e.error, rack_partner(&z20, &request(10), 5.0).unwrap_err());
+        let e = rack_partner_with_cause(&hb, &request(10), 12.0).unwrap_err();
+        assert_eq!(e.cause, RackCause::Types);
+        let e = pinion_for_rack_with_cause(&straight_rack(4), &request(20)).unwrap_err();
+        assert_eq!((e.cause, e.error.field), (RackCause::TooShort, "teeth"));
+        assert_eq!(e.error, pinion_for_rack(&straight_rack(4), &request(20)).unwrap_err());
+        let e = pinion_for_rack_with_cause(&straight_rack(10), &PartnerRequest { gear_type: Some(GearType::Helical), ..request(20) }).unwrap_err();
+        assert_eq!(e.cause, RackCause::Types);
+        let e = pinion_for_rack_with_cause(&straight_rack(10), &request(3)).unwrap_err();
+        assert_eq!(e.cause, RackCause::Spec);
     }
 }

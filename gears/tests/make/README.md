@@ -48,6 +48,7 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `spur-m03-400-tall-backlash-0-base.sc` | `spur-m03-400-tall-backlash-0-base.json`: `create` of a spur gear, module 0.3, 400 teeth, pressure angle 14.5, addendum 1.5, dedendum 2, no shift, backlash 0, no bore (g1, `Spur m0.3 z400`): the costliest rack check found | an empty design |
 | `spur-m03-400-pa30-backlash-0-base.sc` | `spur-m03-400-pa30-backlash-0-base.json`: `create` of a spur gear, module 0.3, 400 teeth, pressure angle 30, no shift, backlash 0, no bore (g1, `Spur m0.3 z400`): an external pair of two of them is too long to check | an empty design |
 | `rack-pair.sc` | `rack-pair.json`: `mate` of g1 with a straight rack of 10 teeth, height 12 (g2, `Rack m2 z10 (g2)`, its frame at (20, −31.415927, 0) turned +90 degrees about Z: along +y beside g1, teeth towards it, on the slider `g2 Slide` along +y, linked to `g1 Axis` by a rack and pinion coupling of radius 20; link kind `rack`) | `spur-base.sc` |
+| `rack-20-with-pinion.sc` | `rack-20-with-pinion.json`: `create` of a straight rack, module 2, 20 teeth, height 12 (g1), then `mate` of a spur z20 at `rack_offset` −40, `bore_type: "none"`, `root_fillet: false` (g2, on `g2 Axis`, linked from `g1 Slide`) | an empty design |
 
 ## Stage 1 fixtures (not remade)
 
