@@ -7,7 +7,8 @@ use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
 use crate::frame::Frame;
 use crate::host::{Host, HostError};
-use crate::params::{parse_create, to_params, Placement};
+use crate::mate_params::parse_mate;
+use crate::params::{parse_create, read_target, to_params, Placement, Target};
 use crate::store::{read_joints, GearRecord, Store};
 use gear_math::dims::{cyl_dims, CylDims};
 use gear_math::spec::{GearSpec, GearType, SpecError};
@@ -49,6 +50,7 @@ pub fn execute(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value
         "create" => create(host, params),
         "edit" => edit(host, params),
         "list" => list(host),
+        "mate" => mate(params),
         other => Err(EntryError::Invalid(SpecError { field: "entry", reason: format!("unknown entry {other}") })),
     }
 }
@@ -224,36 +226,20 @@ const EDIT_NOTE: &str = "call gears.create with these params and gear_id to chan
 /// values and its id. `gear_id` (a script) replies with those params instead: SolidCraft fails a
 /// whole scripted run that calls `forms.open` (commands.md), so it is not called there.
 fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
-    let invalid = |field, reason: String| EntryError::Invalid(SpecError { field, reason });
-    let picks = params.get("gear").and_then(Value::as_array).filter(|p| !p.is_empty());
-    let gear_id = match params.get("gear_id") {
-        None => None,
-        Some(v) => Some(v.as_str().ok_or_else(|| invalid("gear_id", "gear_id must be text".into()))?),
-    };
-    let body = match (picks, gear_id) {
-        (Some(_), Some(_)) => return Err(invalid("gear", "pick a gear or give gear_id, not both".into())),
-        (None, None) => return Err(invalid("gear", "pick the gear to edit".into())),
-        (None, Some(_)) => None,
-        (Some(picks), None) => Some(
-            match picks.as_slice() {
-                [pick] if pick["type"] == "body" => pick["name"].as_str(),
-                _ => None,
-            }
-            .ok_or_else(|| invalid("gear", "pick one gear body".into()))?,
-        ),
-    };
+    let target = read_target(params, "pick the gear to edit").map_err(EntryError::Invalid)?;
     let mut store = Store::load(host)?;
     let reconciled = store.reconcile(host)?;
     let lost = store.check_links(&read_joints(host)?);
-    let id = match (body, gear_id) {
-        (Some(body), _) => match (store.find_by_body(body), store.find_unreadable_by_body(body)) {
+    let id = match &target {
+        Target::Body(body) => match (store.find_by_body(body), store.find_unreadable_by_body(body)) {
             (Some(id), _) => id,
             (None, Some(id)) => return Err(unreadable_gear("gear", id)),
-            (None, None) => return Err(invalid("gear", format!("{body} was not made by Gears"))),
+            (None, None) => {
+                return Err(EntryError::Invalid(SpecError { field: "gear", reason: format!("{body} was not made by Gears") }))
+            }
         },
-        (None, Some(id)) if store.unreadable.contains_key(id) => return Err(unreadable_gear("gear_id", id)),
-        (None, Some(id)) => store.gears.get_key_value(id).map(|(k, _)| k.as_str()).ok_or_else(|| unknown_gear_id(id))?,
-        (None, None) => unreachable!("refused above"),
+        Target::Id(id) if store.unreadable.contains_key(id.as_str()) => return Err(unreadable_gear("gear_id", id)),
+        Target::Id(id) => store.gears.get_key_value(id.as_str()).map(|(k, _)| k.as_str()).ok_or_else(|| unknown_gear_id(id))?,
     };
     let record = &store.gears[id];
     let form = to_params(&record.spec, &record.placement, Some(id));
@@ -261,11 +247,17 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     if reconciled.changed() || !lost.is_empty() {
         store.save(host)?;
     }
-    if body.is_none() {
+    if matches!(target, Target::Id(_)) {
         return Ok(json!({"gear": id, "params": form, "note": EDIT_NOTE}));
     }
     host.open_form("create", form)?;
     Ok(json!({"gear": id}))
+}
+
+/// Mate Gear: its parameters are read; the command itself is built in a later task.
+fn mate(params: &Value) -> Result<Value, EntryError> {
+    parse_mate(params).map_err(EntryError::Invalid)?;
+    Err(EntryError::Invalid(SpecError { field: "relation", reason: "not built yet".into() }))
 }
 
 /// [`component_name`], or, when the design already has a component of that name (the user's),

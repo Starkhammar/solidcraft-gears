@@ -1,0 +1,274 @@
+//! The parameters of the Mate Gear command: a partner gear for a picked one. Read like create's:
+//! every key first (a wrongly typed key is an error even when hidden), then each feature derived
+//! from its controlling field, since SolidCraft drops the keys of hidden fields.
+
+use crate::params::{read_centre, read_target, Reader, Target};
+use gear_math::mesh::PartnerRequest;
+use gear_math::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError};
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Relation {
+    Meshes,
+    Crossed,
+    SameShaft,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    Above,
+    Below,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Size {
+    Teeth(u32),
+    /// Partner teeth / picked teeth.
+    Ratio(f64),
+}
+
+/// The teeth a same-shaft gear is free to choose; the other relations take them from the picked gear.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FreeTeeth {
+    pub module: f64,
+    pub pressure_angle_deg: f64,
+    pub groove_width: f64,
+    pub shift: ShiftMode,
+    pub addendum: f64,
+    pub dedendum: f64,
+    pub backlash: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MateParams {
+    pub target: Target,
+    pub relation: Relation,
+    /// None: the picked gear's type.
+    pub gear_type: Option<GearType>,
+    pub size: Size,
+    pub angle_deg: f64,
+    /// Some for same_shaft, and for the other relations only with `own_face_width`.
+    pub face_width: Option<f64>,
+    pub helix_angle_deg: f64,
+    pub hand: Hand,
+    pub side: Side,
+    pub gap: f64,
+    pub free: FreeTeeth,
+    /// The bore and keyway are the picked gear's; `centre.bore` is then `Bore::None`.
+    pub bore_same: bool,
+    pub centre: Centre,
+    pub bore_oversize: f64,
+    pub tooth_chamfer: f64,
+    pub root_fillet: bool,
+}
+
+impl MateParams {
+    /// The partner's centre: the bore and keyway from `picked` when `bore_same`, everything else
+    /// (hub, body) its own.
+    pub fn centre_for(&self, picked: &GearSpec) -> Centre {
+        let mut centre = self.centre.clone();
+        if self.bore_same {
+            centre.bore = picked.centre.bore.clone();
+            centre.keyway = picked.centre.keyway;
+        }
+        centre
+    }
+
+    pub fn request(&self, picked: &GearSpec, teeth: u32) -> PartnerRequest {
+        PartnerRequest {
+            gear_type: self.gear_type.clone(),
+            teeth,
+            face_width: self.face_width,
+            centre: self.centre_for(picked),
+            bore_oversize: self.bore_oversize,
+            tooth_chamfer: self.tooth_chamfer,
+            root_fillet: self.root_fillet,
+        }
+    }
+}
+
+/// Reads the Mate Gear parameters and applies the dialog's defaults. The picked gear is not
+/// consulted: nothing here is checked against it.
+pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
+    let Some(map) = params.as_object() else {
+        return Err(SpecError { field: "params", reason: "the parameters must be an object".into() });
+    };
+    let target = read_target(params, "pick the gear to mate with")?;
+    let r = Reader(map);
+
+    let relation = r.choice("relation", "meshes", &["meshes", "crossed", "same_shaft"])?;
+    let gear_type = r.choice("type", "same", &["same", "spur", "helical", "herringbone", "double_helical"])?;
+    let size_by = r.choice("size_by", "teeth", &["teeth", "ratio"])?;
+    let teeth = r.integer("teeth", 20)?;
+    let ratio = r.number("ratio", 1.0)?;
+    let angle_deg = r.number("angle", 0.0)?;
+    let helix_angle_deg = r.number("helix_angle", 20.0)?;
+    let hand = r.choice("hand", "right", &["right", "left"])?;
+    let side = r.choice("side", "above", &["above", "below"])?;
+    let gap = r.number("gap", 0.0)?;
+    let own_face_width = r.boolean("own_face_width", false)?;
+    let face_width = r.number("face_width", 10.0)?;
+
+    let module = r.number("module", 2.0)?;
+    let pressure_angle_deg = r.number("pressure_angle", 20.0)?;
+    let groove_width = r.number("groove_width", 3.0)?;
+    let shift_mode = r.choice("profile_shift_mode", "auto", &["none", "auto", "manual"])?;
+    let profile_shift = r.number("profile_shift", 0.0)?;
+    let addendum = r.number("addendum", 1.0)?;
+    let dedendum = r.number("dedendum", 1.25)?;
+    let backlash = r.number("backlash", 0.1)?;
+
+    let (centre, bore_same) = read_centre(&r, true)?;
+    let bore_oversize = r.number("bore_oversize", 0.2)?;
+    let tooth_chamfer = r.number("tooth_chamfer", 0.0)?;
+    let root_fillet = r.boolean("root_fillet", true)?;
+
+    let refuse = |field, reason: &str| SpecError { field, reason: reason.into() };
+    if !gap.is_finite() || gap < 0.0 {
+        return Err(refuse("gap", "gap must be 0 or more"));
+    }
+    if !angle_deg.is_finite() {
+        return Err(refuse("angle", "angle must be a number"));
+    }
+    if !ratio.is_finite() || ratio <= 0.0 {
+        return Err(refuse("ratio", "ratio must be more than 0"));
+    }
+
+    let same_shaft = relation == "same_shaft";
+    Ok(MateParams {
+        target,
+        relation: match relation {
+            "crossed" => Relation::Crossed,
+            "same_shaft" => Relation::SameShaft,
+            _ => Relation::Meshes,
+        },
+        gear_type: match gear_type {
+            "spur" => Some(GearType::Spur),
+            "helical" => Some(GearType::Helical),
+            "herringbone" => Some(GearType::Herringbone),
+            "double_helical" => Some(GearType::DoubleHelical),
+            _ => None,
+        },
+        size: if !same_shaft && size_by == "ratio" { Size::Ratio(ratio) } else { Size::Teeth(teeth) },
+        angle_deg,
+        face_width: (same_shaft || own_face_width).then_some(face_width),
+        helix_angle_deg,
+        hand: if hand == "left" { Hand::Left } else { Hand::Right },
+        side: if side == "below" { Side::Below } else { Side::Above },
+        gap,
+        free: FreeTeeth {
+            module,
+            pressure_angle_deg,
+            groove_width,
+            shift: match shift_mode {
+                "none" => ShiftMode::None,
+                "manual" => ShiftMode::Manual(profile_shift),
+                _ => ShiftMode::Auto,
+            },
+            addendum,
+            dedendum,
+            backlash,
+        },
+        bore_same,
+        centre,
+        bore_oversize,
+        tooth_chamfer,
+        root_fillet,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params::read_create;
+    use gear_math::spec::{Bore, SetScrew};
+    use serde_json::json;
+
+    fn parse(v: Value) -> Result<MateParams, SpecError> {
+        parse_mate(&v)
+    }
+
+    #[test]
+    fn defaults() {
+        let p = parse(json!({"gear_id": "g1"})).unwrap();
+        assert_eq!(p.target, Target::Id("g1".into()));
+        assert_eq!((p.relation, p.gear_type.clone(), p.size), (Relation::Meshes, None, Size::Teeth(20)));
+        assert_eq!((p.angle_deg, p.face_width, p.helix_angle_deg, p.hand), (0.0, None, 20.0, Hand::Right));
+        assert_eq!((p.side, p.gap), (Side::Above, 0.0));
+        assert_eq!(
+            p.free,
+            FreeTeeth {
+                module: 2.0,
+                pressure_angle_deg: 20.0,
+                groove_width: 3.0,
+                shift: ShiftMode::Auto,
+                addendum: 1.0,
+                dedendum: 1.25,
+                backlash: 0.1
+            }
+        );
+        assert!(p.bore_same);
+        assert_eq!(p.centre.bore, Bore::None);
+        assert_eq!((p.bore_oversize, p.tooth_chamfer, p.root_fillet), (0.2, 0.0, true));
+    }
+
+    #[test]
+    fn ratio_and_own_width() {
+        let p = parse(json!({"gear_id": "g1", "size_by": "ratio", "ratio": 1.5, "own_face_width": true, "face_width": 6})).unwrap();
+        assert_eq!((p.size, p.face_width), (Size::Ratio(1.5), Some(6.0)));
+        // a width without own_face_width is dropped; same_shaft always has one
+        assert_eq!(parse(json!({"gear_id": "g1", "face_width": 6})).unwrap().face_width, None);
+        let s = parse(json!({"gear_id": "g1", "relation": "same_shaft"})).unwrap();
+        assert_eq!(s.face_width, Some(10.0));
+        // size_by is hidden for same_shaft: the teeth rule
+        let s = parse(json!({"gear_id": "g1", "relation": "same_shaft", "size_by": "ratio", "teeth": 30})).unwrap();
+        assert_eq!(s.size, Size::Teeth(30));
+    }
+
+    #[test]
+    fn centre_for_copies_the_picked_bore_and_keyway() {
+        let p = parse(json!({"gear_id": "g1"})).unwrap();
+        let picked = read_create(&json!({"bore_type": "round", "bore_diameter": 6, "keyway": true, "keyway_width": 2, "keyway_depth": 1,
+                                         "hub": true, "set_screw": "M3"}))
+        .unwrap()
+        .spec;
+        let c = p.centre_for(&picked);
+        assert_eq!((c.bore, c.keyway), (Bore::Round { d: 6.0 }, Some((2.0, 1.0))));
+        assert_eq!((c.hub, c.set_screw), (None, SetScrew::None));
+        let own = parse(json!({"gear_id": "g1", "bore_type": "hex", "bore_diameter": 8, "hub": true})).unwrap();
+        assert!(!own.bore_same);
+        let c = own.centre_for(&picked);
+        assert_eq!((c.bore, c.keyway, c.hub.is_some()), (Bore::Hex { across_flats: 8.0 }, None, true));
+        let req = p.request(&picked, 25);
+        assert_eq!((req.teeth, req.gear_type, req.face_width, req.centre.bore), (25, None, None, Bore::Round { d: 6.0 }));
+    }
+
+    #[test]
+    fn target_rules() {
+        let field = |v: Value| parse(v).unwrap_err();
+        let e = field(json!({}));
+        assert_eq!((e.field, e.reason.as_str()), ("gear", "pick the gear to mate with"));
+        assert_eq!(field(json!({"gear": [{"type": "body", "name": "g1 Gear"}], "gear_id": "g1"})).field, "gear");
+        assert_eq!(field(json!({"gear": [{"type": "face", "body": "g1 Gear", "index": 2}]})).field, "gear");
+        assert_eq!(field(json!({"gear_id": 4})).field, "gear_id");
+        let p = parse(json!({"gear": [{"type": "body", "name": "g1 Gear"}]})).unwrap();
+        assert_eq!(p.target, Target::Body("g1 Gear".into()));
+    }
+
+    #[test]
+    fn refusals_name_their_field() {
+        let base = |extra: Value| {
+            let mut m = json!({"gear_id": "g1"});
+            m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            parse(m).unwrap_err().field
+        };
+        assert_eq!(base(json!({"gap": -1})), "gap");
+        assert_eq!(base(json!({"angle": [1]})), "angle");
+        assert_eq!(base(json!({"ratio": 0, "size_by": "ratio"})), "ratio");
+        assert_eq!(base(json!({"relation": "beside"})), "relation");
+        assert_eq!(base(json!({"type": "worm"})), "type");
+        assert_eq!(base(json!({"own_face_width": "yes"})), "own_face_width");
+        // create does not take "same"
+        assert_eq!(read_create(&json!({"bore_type": "same"})).unwrap_err().field, "bore_type");
+    }
+}

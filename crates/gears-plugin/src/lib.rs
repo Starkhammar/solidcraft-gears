@@ -4,6 +4,7 @@ pub mod build;
 pub mod entries;
 pub mod frame;
 pub mod host;
+pub mod mate_params;
 pub mod params;
 pub mod store;
 

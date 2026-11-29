@@ -27,21 +27,21 @@ pub struct CreateParams {
 
 /// A reader over the parameter object. Every getter returns the default for an absent key and a
 /// `SpecError` naming the key for a value of the wrong type.
-struct Reader<'a>(&'a serde_json::Map<String, Value>);
+pub(crate) struct Reader<'a>(pub(crate) &'a serde_json::Map<String, Value>);
 
 impl Reader<'_> {
-    fn wrong(key: &'static str, expected: &str) -> SpecError {
+    pub(crate) fn wrong(key: &'static str, expected: &str) -> SpecError {
         SpecError { field: key, reason: format!("{key} must be {expected}") }
     }
 
-    fn number(&self, key: &'static str, default: f64) -> Result<f64, SpecError> {
+    pub(crate) fn number(&self, key: &'static str, default: f64) -> Result<f64, SpecError> {
         match self.0.get(key) {
             None => Ok(default),
             Some(v) => v.as_f64().ok_or_else(|| Self::wrong(key, "a number")),
         }
     }
 
-    fn integer(&self, key: &'static str, default: u32) -> Result<u32, SpecError> {
+    pub(crate) fn integer(&self, key: &'static str, default: u32) -> Result<u32, SpecError> {
         let Some(v) = self.0.get(key) else { return Ok(default) };
         let whole = v.as_f64().filter(|n| n.fract() == 0.0).ok_or_else(|| Self::wrong(key, "a whole number"))?;
         if !(0.0..=f64::from(u32::MAX)).contains(&whole) {
@@ -50,7 +50,7 @@ impl Reader<'_> {
         Ok(whole as u32)
     }
 
-    fn boolean(&self, key: &'static str, default: bool) -> Result<bool, SpecError> {
+    pub(crate) fn boolean(&self, key: &'static str, default: bool) -> Result<bool, SpecError> {
         match self.0.get(key) {
             None => Ok(default),
             Some(v) => v.as_bool().ok_or_else(|| Self::wrong(key, "true or false")),
@@ -58,7 +58,7 @@ impl Reader<'_> {
     }
 
     /// The value of a choice, which must be one of `options`.
-    fn choice(&self, key: &'static str, default: &'static str, options: &[&'static str]) -> Result<&'static str, SpecError> {
+    pub(crate) fn choice(&self, key: &'static str, default: &'static str, options: &[&'static str]) -> Result<&'static str, SpecError> {
         let Some(v) = self.0.get(key) else { return Ok(default) };
         let text = v.as_str().ok_or_else(|| Self::wrong(key, "text"))?;
         options
@@ -66,6 +66,81 @@ impl Reader<'_> {
             .find(|o| **o == text)
             .copied()
             .ok_or_else(|| SpecError { field: key, reason: format!("{key}: unknown value {text:?}") })
+    }
+}
+
+/// The Centre fields as create reads them. With `allow_same`, `bore_type` may also be "same" (the
+/// default then), returned as `true` with `Bore::None` and no keyway: the caller takes the picked
+/// gear's.
+pub(crate) fn read_centre(r: &Reader, allow_same: bool) -> Result<(Centre, bool), SpecError> {
+    let options: &[&'static str] =
+        if allow_same { &["same", "none", "round", "d", "hex"] } else { &["none", "round", "d", "hex"] };
+    let bore_type = r.choice("bore_type", if allow_same { "same" } else { "round" }, options)?;
+    let bore_diameter = r.number("bore_diameter", 5.0)?;
+    let d_flat_depth = r.number("d_flat_depth", 0.5)?;
+    let keyway = r.boolean("keyway", false)?;
+    let keyway_width = r.number("keyway_width", 2.0)?;
+    let keyway_depth = r.number("keyway_depth", 1.0)?;
+    let hub = r.boolean("hub", false)?;
+    let hub_diameter = r.number("hub_diameter", 12.0)?;
+    let hub_height = r.number("hub_height", 6.0)?;
+    let set_screw = r.choice("set_screw", "none", &["none", "M3", "M4"])?;
+    let nut_trap = r.boolean("nut_trap", false)?;
+    let body_style = r.choice("body_style", "solid", &["solid", "spokes", "holes"])?;
+    let body_count = r.integer("body_count", 5)?;
+    let rim_thickness = r.number("rim_thickness", 3.0)?;
+    let web_thickness = r.number("web_thickness", 0.0)?;
+    let centre = Centre {
+        bore: match bore_type {
+            "round" => Bore::Round { d: bore_diameter },
+            "d" => Bore::D { d: bore_diameter, flat_depth: d_flat_depth },
+            "hex" => Bore::Hex { across_flats: bore_diameter },
+            _ => Bore::None,
+        },
+        keyway: (bore_type == "round" && keyway).then_some((keyway_width, keyway_depth)),
+        hub: hub.then_some((hub_diameter, hub_height)),
+        set_screw: match (hub, set_screw) {
+            (true, "M3") => SetScrew::M3,
+            (true, "M4") => SetScrew::M4,
+            _ => SetScrew::None,
+        },
+        nut_trap: hub && set_screw != "none" && nut_trap,
+        body: match body_style {
+            "spokes" => BodyStyle::Spokes { count: body_count },
+            "holes" => BodyStyle::Holes { count: body_count },
+            _ => BodyStyle::Solid,
+        },
+        rim_thickness: if body_style == "solid" { 0.0 } else { rim_thickness },
+        web_thickness: if body_style == "solid" { 0.0 } else { web_thickness },
+    };
+    Ok((centre, bore_type == "same"))
+}
+
+/// The gear a command acts on: a picked body (by name) or a gear id.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Body(String),
+    Id(String),
+}
+
+/// Exactly one of a `gear` pick (one body) and `gear_id`; `missing` is the reason when neither is
+/// given.
+pub fn read_target(params: &Value, missing: &str) -> Result<Target, SpecError> {
+    let invalid = |field, reason: &str| SpecError { field, reason: reason.into() };
+    let picks = params.get("gear").and_then(Value::as_array).filter(|p| !p.is_empty());
+    let gear_id = match params.get("gear_id") {
+        None => None,
+        Some(v) => Some(v.as_str().ok_or_else(|| invalid("gear_id", "gear_id must be text"))?),
+    };
+    match (picks, gear_id) {
+        (Some(_), Some(_)) => Err(invalid("gear", "pick a gear or give gear_id, not both")),
+        (None, None) => Err(invalid("gear", missing)),
+        (None, Some(id)) => Ok(Target::Id(id.to_string())),
+        (Some(picks), None) => match picks.as_slice() {
+            [pick] if pick["type"] == "body" => pick["name"].as_str().map(|n| Target::Body(n.to_string())),
+            _ => None,
+        }
+        .ok_or_else(|| invalid("gear", "pick one gear body")),
     }
 }
 
@@ -99,22 +174,6 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
     let addendum = r.number("addendum", 1.0)?;
     let dedendum = r.number("dedendum", 1.25)?;
 
-    let bore_type = r.choice("bore_type", "round", &["none", "round", "d", "hex"])?;
-    let bore_diameter = r.number("bore_diameter", 5.0)?;
-    let d_flat_depth = r.number("d_flat_depth", 0.5)?;
-    let keyway = r.boolean("keyway", false)?;
-    let keyway_width = r.number("keyway_width", 2.0)?;
-    let keyway_depth = r.number("keyway_depth", 1.0)?;
-    let hub = r.boolean("hub", false)?;
-    let hub_diameter = r.number("hub_diameter", 12.0)?;
-    let hub_height = r.number("hub_height", 6.0)?;
-    let set_screw = r.choice("set_screw", "none", &["none", "M3", "M4"])?;
-    let nut_trap = r.boolean("nut_trap", false)?;
-    let body_style = r.choice("body_style", "solid", &["solid", "spokes", "holes"])?;
-    let body_count = r.integer("body_count", 5)?;
-    let rim_thickness = r.number("rim_thickness", 3.0)?;
-    let web_thickness = r.number("web_thickness", 0.0)?;
-
     let backlash = r.number("backlash", 0.1)?;
     let bore_oversize = r.number("bore_oversize", 0.2)?;
     let tooth_chamfer = r.number("tooth_chamfer", 0.0)?;
@@ -130,6 +189,8 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
         None => None,
         Some(v) => Some(v.as_str().ok_or_else(|| Reader::wrong("gear_id", "text"))?.to_string()),
     };
+
+    let (centre, _) = read_centre(&r, false)?;
 
     // Then derive each feature from its controlling field.
     let spur = gear_type == "spur";
@@ -154,29 +215,7 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
         },
         addendum,
         dedendum,
-        centre: Centre {
-            bore: match bore_type {
-                "round" => Bore::Round { d: bore_diameter },
-                "d" => Bore::D { d: bore_diameter, flat_depth: d_flat_depth },
-                "hex" => Bore::Hex { across_flats: bore_diameter },
-                _ => Bore::None,
-            },
-            keyway: (bore_type == "round" && keyway).then_some((keyway_width, keyway_depth)),
-            hub: hub.then_some((hub_diameter, hub_height)),
-            set_screw: match (hub, set_screw) {
-                (true, "M3") => SetScrew::M3,
-                (true, "M4") => SetScrew::M4,
-                _ => SetScrew::None,
-            },
-            nut_trap: hub && set_screw != "none" && nut_trap,
-            body: match body_style {
-                "spokes" => BodyStyle::Spokes { count: body_count },
-                "holes" => BodyStyle::Holes { count: body_count },
-                _ => BodyStyle::Solid,
-            },
-            rim_thickness: if body_style == "solid" { 0.0 } else { rim_thickness },
-            web_thickness: if body_style == "solid" { 0.0 } else { web_thickness },
-        },
+        centre,
         print: Print {
             backlash,
             bore_oversize,
