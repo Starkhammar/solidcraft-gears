@@ -7,13 +7,14 @@ use crate::build::teeth::build_teeth;
 use crate::entries::{dims_reply, unique_component_name, unknown_gear_id, unreadable_gear, warnings_reply, EntryError};
 use crate::frame::{cross, dot, reference_frame, rotation_in, Axis, Frame};
 use crate::host::Host;
-use crate::mate_params::{parse_mate, Relation, Size};
+use crate::mate_params::{parse_mate, MateParams, Relation, Size};
 use crate::params::{to_params, Placement, Target};
 use crate::store::{kinds, read_joints, GearRecord, Joints, Link, Store};
+use gear_math::crossed::{check_crossed, crossed_partner};
 use gear_math::dims::cyl_dims;
 use gear_math::mesh::{mesh_partner, parallel_geometry, teeth_for_ratio};
 use gear_math::phase::external_phase;
-use gear_math::spec::{GearSpec, SpecError};
+use gear_math::spec::{GearSpec, GearType, SpecError};
 use serde_json::{json, Value};
 
 /// The gear a mate starts from: its id and record, where it now stands (`current`), its
@@ -31,10 +32,20 @@ fn refuse(field: &'static str, reason: String) -> EntryError {
     EntryError::Invalid(SpecError { field, reason })
 }
 
+/// A partner worked out for one relation: its spec, where it stands, its phase (radians), the
+/// link kind, and the relation's own numbers for the reply.
+struct Planned {
+    partner: GearSpec,
+    placed: Frame,
+    phase: f64,
+    kind: &'static str,
+    numbers: Vec<(&'static str, Value)>,
+}
+
 /// Mate Gear. Every refusal comes before any build command.
 pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let params = parse_mate(raw).map_err(EntryError::Invalid)?;
-    if params.relation != Relation::Meshes {
+    if params.relation == Relation::SameShaft {
         return Err(refuse("relation", "not built yet".into()));
     }
     let preview = host.is_preview()?;
@@ -50,6 +61,49 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         Size::Teeth(z) => z,
         Size::Ratio(r) => teeth_for_ratio(spec.teeth, r).map_err(EntryError::Invalid)?,
     };
+    let plan = match params.relation {
+        Relation::Crossed => plan_crossed(&picked, &params, teeth)?,
+        _ => plan_meshes(&picked, &params, teeth)?,
+    };
+    let Planned { partner, placed, phase, kind, numbers } = plan;
+
+    let axis = picked.record.placement.axis;
+    let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, preview)?;
+    link_gears(host, &picked.record.joint, &record.joint, spec.teeth, partner.teeth, false)?;
+
+    let dims = cyl_dims(&partner);
+    let notes = overlap_warnings(&store, &list, &id, &partner, &placed, &[picked.id.as_str()]);
+    let link = Link { a: picked.id.clone(), b: id.clone(), kind: kind.into() };
+    let mut reply = json!({
+        "gear": id,
+        "component": record.component,
+        "body": record.body,
+        "joint": record.joint,
+        "relation": if kind == kinds::CROSSED { "crossed" } else { "meshes" },
+        "link": {"a": link.a, "b": link.b, "kind": link.kind},
+        "phase": phase.to_degrees(),
+        "partner": to_params(&partner, &record.placement, None),
+        "dims": dims_reply(&dims),
+        "warnings": warnings_reply(&partner, &dims, notes),
+    });
+    for (key, value) in numbers {
+        reply[key] = value;
+    }
+    store.gears.insert(id, record);
+    store.links.push(link);
+    store.save(host)?;
+    host.run("view.fit", json!({}))?;
+    Ok(reply)
+}
+
+/// The direction at `angle` (radians) from `reference`'s x, in its plane.
+fn in_plane(reference: &Frame, angle: f64) -> [f64; 3] {
+    std::array::from_fn(|i| angle.cos() * reference.x[i] + angle.sin() * reference.y[i])
+}
+
+/// Meshes with, on a parallel axis.
+fn plan_meshes(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
+    let spec = &picked.record.spec;
     // mesh_partner refuses a pair that check_external refuses, its 2D mesh check included; the
     // pair's geometry is then read without running that check a second time.
     let partner = mesh_partner(spec, &params.request(spec, teeth)).map_err(EntryError::Invalid)?;
@@ -59,42 +113,55 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     // mid-plane in the picked gear's, and its face turned by the phase in the same reference.
     let (reference, current) = (&picked.reference, &picked.current);
     let angle = params.angle_deg.to_radians();
-    let in_plane = |a: f64| -> [f64; 3] { std::array::from_fn(|i| a.cos() * reference.x[i] + a.sin() * reference.y[i]) };
-    let towards = in_plane(angle);
+    let towards = in_plane(reference, angle);
     let phase = external_phase(spec, &partner, picked.rotation, angle);
     let rise = (spec.face_width - partner.face_width) / 2.0;
     let origin = std::array::from_fn(|i| current.origin[i] + pair.centre_distance * towards[i] + rise * current.z[i]);
-    let x = in_plane(phase);
+    let x = in_plane(reference, phase);
     let placed = Frame { origin, x, y: cross(current.z, x), z: current.z };
+    let numbers = vec![
+        ("centre_distance", json!(pair.centre_distance)),
+        ("ratio", json!(pair.ratio)),
+        ("working_pressure_angle", json!(pair.working_pressure_angle.to_degrees())),
+        ("contact_ratio", json!(pair.contact_ratio)),
+    ];
+    Ok(Planned { partner, placed, phase, kind: kinds::GEAR, numbers })
+}
 
-    let axis = picked.record.placement.axis;
-    let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, preview)?;
-    link_gears(host, &picked.record.joint, &record.joint, spec.teeth, partner.teeth, false)?;
+/// Meshes with, on crossed axes: a helical partner whose axis is the picked axis turned by the
+/// shaft angle about the line of centres, through the contact centre on the common
+/// perpendicular (mid-plane to mid-plane). The phase is `external_phase`: the tooth lines meet
+/// at that point, both gears' mid-planes pass through it, and z1/z2 is the ratio of the normal
+/// offsets there (docs/reference/commands.md, crossed helical partners).
+fn plan_crossed(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
+    let spec = &picked.record.spec;
+    if params.gear_type.as_ref().is_some_and(|t| *t != GearType::Helical) {
+        return Err(refuse("type", "crossed axes need two helical gears".into()));
+    }
+    let request = params.request(spec, teeth);
+    let named = |mut e: SpecError| {
+        e.reason = e.reason.replace("the picked gear", &format!("gear {}", picked.id));
+        EntryError::Invalid(e)
+    };
+    let partner = crossed_partner(spec, &request, params.helix_angle_deg, params.hand.clone()).map_err(named)?;
+    let pair = check_crossed(spec, &partner).map_err(named)?;
 
-    let dims = cyl_dims(&partner);
-    let notes = overlap_warnings(&store, &list, &id, &partner, &placed, &[picked.id.as_str()]);
-    let link = Link { a: picked.id.clone(), b: id.clone(), kind: kinds::GEAR.into() };
-    let reply = json!({
-        "gear": id,
-        "component": record.component,
-        "body": record.body,
-        "joint": record.joint,
-        "relation": "meshes",
-        "link": {"a": link.a, "b": link.b, "kind": link.kind},
-        "centre_distance": pair.centre_distance,
-        "ratio": pair.ratio,
-        "working_pressure_angle": pair.working_pressure_angle.to_degrees(),
-        "contact_ratio": pair.contact_ratio,
-        "phase": phase.to_degrees(),
-        "partner": to_params(&partner, &record.placement, None),
-        "dims": dims_reply(&dims),
-        "warnings": warnings_reply(&partner, &dims, notes),
-    });
-    store.gears.insert(id, record);
-    store.links.push(link);
-    store.save(host)?;
-    host.run("view.fit", json!({}))?;
-    Ok(reply)
+    let (reference, current) = (&picked.reference, &picked.current);
+    let angle = params.angle_deg.to_radians();
+    let towards = in_plane(reference, angle);
+    let phase = external_phase(spec, &partner, picked.rotation, angle);
+    let centre: [f64; 3] =
+        std::array::from_fn(|i| current.origin[i] + spec.face_width / 2.0 * current.z[i] + pair.centre_distance * towards[i]);
+    let x = in_plane(reference, phase);
+    let flat = Frame { origin: centre, x, y: cross(current.z, x), z: current.z };
+    let tilted = flat.rotated_about(centre, towards, pair.shaft_angle);
+    let placed = tilted.moved(tilted.z.map(|c| -partner.face_width / 2.0 * c));
+    let numbers = vec![
+        ("shaft_angle", json!(pair.shaft_angle.to_degrees().abs())),
+        ("centre_distance", json!(pair.centre_distance)),
+        ("ratio", json!(pair.ratio)),
+    ];
+    Ok(Planned { partner, placed, phase, kind: kinds::CROSSED, numbers })
 }
 
 /// The gear `target` names, with where it stands. A pick of a body of another placement of the
@@ -389,11 +456,72 @@ mod tests {
     }
 
     #[test]
-    fn crossed_and_same_shaft_are_not_built_yet() {
-        for relation in ["crossed", "same_shaft"] {
-            let mut host = with_g1(json!({}));
-            assert_eq!(invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": relation}))).field, "relation");
-            assert!(host.calls.is_empty());
+    fn same_shaft_is_not_built_yet() {
+        let mut host = with_g1(json!({}));
+        assert_eq!(invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "same_shaft"}))).field, "relation");
+        assert!(host.calls.is_empty());
+    }
+
+    fn close_to(a: &Value, b: &[f64], tol: f64) -> bool {
+        let a: Vec<f64> = a.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < tol)
+    }
+
+    #[test]
+    fn crossed_tilts_the_partner_about_the_line_of_centres() {
+        let mut host = with_g1(json!({"type": "helical", "bore_type": "none"}));
+        let params = json!({"gear_id": "g1", "relation": "crossed", "helix_angle": 25, "hand": "right", "teeth": 15});
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        let joint = find(&host, "joint.as_built")[0];
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        assert!(close_to(&joint["at"]["z"], &[0.0, h, h], 1e-6), "{joint}");
+        assert!(close_to(&joint["at"]["point"], &[37.834224, -3.535534, 1.464466], 1e-6), "{joint}");
+        assert_eq!(find(&host, "joint.gear"), [&json!({"a": "g1 Axis", "b": "g2 Axis", "ra": 20, "rb": 15})]);
+        // built upright at the stored origin, then turned by the phase about its axis and tilted by
+        // -45 degrees about +X (the line of centres) through the contact centre (37.834224, 0, 5)
+        let origin = [37.834224, -3.535534, 1.464466];
+        let built = Frame::new(origin, Axis::Z);
+        let centre = [37.834224, 0.0, 5.0];
+        let flat = Frame::new(centre, Axis::Z).turned(9.396482f64.to_radians());
+        let placed = Frame { origin, ..flat.rotated_about(centre, [1.0, 0.0, 0.0], (-45f64).to_radians()) };
+        let expected = placement_matrix(&built, &placed);
+        assert!(close_to(&find(&host, "occurrence.move")[0]["to_matrix"], &expected, 1e-5), "{:?}", find(&host, "occurrence.move"));
+        assert!(close_to(&profile(&host, "g2")["plane"]["origin"], &origin, 1e-6), "{}", profile(&host, "g2"));
+
+        assert_eq!((&reply["gear"], &reply["relation"]), (&json!("g2"), &json!("crossed")));
+        assert_eq!(reply["link"], json!({"a": "g1", "b": "g2", "kind": "crossed"}));
+        let approx = |key: &str, expected: f64| (reply[key].as_f64().unwrap() - expected).abs() < 1e-6;
+        assert!(approx("shaft_angle", 45.0) && approx("centre_distance", 37.834224), "{reply}");
+        assert!(approx("ratio", 0.75) && approx("phase", 9.396482), "{reply}");
+        assert!(reply.get("working_pressure_angle").is_none() && reply.get("contact_ratio").is_none(), "{reply}");
+        assert_eq!((&reply["partner"]["type"], &reply["partner"]["hand"], &reply["partner"]["teeth"]), (&json!("helical"), &json!("right"), &json!(15)));
+        assert_eq!(reply["partner"]["helix_angle"], 25.0);
+        let store = Store::load(&mut host).unwrap();
+        assert_eq!(store.links, [Link { a: "g1".into(), b: "g2".into(), kind: "crossed".into() }]);
+        let g2 = &store.gears["g2"];
+        assert_eq!((g2.spec.teeth, g2.joint.as_str(), g2.placement.axis), (15, "g2 Axis", Axis::Z));
+        assert!((0..3).all(|i| (g2.placement.origin[i] - origin[i]).abs() < 1e-6), "{:?}", g2.placement);
+    }
+
+    #[test]
+    fn crossed_refusals() {
+        let crossed = |extra: Value| {
+            let mut p = json!({"gear_id": "g1", "relation": "crossed", "helix_angle": 25, "hand": "right", "teeth": 15});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p
+        };
+        let cases = [
+            (json!({}), crossed(json!({})), "type", "crossed axes need two helical gears"),
+            (json!({"type": "helical"}), crossed(json!({"helix_angle": 20, "hand": "left"})), "helix_angle", "shaft angle 0"),
+            (json!({"type": "helical", "teeth": 12}), crossed(json!({})), "gear", "gear g1 has a shift"),
+            (json!({"type": "helical"}), crossed(json!({"type": "herringbone"})), "type", "crossed axes need two helical gears"),
+        ];
+        for (g1, params, field, reason) in cases {
+            let mut host = with_g1(g1);
+            let e = invalid(execute(&mut host, "mate", &params));
+            assert_eq!(e.field, field, "{params}: {}", e.reason);
+            assert!(e.reason.contains(reason), "{params}: {}", e.reason);
+            assert!(find(&host, "component.create").is_empty() && find(&host, "storage.set").is_empty(), "{params}");
         }
     }
 }

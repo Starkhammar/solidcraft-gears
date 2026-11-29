@@ -254,6 +254,44 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   The check tells a wrong phase apart: the `spur` pair with g2 turned half its pitch (`joint.delete
   {link: 0}`, `joint.drive` of `g2 Axis` to 180/31, `joint.gear` again) collides at every sample,
   183.95 mm³, depth 1.88 mm.
+- **Crossed helical partners** (`mate` with `relation: "crossed"`). Placement: n = the position
+  direction in the picked gear's reference plane, contact centre C = picked origin + (w1/2) z1 +
+  a n (a = r1 + r2, pitch radii), the partner frame = the flat partner frame at C (turned by the
+  phase φ2 in the picked reference) turned about n through C by the signed shaft angle
+  Σ = −(β1 + β2) (helix angles signed positive for a right hand), its origin then C − (w2/2) z2.
+  `joint.gear` gets the tooth counts, external (`ratio` −z1/z2).
+  **Why φ2 is `external_phase`, unchanged** (fresh gear: tooth 0 on frame +x at the lower face, a
+  right-hand section turns counter-clockwise going up, both confirmed above). Take θ = 0 (n = x)
+  and the contact point P = C − r2 n on the common perpendicular; it lies on both gears' pitch
+  cylinders and in both mid-planes. In the common tangent plane at P (spanned by y and z1), gear 1's
+  tooth line runs along sin β1 y + cos β1 z1. In the partner's own frame P is at angle π, where
+  its counter-clockwise tangent is t2 = −R y and its tooth line −sin β2 R y + cos β2 R z; with R
+  the turn about x by Σ this is −sin(β2 + Σ) y + cos(β2 + Σ) z, parallel to gear 1's exactly when
+  Σ = −(β1 + β2) (`crossed_geometry`). Let n̂ = cos β1 y − sin β1 z1 be the in-plane normal to the
+  shared tooth direction. A gear-1 tooth whose mid-plane centre is u1 (radians, counter-clockwise)
+  past P lies r1 u1 (y · n̂) = r1 u1 cos β1 off P along n̂; a partner space centre turned by u2 past
+  P lies r2 u2 (t2 · n̂) = −r2 u2 cos β2 off it. The lines coincide (a tooth in the space) when
+  u2 = −u1 r1 cos β1 / (r2 cos β2) = −u1 z1/z2, since r cos β = z m_n / 2. That is the parallel
+  relation (where t2 = −y and β2 = −β1) term by term: u1 = picked rotation + mid twist 1 − θ, the
+  partner's space at θ + π (+ π/z2 from tooth 0) less its own mid twist, so φ2 = θ + π + π/z2 −
+  (z1/z2) u1 − mid twist 2. The same −z1/z2 is the speed ratio (equal normal speeds at P), so the
+  link keeps the phase while turning. Checked on real bodies (`just mesh-check`, 2026-11-29,
+  dialog defaults: backlash 0.1, root fillet, 5 mm bore; study of one picked pitch, 19 samples):
+
+  | Script | Pair | Shaft angle | Centre distance | Phase (deg) | Result |
+  |---|---|---|---|---|---|
+  | `crossed` (V13 through `mate`) | R β20 z20 + R β25 z15 | 45 | 37.834224 | 9.396482 | clear |
+  | `crossed-right-angle` | R β45 z10 driven to 7°, + R β45 z20 at angle 60 | 90 | 42.426407 | 3.242883 | clear |
+  | `crossed-opposite-hands` | R β20 z20 + L β30 z15 at angle 200 | 10 | 38.604064 | 13.683860 | clear |
+  | `control/crossed-half-pitch` | `crossed`, g2 then turned 12° (half its pitch) | | | | collides at all 19 samples, depth 1.765 mm |
+  | `control/crossed-right-angle-half-pitch` | `crossed-right-angle`, g2 turned 9° | | | | collides at all 19 samples, depth 2.016 mm |
+
+  The phase sits in the middle of the backlash window: the `crossed` pair with g2 turned off its
+  phase by ±0.1° is clear, by ±0.25° collides (depth 0.0147 / 0.0147 mm), ±0.5° 0.0752 / 0.0753,
+  ±1° 0.1966 / 0.1956, ±2° 0.4410 / 0.4383 (expected half window ≈ 0.051 mm / r2 = 0.18°). On
+  these point-contact pairs `motion.interference` reports a collision's `depth_mm` but often not
+  its volume (`volume_mm3: null`, `not_measured`: SMLib refuses the intersection body, "Bad
+  CurveCusp"); a collision is still reported (`clear: false`).
 - **A field shown under its controller's default must also be shown without it.** SolidCraft
   drops a field whose condition is false, and a missing controller matches neither `eq` nor `in`
   (plugins.md, "Conditional fields"), so `{"field": "size_by", "eq": "teeth"}` hid `teeth` from a

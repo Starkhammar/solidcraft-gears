@@ -34,7 +34,8 @@ test-designs: build
     fill spur-pair && solidcraft-cli run target/test-designs/spur-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/spur-pair.sc
 
 # Run every mesh script in gears/tests/mesh/ (create, mate, then motion.interference over one tooth
-# pitch of the picked gear); each must report clear: true. `run --json-out` writes the step
+# pitch of the picked gear); each must report clear: true, and each control in
+# gears/tests/mesh/control/ must report a collision. `run --json-out` writes the step
 # results as a JSON array (an object with `results` under --timings), and a collision does not
 # fail the run, so `clear` is read from the file.
 mesh-check: build
@@ -51,6 +52,19 @@ mesh-check: build
             echo "$name: clear"
         else
             echo "$name: NOT CLEAR (target/mesh/$name.out)"
+            failed="$failed $name"
+        fi
+    done
+    # Controls (gears/tests/mesh/control/): a partner turned half a pitch off must collide, so the
+    # check is seen to tell a wrong phase apart.
+    for script in gears/tests/mesh/control/*.json; do
+        name=control-$(basename "$script" .json)
+        sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "$script" > "target/mesh/$name.json"
+        if solidcraft-cli run "target/mesh/$name.json" --results --json-out "target/mesh/$name.out" --quiet \
+            && jq -e '[(if type == "array" then .[] else .results[] end) | objects | select(has("clear"))] | length > 0 and any(.clear | not)' "target/mesh/$name.out" > /dev/null; then
+            echo "$name: collides, as it must"
+        else
+            echo "$name: DID NOT COLLIDE (target/mesh/$name.out)"
             failed="$failed $name"
         fi
     done

@@ -1,0 +1,24 @@
+{
+  "description": "spur-base.sc: a crossed-axis partner for a spur gear is refused before anything is built (crossed axes need two helical gears).",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "crossed",
+    "size_by": "teeth",
+    "helix_angle": 25,
+    "hand": "right",
+    "teeth": 15,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "two helical gears"
+  }
+}
