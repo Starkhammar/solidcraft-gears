@@ -2,7 +2,7 @@
 //! partner of either gear and the phase that puts a pinion tooth into a ring space. The pinion is
 //! gear 1, the ring gear 2; a ring has no profile shift (x2 = 0). Lengths in mm, angles in radians.
 
-use crate::dims::{cyl_dims, inv, least_ring_backlash, ring_flank_fit, ring_outer_radius, undercut_free_shift};
+use crate::dims::{cyl_dims, inv, ring_backlash_suffices, ring_flank_fit, ring_outer_radius, stated_least_ring_backlash, undercut_free_shift};
 use crate::mesh::{frozen_auto_shift, inv_inverse, PartnerRequest};
 use crate::mesh_check::{internal_interferes_within, Work, MESH_SAMPLES};
 use crate::phase::{mid_twist, wrap_to_pitch};
@@ -140,8 +140,8 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
     }
     // The built ring is a little fuller than its exact outline: a pair with less backlash than
     // four times that may bind, whatever its teeth.
-    let least = least_ring_backlash(ring.module);
-    if pinion.print.backlash < least || ring.print.backlash < least {
+    if !ring_backlash_suffices(ring.module, pinion.print.backlash) || !ring_backlash_suffices(ring.module, ring.print.backlash) {
+        let least = stated_least_ring_backlash(ring.module);
         return refuse(
             "backlash",
             format!(
@@ -798,6 +798,38 @@ mod tests {
         assert_eq!((from_ring.field, from_ring.reason.as_str()), ("backlash", reason));
         let from_pinion = ring_partner(&with_backlash(&z20, 0.005), &request(60), 5.0).unwrap_err();
         assert_eq!((from_pinion.field, from_pinion.reason.as_str()), ("backlash", reason));
+    }
+
+    #[test]
+    fn the_stated_least_backlash_is_accepted_at_every_module() {
+        // The refusal states the least backlash; entering exactly that figure is enough, at every
+        // module from 0.3 to 20 (rounded down or a hair of float noise used to refuse it).
+        for tenths in 3..=200 {
+            let module = tenths as f64 / 10.0;
+            let with = |b: f64| {
+                let p = GearSpec { module, ..with_backlash(&spur(20, ShiftMode::None, true), b) };
+                let r = GearSpec { module, ring_rim: module.max(5.0), ..with_backlash(&straight_ring(60), b) };
+                (p, r)
+            };
+            let (p, r) = with(0.0);
+            let e = check_internal(&p, &r).unwrap_err();
+            assert_eq!(e.field, "backlash", "module {module}: {}", e.reason);
+            let figure: f64 = e.reason["a ring gear and its pinion need a backlash of at least ".len()..]
+                .split(' ')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap_or_else(|_| panic!("module {module}: {}", e.reason));
+            let (p, r) = with(figure);
+            if let Err(e) = check_internal(&p, &r) {
+                assert_ne!(e.field, "backlash", "module {module}: {figure} is refused: {}", e.reason);
+            }
+            // The figure is the least rounded up to 0.001 mm: a thousandth less is refused.
+            if figure > 0.001 + 1e-12 {
+                let (p, r) = with(figure - 0.001);
+                assert_eq!(check_internal(&p, &r).unwrap_err().field, "backlash", "module {module}: {figure} - 0.001");
+            }
+        }
     }
 
     #[test]

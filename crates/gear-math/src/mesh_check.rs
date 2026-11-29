@@ -123,25 +123,56 @@ fn orient(o: P, a: P, b: P) -> f64 {
 /// and whether the numbers then put them a hair apart or a hair across is chance.
 pub(crate) const TOUCH: f64 = 1e-9;
 
-/// Whether two placed sections interfere, by the one rule every pair check uses: they cross
-/// (by more than [`TOUCH`]: see [`properly_cross`]) or their least gap is below -[`TOUCH`]. A
-/// least gap of 0 within rounding with no crossing is touching, which is clear: a pair without
-/// backlash touches.
+/// Whether two placed sections interfere, by the one rule every pair check uses: the sections'
+/// crossing flag, which [`pieces_gap_counted`] sets when two segments cross by more than
+/// [`TOUCH`] ([`crossing`]) or when a vertex of either outline lies inside the other by more than
+/// [`TOUCH`] (found where the boundaries only touch: [`vertex_inside`]). Anything less is
+/// touching, which is clear: a pair without backlash touches. The least gap is a distance and
+/// never negative, so `min_gap < -TOUCH` cannot fire; it is kept so that a gap that ever became
+/// signed would be judged by the same tolerance.
 pub(crate) fn sections_interfere(min_gap: f64, crossed: bool) -> bool {
     crossed || min_gap < -TOUCH
 }
 
-/// Whether the segments cross at a point inside both: each one's ends lie on opposite sides of
-/// the other's line, each more than [`TOUCH`] from it (an end within it touches the line).
-fn properly_cross(a: P, b: P, c: P, d: P) -> bool {
+/// How two segments meet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Crossing {
+    /// They do not cross (they may touch end to segment, which the distances see as 0).
+    Apart,
+    /// Each one's ends lie on opposite sides of the other's line, but an end lies within
+    /// [`TOUCH`] of the other's line: rounding decides whether they cross, so they touch.
+    Touch,
+    /// They cross at a point inside both, each one's ends more than [`TOUCH`] from the other's
+    /// line.
+    Across,
+}
+
+/// How the segments a-b and c-d meet.
+fn crossing(a: P, b: P, c: P, d: P) -> Crossing {
     let (o1, o2) = (orient(c, d, a), orient(c, d, b));
     let (o3, o4) = (orient(a, b, c), orient(a, b, d));
     if !(o1 * o2 < 0.0 && o3 * o4 < 0.0) {
-        return false;
+        return Crossing::Apart;
     }
     // orient is the distance from the line times the segment's length.
     let (cd, ab) = ((d[0] - c[0]).hypot(d[1] - c[1]), (b[0] - a[0]).hypot(b[1] - a[1]));
-    o1.abs().min(o2.abs()) > TOUCH * cd && o3.abs().min(o4.abs()) > TOUCH * ab
+    if o1.abs().min(o2.abs()) > TOUCH * cd && o3.abs().min(o4.abs()) > TOUCH * ab {
+        Crossing::Across
+    } else {
+        Crossing::Touch
+    }
+}
+
+/// +1 when a closed outline runs counter-clockwise (its inside on the left of each segment), -1
+/// when clockwise: twice its signed area's sign.
+fn orientation(points: &[P]) -> f64 {
+    let n = points.len();
+    let area: f64 = (0..n).map(|i| points[i][0] * points[(i + 1) % n][1] - points[(i + 1) % n][0] * points[i][1]).sum();
+    if area >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    }
 }
 
 /// Smallest distance between two placed polylines, and whether any of their segments cross
@@ -158,14 +189,37 @@ pub fn polyline_gap(
     pieces_gap(&pieces(a, a_closed, keep_a), &pieces(b, b_closed, keep_b))
 }
 
-/// Smallest distance between two sets of pieces, and whether any of them cross.
+/// Whether two closed polygons (each point once, either orientation; each the inside of its
+/// material) interfere by the rule every pair check uses ([`sections_interfere`]): every
+/// segment of each takes part.
+#[cfg(test)]
+pub(crate) fn closed_polygons_interfere(a: &[P], b: &[P]) -> bool {
+    let all = |_: P| true;
+    let materials = Some((orientation(a), orientation(b)));
+    let (gap, crossed, _) = pieces_gap_counted(&pieces(a, true, &all), &pieces(b, true, &all), materials);
+    sections_interfere(gap, crossed)
+}
+
+/// Smallest distance between two sets of pieces, and whether any of them cross (by more than
+/// [`TOUCH`]). No vertex test: the pieces' material sides are not known here.
 fn pieces_gap(sa: &[Piece], sb: &[Piece]) -> (f64, bool) {
-    let (gap, crossed, _) = pieces_gap_counted(sa, sb);
+    let (gap, crossed, _) = pieces_gap_counted(sa, sb, None);
     (gap, crossed)
 }
 
 /// [`pieces_gap`], and how many pairs of pieces it compared (its work beyond sorting).
-fn pieces_gap_counted(sa: &[Piece], sb: &[Piece]) -> (f64, bool, usize) {
+///
+/// With `materials` (+1 when a side's material lies left of its pieces, from -> to, -1 when
+/// right), the sections also interfere when a vertex of either lies inside the other by more
+/// than [`TOUCH`]. Two outlines that overlap without any crossing counted have boundaries that
+/// meet only where a crossing is a [`Crossing::Touch`] or where a vertex lies on the other's
+/// segment (a distance of 0); and an overlap whose boundaries meet so has a vertex of one outline
+/// strictly inside the other (an edge of one running between two such meeting points through
+/// the other's inside makes the other's boundary on that side pass through the first's inside,
+/// with a vertex there, or the two edges are the same and nothing overlaps). So the vertices
+/// are tested only on a sample whose boundaries touch: one with a `Touch` or a least gap within
+/// [`TOUCH`]. That costs nothing at ordinary backlash, where the least gap is far above it.
+fn pieces_gap_counted(sa: &[Piece], sb: &[Piece], materials: Option<(f64, f64)>) -> (f64, bool, usize) {
     // Sorted by the low end of their boxes along the axis on which they spread more, the pieces of
     // `sb` near a piece of `sa` form a short run: those before it end too early, those after it
     // start too late to be within the best gap so far.
@@ -182,6 +236,7 @@ fn pieces_gap_counted(sa: &[Piece], sb: &[Piece]) -> (f64, bool, usize) {
     let longest = sb.iter().map(|t| t.max[ax] - t.min[ax]).fold(0.0, f64::max);
     let mut best = f64::INFINITY;
     let mut crossed = false;
+    let mut touched = false;
     let mut compared = 0;
     // The first piece of `sorted_b` that does not end before the current piece of `sa` starts,
     // less the best gap; it only moves on, as the pieces of `sa` start later and the best shrinks.
@@ -201,10 +256,14 @@ fn pieces_gap_counted(sa: &[Piece], sb: &[Piece]) -> (f64, bool, usize) {
             if apart_x > best || apart_y > best {
                 continue;
             }
-            if properly_cross(s.from, s.to, t.from, t.to) {
-                crossed = true;
-                best = 0.0;
-                continue;
+            match crossing(s.from, s.to, t.from, t.to) {
+                Crossing::Across => {
+                    crossed = true;
+                    best = 0.0;
+                    continue;
+                }
+                Crossing::Touch => touched = true,
+                Crossing::Apart => {}
             }
             best = best.min(point_to_segment(s.from, t.from, t.to, best));
             best = best.min(point_to_segment(s.to, t.from, t.to, best));
@@ -212,7 +271,77 @@ fn pieces_gap_counted(sa: &[Piece], sb: &[Piece]) -> (f64, bool, usize) {
             best = best.min(point_to_segment(t.to, s.from, s.to, best));
         }
     }
+    if let (false, Some((material_a, material_b))) = (crossed, materials) {
+        if touched || best <= TOUCH {
+            let (inside_b, looked_b) = vertex_inside(sa, sb, material_b);
+            let (inside_a, looked_a) = if inside_b { (false, 0) } else { vertex_inside(sb, sa, material_a) };
+            compared += looked_a + looked_b;
+            if inside_a || inside_b {
+                crossed = true;
+                best = 0.0;
+            }
+        }
+    }
     (best, crossed, compared)
+}
+
+/// Whether an end point of `points_of`'s pieces lies inside the material of `other` (on the side
+/// `material` names of its pieces) by more than [`TOUCH`], and how many pieces it looked at.
+///
+/// A point's depth inside or outside an outline is its distance to the nearest point of the
+/// outline's boundary, its sign the side of that nearest feature: of the segments nearest to the
+/// point (several share a vertex), the one whose line lies farthest from the point gives the
+/// side. At a vertex where two segments meet, the point lies in the region where the vertex is
+/// nearest, and the farther line's side is the outline's (at a convex corner both lines may not
+/// agree; the farther one is right). Only `other`'s kept pieces are at hand, so only depths below
+/// [`REACH_MARGIN`] are judged: a segment of the other outline that comes within the margin of a
+/// point of this one is a kept piece (the keep and window rules keep every segment that can come
+/// within the margin of the other gear: a point beyond a ring's or a rack's reach line has a kept
+/// end, the farthest point of a segment being an end, and a point within a gear's reach has one,
+/// its nearest point to that gear's centre being an end for the outlines' short segments), so
+/// below the margin the nearest kept piece is the nearest piece. A vertex deeper than the margin
+/// with no shallower one and no counted crossing is not seen.
+fn vertex_inside(points_of: &[Piece], other: &[Piece], material: f64) -> (bool, usize) {
+    if other.is_empty() {
+        return (false, 0);
+    }
+    let mut sorted: Vec<&Piece> = other.iter().collect();
+    sorted.sort_unstable_by(|p, q| p.min[0].total_cmp(&q.min[0]));
+    let longest = other.iter().map(|t| t.max[0] - t.min[0]).fold(0.0, f64::max);
+    let mut looked = 0;
+    for p in points_of.iter().flat_map(|s| [s.from, s.to]) {
+        let reach = REACH_MARGIN;
+        let start = sorted.partition_point(|t| t.min[0] < p[0] - reach - longest);
+        // The nearest distance so far and the farthest line among the pieces at it.
+        let (mut nearest, mut side) = (reach, 0.0_f64);
+        for t in &sorted[start..] {
+            if t.min[0] > p[0] + nearest {
+                break;
+            }
+            looked += 1;
+            if t.min[1] > p[1] + nearest || t.max[1] < p[1] - nearest || t.max[0] < p[0] - nearest {
+                continue;
+            }
+            let (dx, dy) = (t.to[0] - t.from[0], t.to[1] - t.from[1]);
+            let len = dx.hypot(dy);
+            if len == 0.0 {
+                continue;
+            }
+            let along = (((p[0] - t.from[0]) * dx + (p[1] - t.from[1]) * dy) / (len * len)).clamp(0.0, 1.0);
+            let d = (p[0] - t.from[0] - along * dx).hypot(p[1] - t.from[1] - along * dy);
+            let off = orient(t.from, t.to, p) / len;
+            let tie = 1e-12 * d.max(1.0);
+            if d < nearest - tie {
+                (nearest, side) = (d, off);
+            } else if d <= nearest + tie && off.abs() > side.abs() {
+                side = off;
+            }
+        }
+        if nearest > TOUCH && nearest < reach && material * side > 0.0 {
+            return (true, looked);
+        }
+    }
+    (false, looked)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -288,7 +417,8 @@ fn external_gap(
         let e = 2.0 * PI / z1 * t;
         let a = side1.placed_pieces(base1 + e, [0.0, 0.0], position_angle, &near_partner);
         let b = side2.placed_pieces(base2 - e * z1 / z2, centre, position_angle + PI, &near_picked);
-        pieces_gap(&a, &b)
+        let (gap, crossed, _) = pieces_gap_counted(&a, &b, Some((side1.material, side2.material)));
+        (gap, crossed)
     })
 }
 
@@ -422,7 +552,7 @@ fn internal_gap(
         let e = 2.0 * PI / z1 * t;
         let (a, looked_a) = pinion_side.placed_pieces_counted(base1 + e, [0.0, 0.0], away, &beyond_ring_tips);
         let (b, looked_b) = ring_side.placed_pieces_counted(base2 + e * z1 / z2, centre, away, &near_pinion);
-        let (gap, crossed, compared) = pieces_gap_counted(&a, &b);
+        let (gap, crossed, compared) = pieces_gap_counted(&a, &b, Some((pinion_side.material, ring_side.material)));
         work.spend(looked_a + looked_b + a.len() + b.len() + compared);
         (gap, crossed)
     })
@@ -596,6 +726,9 @@ fn rack_gap(pinion: &GearSpec, rack: &GearSpec, pinion_rotation: f64, position_a
         })
         .collect();
     let pinion_side = rack_pinion_side(pinion, rack);
+    // The rack's outline runs clockwise (along its teeth to +x, back along its back), so its
+    // material lies right of its segments; the placement turns it without mirroring.
+    let rack_material = orientation(&rack_base);
     let near_pinion = |p: P| p[0] * p[0] + p[1] * p[1] < reach * reach;
     let beyond_line = |p: P| p[0] * n[0] + p[1] * n[1] > line;
     let base = pinion_rotation + mid_twist(pinion);
@@ -608,7 +741,8 @@ fn rack_gap(pinion: &GearSpec, rack: &GearSpec, pinion_rotation: f64, position_a
         let a = pinion_side.placed_pieces(base + e, [0.0, 0.0], position_angle, &beyond_line);
         // The outline repeats its first point last: open, it is closed.
         let b = pieces(&placed, false, &near_pinion);
-        pieces_gap(&a, &b)
+        let (gap, crossed, _) = pieces_gap_counted(&a, &b, Some((pinion_side.material, rack_material)));
+        (gap, crossed)
     })
 }
 
@@ -631,7 +765,10 @@ fn rack_pinion_side(pinion: &GearSpec, rack: &GearSpec) -> Side {
     let out: Vec<bool> = points.iter().map(|p| limit <= 0.0 || p[0] * p[0] + p[1] * p[1] >= limit * limit).collect();
     let far = (0..n).map(|j| out[j] || out[(j + 1) % n]).collect();
     let window = line_window(&points, teeth, line);
-    Side { points, far, teeth, window }
+    {
+        let material = orientation(&points);
+        Side { points, far, teeth, window, material }
+    }
 }
 
 /// The window of a pinion's `points` (as for [`tooth_window`]) outside which no point lies beyond
@@ -653,7 +790,9 @@ fn internal_reaches(pinion: &GearSpec, ring: &GearSpec) -> (f64, f64) {
 fn internal_sides(pinion: &GearSpec, ring: &GearSpec, centre_distance: f64) -> (Side, Side) {
     let (reach, inside) = internal_reaches(pinion, ring);
     let pinion_side = Side::beyond(gear_outline(pinion), pinion.teeth, centre_distance, inside);
-    let ring_side = Side::new(gear_outline(ring), ring.teeth, centre_distance, reach);
+    let mut ring_side = Side::new(gear_outline(ring), ring.teeth, centre_distance, reach);
+    // A ring's material lies outside its outline, the boundary of its hole.
+    ring_side.material = -ring_side.material;
     (pinion_side, ring_side)
 }
 
@@ -667,6 +806,9 @@ struct Side {
     teeth: usize,
     /// `None`: every tooth takes part on every sample.
     window: Option<Window>,
+    /// +1 when the gear's material lies left of its outline's segments (a gear: inside its
+    /// outline, which runs counter-clockwise), -1 when right (a ring: outside its virtual gear's).
+    material: f64,
 }
 
 /// The teeth that can take part, as angles in the gear's own frame.
@@ -693,7 +835,10 @@ impl Side {
         let out: Vec<bool> = points.iter().map(|p| limit <= 0.0 || p[0] * p[0] + p[1] * p[1] >= limit * limit).collect();
         let far = (0..n).map(|j| out[j] || out[(j + 1) % n]).collect();
         let window = tooth_window(&points, teeth, centre_distance, reach);
-        Side { points, far, teeth, window }
+        {
+        let material = orientation(&points);
+        Side { points, far, teeth, window, material }
+    }
     }
 
     /// `outline` of a pinion with `teeth` teeth whose points take part only beyond `inside` of a
@@ -708,7 +853,10 @@ impl Side {
         let out: Vec<bool> = points.iter().map(|p| limit <= 0.0 || p[0] * p[0] + p[1] * p[1] >= limit * limit).collect();
         let far = (0..n).map(|j| out[j] || out[(j + 1) % n]).collect();
         let window = beyond_window(&points, teeth, centre_distance, inside);
-        Side { points, far, teeth, window }
+        {
+        let material = orientation(&points);
+        Side { points, far, teeth, window, material }
+    }
     }
 
     /// The ranges of segment indices that can take part when the other gear's centre lies in
@@ -958,6 +1106,34 @@ mod tests {
     /// The smallest distance between two closed polygons and whether they cross, every segment of
     /// one against every segment of the other: nothing sorted, pruned or shared with the fast path.
     /// Only segments with an end point that `keep_a` / `keep_b` accepts take part, as there.
+    /// Whether one of `vertices` lies in the material of the closed `polygon` (its inside, or its
+    /// outside with `material_inside` false) by more than [`TOUCH`]: the polygon's crossing
+    /// number for a ray to +x, and the distance to every one of its segments. The reference's own
+    /// form of the vertex half of the touching rule, on the whole outline, not the kept pieces.
+    fn reference_vertex_in_material(vertices: &[P], polygon: &[P], material_inside: bool) -> bool {
+        let n = polygon.len();
+        vertices.iter().any(|&p| {
+            let mut inside = false;
+            let mut depth = f64::INFINITY;
+            for i in 0..n {
+                let (a, b) = (polygon[i], polygon[(i + 1) % n]);
+                if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) {
+                    inside = !inside;
+                }
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len2 = dx * dx + dy * dy;
+                let t = if len2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                depth = depth.min((p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy));
+            }
+            inside == material_inside && depth > TOUCH
+        })
+    }
+
+    /// The end points of segments.
+    fn ends(segments: &[(P, P)]) -> Vec<P> {
+        segments.iter().flat_map(|&(p, q)| [p, q]).collect()
+    }
+
     fn reference_gap(a: &[P], b: &[P], keep_a: &dyn Fn(P) -> bool, keep_b: &dyn Fn(P) -> bool) -> (f64, bool) {
         let segments = |pts: &[P], keep: &dyn Fn(P) -> bool| -> Vec<(P, P)> {
             let n = pts.len();
@@ -970,18 +1146,31 @@ mod tests {
             (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
         };
         let side = |o: P, p: P, q: P| (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+        let length = |p: P, q: P| (q[0] - p[0]).hypot(q[1] - p[1]);
         let (sa, sb) = (segments(a, keep_a), segments(b, keep_b));
-        let (mut best, mut crossed) = (f64::INFINITY, false);
+        let (mut best, mut crossed, mut touched) = (f64::INFINITY, false, false);
         for &(p, q) in &sa {
             for &(u, v) in &sb {
                 if side(u, v, p) * side(u, v, q) < 0.0 && side(p, q, u) * side(p, q, v) < 0.0 {
-                    crossed = true;
-                    best = 0.0;
-                } else {
-                    let d = to_segment(p, (u, v)).min(to_segment(q, (u, v))).min(to_segment(u, (p, q))).min(to_segment(v, (p, q)));
-                    best = best.min(d);
+                    // Across only with every end more than TOUCH from the other's line.
+                    let off_uv = side(u, v, p).abs().min(side(u, v, q).abs()) / length(u, v);
+                    let off_pq = side(p, q, u).abs().min(side(p, q, v).abs()) / length(p, q);
+                    if off_uv > TOUCH && off_pq > TOUCH {
+                        crossed = true;
+                        best = 0.0;
+                        continue;
+                    }
+                    touched = true;
                 }
+                let d = to_segment(p, (u, v)).min(to_segment(q, (u, v))).min(to_segment(u, (p, q))).min(to_segment(v, (p, q)));
+                best = best.min(d);
             }
+        }
+        // Where the boundaries touch, a vertex of either inside the other's material (both
+        // outlines here are the insides of their material) is an overlap.
+        if !crossed && (touched || best <= TOUCH) && (reference_vertex_in_material(&ends(&sa), b, true) || reference_vertex_in_material(&ends(&sb), a, true)) {
+            crossed = true;
+            best = 0.0;
         }
         (best, crossed)
     }
@@ -1380,13 +1569,19 @@ mod tests {
             let u = cross(sub(c, a), r) / den;
             t > 0.0 && t < 1.0 && u > 0.0 && u < 1.0
         };
-        // The gap of two segments: 0 and true when they cross.
+        // How far a point lies from the line through a and b.
+        let off_line = |p: P, a: P, b: P| cross(sub(b, a), sub(p, a)).abs() / length(sub(b, a));
+        // Set when two segments meet with an end within TOUCH of the other's line: they touch.
+        let touched = std::cell::Cell::new(false);
+        // The gap of two segments: 0 and true when they cross by more than TOUCH.
         let pair = |(a, b): (P, P), (c, d): (P, P)| -> (f64, bool) {
             if meet(a, b, c, d) {
-                (0.0, true)
-            } else {
-                (distance(a, c, d).min(distance(b, c, d)).min(distance(c, a, b)).min(distance(d, a, b)), false)
+                if off_line(a, c, d).min(off_line(b, c, d)) > TOUCH && off_line(c, a, b).min(off_line(d, a, b)) > TOUCH {
+                    return (0.0, true);
+                }
+                touched.set(true);
             }
+            (distance(a, c, d).min(distance(b, c, d)).min(distance(c, a, b)).min(distance(d, a, b)), false)
         };
         let all_pairs = |s1: &[(P, P)], s2: &[(P, P)]| {
             let (mut best, mut crossed) = (f64::INFINITY, false);
@@ -1444,10 +1639,20 @@ mod tests {
                 })
                 .collect();
             let (s1, s2) = (segments(&p1, &pinion_keeps), segments(&p2, &ring_keeps));
-            let (best, crossed) = match search {
+            touched.set(false);
+            let (mut best, mut crossed) = match search {
                 Search::AllPairs => all_pairs(&s1, &s2),
                 Search::Grid => by_grid(&s1, &s2),
             };
+            // Where the boundaries touch, a vertex inside the other's material is an overlap: the
+            // pinion's material is inside its outline, the ring's outside its virtual outline.
+            if !crossed
+                && (touched.get() || best <= TOUCH)
+                && (reference_vertex_in_material(&ends(&s1), &p2, false) || reference_vertex_in_material(&ends(&s2), &p1, true))
+            {
+                crossed = true;
+                best = 0.0;
+            }
             result.min_gap = result.min_gap.min(best);
             result.max_gap = result.max_gap.max(best);
             result.overlap |= crossed;
@@ -2160,6 +2365,34 @@ mod tests {
     // One test per check and backlash, so that they run in parallel; each check meets a collision
     // and clear pairs over its two backlashes.
     #[test]
+    fn the_refined_external_check_finds_collisions_between_samples() {
+        // Pairs near z35 + z8 at 25 degrees whose 48 regular samples are clear while a reference
+        // at every 1/1440 of a pitch collides (found by a search over z28..44 with z7..9, backlash
+        // 0.02..0.05, pressure angle 20 and 25): only the refinement finds them, so this fails
+        // with it disabled.
+        let pair = |alpha: f64, z1, z2, shift2, b| {
+            let p = GearSpec { pressure_angle_deg: alpha, ..backlash(&with_fillet(&spur(z1, ShiftMode::None), true), b) };
+            let q = GearSpec { teeth: z2, shift: shift2, ..p.clone() };
+            (p, q)
+        };
+        for (p, q) in [
+            pair(20.0, 30, 8, ShiftMode::Manual(0.2), 0.035),
+            pair(25.0, 35, 8, ShiftMode::None, 0.03),
+            pair(25.0, 43, 8, ShiftMode::None, 0.035),
+        ] {
+            let what = format!("pa{} z{} + z{} {:?} backlash {}", p.pressure_angle_deg, p.teeth, q.teeth, q.shift, p.print.backlash);
+            assert_eq!((p.validate(), q.validate()), (Ok(()), Ok(())), "{what}");
+            let a_w = parallel_geometry(&p, &q).centre_distance;
+            let phi = external_phase(&p, &q, 0.0, 0.0);
+            let regular = external_mesh_gap(&p, &q, a_w, 0.0, phi, 0.0, MESH_SAMPLES);
+            assert!(!sections_interfere(regular.min_gap, regular.overlap), "{what}: {regular:?}");
+            let dense = reference_mesh_gap(&p, &q, a_w, 0.0, phi, 0.0, FINE_PER_PITCH);
+            assert!(sections_interfere(dense.min_gap, dense.overlap), "{what}: {dense:?}");
+            assert!(external_interferes(&p, &q, a_w, 0.0, phi, 0.0, MESH_SAMPLES), "{what}");
+        }
+    }
+
+    #[test]
     fn the_refined_checks_match_a_dense_reference_at_low_backlash_external_0_02() {
         let (colliding, clear) = dense_verdicts_agree(0, 0.02);
         assert!(colliding >= 1 && clear >= 1, "{colliding} colliding, {clear} clear");
@@ -2188,6 +2421,103 @@ mod tests {
         let (c1, k1) = dense_verdicts_agree(2, 0.02);
         let (c2, k2) = dense_verdicts_agree(2, 0.005);
         assert!(c1 + c2 >= 1 && k1 + k2 >= 2, "{} colliding, {} clear", c1 + c2, k1 + k2);
+    }
+
+    /// The unit square, counter-clockwise.
+    fn unit_square() -> Vec<P> {
+        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+    }
+
+    #[test]
+    fn the_touching_rule_matches_the_references_without_backlash() {
+        // At backlash 0 the flanks touch on every sample, so the vertex half of the rule runs on
+        // every one, in the fast path and in each reference (its own crossing tolerance and its
+        // own point-in-polygon on the whole outlines). The verdicts and the gaps below the margin
+        // agree; clear and colliding pairs both.
+        let samples = 12;
+        let none = |s: GearSpec| backlash(&s, 0.0);
+        let (mut colliding, mut clear) = (0, 0);
+        let mut count = |interferes: bool| {
+            colliding += usize::from(interferes);
+            clear += usize::from(!interferes);
+        };
+        for (p, q) in [
+            (none(spur(20, ShiftMode::None)), none(spur(40, ShiftMode::None))),
+            (none(helical(12, Hand::Right, ShiftMode::Auto, 10.0)), none(helical(30, Hand::Left, ShiftMode::Auto, 10.0))),
+            (none(spur(8, ShiftMode::None)), none(spur(40, ShiftMode::None))),
+        ] {
+            let a_w = parallel_geometry(&p, &q).centre_distance;
+            let phi = external_phase(&p, &q, 0.0, 0.0);
+            let (new, old) = (external_mesh_gap(&p, &q, a_w, 0.0, phi, 0.0, samples), reference_mesh_gap(&p, &q, a_w, 0.0, phi, 0.0, samples));
+            assert_eq!(new.overlap, old.overlap, "z{} + z{}: {new:?} != {old:?}", p.teeth, q.teeth);
+            assert!(gaps_agree(new.min_gap, old.min_gap), "z{} + z{}: {new:?} != {old:?}", p.teeth, q.teeth);
+            count(new.overlap);
+        }
+        let at_14_5 = |s: GearSpec| GearSpec { pressure_angle_deg: 14.5, ..s };
+        for p in [none(spur(20, ShiftMode::None)), none(at_14_5(spur(20, ShiftMode::None))), none(GearSpec { pressure_angle_deg: 25.0, ..spur(19, ShiftMode::None) })] {
+            let rack = rack_for(&p, 20);
+            let shift = crate::rack_pair::rack_shift(&p, 0.0, 0.0);
+            let (new, old) = (rack_mesh_gap(&p, &rack, 0.0, 0.0, shift, samples), reference_rack_gap(&p, &rack, 0.0, 0.0, shift, samples));
+            assert_eq!(new.overlap, old.overlap, "rack z{}: {new:?} != {old:?}", p.teeth);
+            assert!(gaps_agree(new.min_gap, old.min_gap), "rack z{}: {new:?} != {old:?}", p.teeth);
+            count(new.overlap);
+        }
+        for (p, z2) in [(none(with_fillet(&spur(20, ShiftMode::None), true)), 60), (none(spur(12, ShiftMode::Auto)), 30)] {
+            let ring = backlash(&ring_for(&p, z2), 0.0);
+            let (a, phi) = internal_placement(&p, &ring, 0.0, 0.0);
+            let new = internal_mesh_gap(&p, &ring, a, 0.0, phi, 0.0, samples);
+            let old = reference_internal_gap(&p, &ring, a, 0.0, phi, 0.0, samples, Search::Grid);
+            assert_eq!(new.overlap, old.overlap, "z{} in z{z2}: {new:?} != {old:?}", p.teeth);
+            assert!(gaps_agree(new.min_gap, old.min_gap), "z{} in z{z2}: {new:?} != {old:?}", p.teeth);
+            count(new.overlap);
+        }
+        assert!(colliding >= 1 && clear >= 3, "{colliding} colliding, {clear} clear");
+    }
+
+    #[test]
+    fn overlaps_whose_crossings_lie_at_vertices_are_found() {
+        // A triangle whose edge runs exactly through two corners of the square, (1, 0) and
+        // (0, 1), and which covers the half of the square with its corner (0, 0): overlap 0.5,
+        // and every point where the boundaries meet is a vertex.
+        let triangle = vec![[1.0, 0.0], [0.0, 1.0], [-1.0, -1.0]];
+        assert!(closed_polygons_interfere(&unit_square(), &triangle));
+        assert!(closed_polygons_interfere(&triangle, &unit_square()));
+        // The same moved 1e-10 off the corners: its edges cross the square's within TOUCH of them.
+        let off: Vec<P> = triangle.iter().map(|p| [p[0] + 1e-10, p[1] + 1e-10]).collect();
+        assert!(closed_polygons_interfere(&unit_square(), &off));
+        // A shallow tip 1e-6 deep: its flanks rise at 1e-3, so they cross the square's bottom at
+        // x = 0.5 -+ 0.001, and the square's bottom has vertices 5e-7 either side of each crossing
+        // (within 5e-10 of the flank's line, inside TOUCH): no crossing counts, the tip is inside.
+        let c = 1e-3;
+        let mut square = vec![[0.0, 0.0]];
+        for x in [0.5 - c - 5e-7, 0.5 - c + 5e-7, 0.5 + c - 5e-7, 0.5 + c + 5e-7] {
+            square.push([x, 0.0]);
+        }
+        square.extend([[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        let y0 = 1e-6 - 1e-3;
+        let tip = vec![[0.5, 1e-6], [-0.5, y0], [0.5, -1.0], [1.5, y0]];
+        assert!(closed_polygons_interfere(&square, &tip));
+        assert!(closed_polygons_interfere(&tip, &square));
+    }
+
+    #[test]
+    fn touching_polygons_do_not_interfere() {
+        // Collinear overlapping edges: a square beside the unit square, sharing part of its side.
+        let beside = vec![[1.0, 0.5], [2.0, 0.5], [2.0, 1.5], [1.0, 1.5]];
+        assert!(!closed_polygons_interfere(&unit_square(), &beside));
+        // A vertex on an edge: a triangle standing on the square's top with its apex.
+        let standing = vec![[0.5, 1.0], [1.0, 2.0], [0.0, 2.0]];
+        assert!(!closed_polygons_interfere(&unit_square(), &standing));
+        // A corner on a corner, and a hair apart.
+        let corner = vec![[1.0, 1.0], [2.0, 1.0], [2.0, 2.0], [1.0, 2.0]];
+        assert!(!closed_polygons_interfere(&unit_square(), &corner));
+        let apart: Vec<P> = beside.iter().map(|p| [p[0] + 1e-12, p[1]]).collect();
+        assert!(!closed_polygons_interfere(&unit_square(), &apart));
+        // A hair across (within TOUCH) touches; a little more than TOUCH interferes.
+        let hair: Vec<P> = beside.iter().map(|p| [p[0] - 5e-10, p[1]]).collect();
+        assert!(!closed_polygons_interfere(&unit_square(), &hair));
+        let across: Vec<P> = beside.iter().map(|p| [p[0] - 1e-8, p[1]]).collect();
+        assert!(closed_polygons_interfere(&unit_square(), &across));
     }
 
     #[test]

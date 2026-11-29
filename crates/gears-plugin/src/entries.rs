@@ -173,8 +173,8 @@ pub(crate) fn dims_reply(dims: &CylDims) -> Value {
 pub(crate) fn warnings_reply(spec: &GearSpec, dims: &CylDims, notes: Vec<Value>) -> Vec<Value> {
     let mut reply: Vec<Value> = warnings(spec, dims).into_iter().map(|w| json!({"code": w.code, "message": w.message})).collect();
     let fit = ring_spline_tolerance(spec.module);
-    let least = gear_math::dims::least_ring_backlash(spec.module);
-    if spec.gear_type == GearType::Ring && spec.print.backlash < least {
+    if spec.gear_type == GearType::Ring && !gear_math::dims::ring_backlash_suffices(spec.module, spec.print.backlash) {
+        let least = gear_math::dims::stated_least_ring_backlash(spec.module);
         // to 0.0001 mm, without trailing zeros
         let mm = |v: f64| format!("{v:.4}").trim_end_matches('0').trim_end_matches('.').to_string();
         let message = format!(
@@ -627,6 +627,26 @@ pub(crate) mod tests {
         execute(&mut host, "create", &ring(json!({}))).unwrap();
         let reply = execute(&mut host, "create", &ring(json!({"gear_id": "g1", "backlash": 0.005}))).unwrap();
         assert_eq!(reply["warnings"][0]["code"], "ring_fit");
+    }
+
+    /// The least backlash the `ring_fit` warning names is enough: entering it raises no warning,
+    /// at every module from 0.3 to 20, and the ring check accepts it as enough.
+    #[test]
+    fn the_least_backlash_a_ring_warning_names_does_not_warn() {
+        for tenths in 3..=200 {
+            let module = tenths as f64 / 10.0;
+            let ring = |backlash: f64| {
+                json!({"type": "ring", "form": "straight", "teeth": 60, "module": module, "ring_rim": module.max(5.0), "backlash": backlash})
+            };
+            let w = execute(&mut FakeHost::default(), "create", &ring(0.0)).unwrap()["warnings"].clone();
+            let message = w.as_array().unwrap().iter().find(|w| w["code"] == "ring_fit").unwrap_or_else(|| panic!("module {module}: {w}"))["message"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let figure: f64 = message.rsplit("at least ").next().unwrap().trim_end_matches(" mm").parse().unwrap_or_else(|_| panic!("{message}"));
+            let w = execute(&mut FakeHost::default(), "create", &ring(figure)).unwrap()["warnings"].clone();
+            assert!(w.as_array().unwrap().iter().all(|w| w["code"] != "ring_fit"), "module {module}: {figure} warns: {w}");
+        }
     }
 
     /// `list` gives a rack where it stands (its frame's z is its width direction, as a gear's

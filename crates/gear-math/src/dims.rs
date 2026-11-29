@@ -81,10 +81,30 @@ pub fn ring_flank_fit(module: f64) -> f64 {
 }
 
 /// The least backlash of a ring pair, mm: four times the ring's flank fit, so that the built
-/// ring, slightly fuller than its exact outline, cannot bind its pinion. `check_internal` refuses
-/// less, and `create` warns `ring_fit` of a ring with less.
+/// ring, slightly fuller than its exact outline, cannot bind its pinion. Exact, as calculated
+/// (module 3: 0.018000000000000002); [`ring_backlash_suffices`] judges a backlash against it and
+/// [`stated_least_ring_backlash`] is the figure to tell the user.
 pub fn least_ring_backlash(module: f64) -> f64 {
     4.0 * ring_flank_fit(module)
+}
+
+/// How far below [`least_ring_backlash`] a backlash may lie and still count as that least, mm:
+/// float noise in the calculation, far below anything a user enters.
+pub const BACKLASH_TOLERANCE: f64 = 1e-12;
+
+/// Whether `backlash` is enough for a ring pair of `module`: at least the least, to within
+/// [`BACKLASH_TOLERANCE`]. `check_internal` refuses a pair with less, and `create` warns
+/// `ring_fit` of a ring with less: one rule for both.
+pub fn ring_backlash_suffices(module: f64, backlash: f64) -> bool {
+    backlash >= least_ring_backlash(module) - BACKLASH_TOLERANCE
+}
+
+/// The least backlash as it is stated to the user: rounded up to 0.001 mm, so that entering the
+/// figure stated is always enough (module 1.7 needs 0.0102 mm: "0.011"; module 3, 0.018 plus
+/// float noise: "0.018"). Formatted with three decimals it is exact.
+pub fn stated_least_ring_backlash(module: f64) -> f64 {
+    // Less the tolerance first, so that float noise above a whole thousandth does not round up.
+    ((least_ring_backlash(module) - BACKLASH_TOLERANCE) * 1000.0).ceil() / 1000.0
 }
 
 /// The outside radius of a ring gear: its root circle plus the rim.
