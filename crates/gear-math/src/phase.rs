@@ -85,9 +85,75 @@ mod tests {
         (angle + period / 2.0).rem_euclid(period) - period / 2.0
     }
 
+    /// How far the builder turns `spec`'s section at its mid-plane from its lower face, stated
+    /// from the builder's geometry and not from `mid_twist`: the lower face has tooth 0 on +x; a
+    /// helical section at height h is turned by h tan(beta) / pitch_r, counter-clockwise for a
+    /// right hand; the mid-plane of a helical gear is at half its width, of a herringbone or
+    /// double helical gear at the top of its lower row.
+    fn builder_mid_rotation(spec: &GearSpec) -> f64 {
+        let beta = spec.helix_angle_deg.to_radians();
+        let pitch_r = spec.teeth as f64 * spec.module / (2.0 * beta.cos());
+        let height = match spec.gear_type {
+            GearType::Spur => return 0.0,
+            GearType::Helical | GearType::Herringbone => spec.face_width / 2.0,
+            GearType::DoubleHelical => (spec.face_width - spec.groove_width) / 2.0,
+        };
+        let turn = height * beta.tan() / pitch_r;
+        match spec.hand {
+            Hand::Right => turn,
+            Hand::Left => -turn,
+        }
+    }
+
+    /// The directions of the tooth centres of `spec`'s real outline turned by `rotation`: the
+    /// angular midpoints of its tip arcs (the runs of outline points on the tip circle).
+    fn tooth_centres(spec: &GearSpec, rotation: f64) -> Vec<f64> {
+        let tip_r = crate::dims::cyl_dims(spec).tip_r;
+        let points = crate::mesh_check::gear_outline(spec).points;
+        let on_tip: Vec<bool> = points.iter().map(|p| (p[0].hypot(p[1]) - tip_r).abs() < 1e-9 * tip_r).collect();
+        let angle = |i: usize| points[i][1].atan2(points[i][0]);
+        let mut centres = Vec::new();
+        let mut i = 0;
+        while i < points.len() {
+            if !on_tip[i] {
+                i += 1;
+                continue;
+            }
+            let first = i;
+            while i + 1 < points.len() && on_tip[i + 1] {
+                i += 1;
+            }
+            // A tip arc has many points: two points alone would be a flank touching the circle.
+            assert!(i > first + 2, "z{}: a tip run of {} points", spec.teeth, i - first + 1);
+            let sweep = centred(angle(i) - angle(first), 2.0 * PI);
+            centres.push(angle(first) + sweep / 2.0 + rotation);
+            i += 1;
+        }
+        assert_eq!(centres.len(), spec.teeth as usize, "tip arcs of z{}", spec.teeth);
+        centres
+    }
+
+    /// The directions of the space centres: midway between neighbouring tooth centres.
+    fn space_centres(teeth: &[f64]) -> Vec<f64> {
+        (0..teeth.len())
+            .map(|k| {
+                let (a, b) = (teeth[k], teeth[(k + 1) % teeth.len()]);
+                a + centred(b - a, 2.0 * PI) / 2.0
+            })
+            .collect()
+    }
+
+    /// How far the nearest of `angles` is from `target`, signed, in (-pi, pi].
+    fn nearest(angles: &[f64], target: f64) -> f64 {
+        angles
+            .iter()
+            .map(|a| centred(a - target, 2.0 * PI))
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+            .unwrap()
+    }
+
     #[test]
     fn a_partner_space_faces_a_picked_tooth_at_the_mid_plane() {
-        use std::f64::consts::PI;
         let with = |gear_type: GearType, hand: Hand, teeth: u32, width: f64| {
             let base = helical(teeth, hand, ShiftMode::None, width);
             GearSpec { gear_type, groove_width: 3.0, ..base }
@@ -104,23 +170,26 @@ mod tests {
             for (z1, z2) in [(20, 40), (12, 31), (17, 23), (31, 12)] {
                 let picked = with(family.clone(), Hand::Right, z1, w1);
                 let partner = with(family.clone(), Hand::Left, z2, w2);
-                let (p1, p2) = (2.0 * PI / z1 as f64, 2.0 * PI / z2 as f64);
+                let ratio = z1 as f64 / z2 as f64;
                 for psi_deg in [0.0_f64, 3.3, 11.0, 47.0, -130.0] {
                     for theta_deg in [0.0_f64, 30.0, 37.0, 181.0, -75.0] {
                         let (psi, theta) = (psi_deg.to_radians(), theta_deg.to_radians());
                         let phi = external_phase(&picked, &partner, psi, theta);
-                        // At the mid-plane the picked gear's teeth lie at psi + its twist + k p1 (tooth
-                        // 0 on +X at the lower face, counter-clockwise positive). Turn the pair back
-                        // until one of them points at theta; the partner turns the other way by z1/z2.
-                        let u = centred(psi + mid_twist(&picked) - theta, p1);
-                        let partner_mid = phi + mid_twist(&partner) + u * z1 as f64 / z2 as f64;
-                        // The partner's spaces lie half a pitch past its teeth; one must face theta + pi.
-                        let off = centred(theta + PI - (partner_mid + p2 / 2.0), p2);
-                        assert!(
-                            off.abs() < 1e-9,
-                            "{family:?} z{z1} w{w1} + z{z2} w{w2}, psi {psi_deg}, theta {theta_deg}: off by {} deg",
-                            off.to_degrees()
-                        );
+                        // The sections at the shared mid-plane, from the outlines themselves.
+                        let teeth = tooth_centres(&picked, psi + builder_mid_rotation(&picked));
+                        let spaces = space_centres(&tooth_centres(&partner, phi + builder_mid_rotation(&partner)));
+                        let what = format!("{family:?} z{z1} w{w1} + z{z2} w{w2}, psi {psi_deg}, theta {theta_deg}");
+                        // Turn the pair until a picked tooth centre lies on the line of centres
+                        // (at theta from the picked centre); the partner turns the other way by
+                        // z1 / z2, and a space centre must then face it (at theta + pi from the
+                        // partner's centre).
+                        let u = -nearest(&teeth, theta);
+                        let off = nearest(&spaces.iter().map(|s| s - u * ratio).collect::<Vec<_>>(), theta + PI);
+                        assert!(off.abs() < 1e-9, "{what}: a space is off the line by {} deg", off.to_degrees());
+                        // And the other way round: a space on the line brings a tooth onto it.
+                        let v = -nearest(&spaces, theta + PI);
+                        let off = nearest(&teeth.iter().map(|t| t - v / ratio).collect::<Vec<_>>(), theta);
+                        assert!(off.abs() < 1e-9, "{what}: a tooth is off the line by {} deg", off.to_degrees());
                     }
                 }
             }

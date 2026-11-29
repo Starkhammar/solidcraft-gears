@@ -58,6 +58,11 @@ fn helix(spec: &GearSpec) -> f64 {
 }
 
 /// The pair's geometry, without checking that the two can mesh (both share m_t and alpha_t).
+///
+/// When no working pressure angle up to 85 degrees closes the flanks without play (profile shifts
+/// too large or too negative), there is no zero-backlash distance: `working_pressure_angle`,
+/// `centre_distance`, `contact_ratio` and `tip_clearance` are then NaN. Callers that place or build
+/// a pair go through [`check_external`], which refuses such a pair.
 pub fn parallel_geometry(picked: &GearSpec, partner: &GearSpec) -> ParallelPair {
     let d1 = cyl_dims(picked);
     let d2 = cyl_dims(partner);
@@ -189,10 +194,15 @@ fn collision_refusal<T>(picked: &GearSpec, partner: &GearSpec) -> Result<T, Spec
             picked.teeth, partner.teeth
         ),
         (one, _) => {
-            let z = if one { picked.teeth } else { partner.teeth };
+            // With one tooth count for both, the count would not say which gear is meant.
+            let gear = match (picked.teeth == partner.teeth, one) {
+                (true, true) => "the picked gear".to_string(),
+                (true, false) => "the partner".to_string(),
+                (false, _) => format!("the {}-tooth gear", if one { picked.teeth } else { partner.teeth }),
+            };
             format!(
-                "{plain}: the {z}-tooth gear has too little profile shift and is undercut; \
-                 use automatic profile shift on the {z}-tooth gear"
+                "{plain}: {gear} has too little profile shift and is undercut; \
+                 use automatic profile shift on {gear}"
             )
         }
     };
@@ -386,6 +396,17 @@ mod tests {
     }
 
     #[test]
+    fn shifts_too_large_for_a_tight_mesh_are_refused() {
+        // Unvalidated: no working pressure angle up to 85 degrees closes the flanks of these.
+        let fat = spur(4, ShiftMode::Manual(60.0));
+        assert!(parallel_geometry(&fat, &fat).working_pressure_angle.is_nan());
+        let e = check_external(&fat, &fat).unwrap_err();
+        assert_eq!(e.field, "profile_shift");
+        assert_eq!(e.reason, "these profile shifts are too large to mesh without play: use less shift");
+        assert!(!e.reason.contains("NaN"), "{}", e.reason);
+    }
+
+    #[test]
     fn shifts_at_the_tight_mesh_limit_still_have_a_geometry() {
         // inv(alpha_t) + 2 tan(alpha_n) (x1 + x2) / (z1 + z2) = 0 at x = -inv(20 deg) 40 / (4 tan 20 deg) each.
         let alpha = 20.0_f64.to_radians();
@@ -508,6 +529,25 @@ mod tests {
             e.reason,
             "the teeth of this pair would collide: both gears (7 and 10 teeth) have too little profile shift and are \
              undercut; use automatic profile shift on both"
+        );
+    }
+
+    #[test]
+    fn an_undercut_gear_of_a_pair_with_one_tooth_count_is_named_by_its_role() {
+        let (undercut, shifted) = (spur(7, ShiftMode::None), spur(7, ShiftMode::Auto));
+        let e = collision_refusal::<()>(&undercut, &shifted).unwrap_err();
+        assert_eq!(e.field, "teeth");
+        assert_eq!(
+            e.reason,
+            "the teeth of this pair would collide: the picked gear has too little profile shift and is undercut; \
+             use automatic profile shift on the picked gear"
+        );
+        let e = collision_refusal::<()>(&shifted, &undercut).unwrap_err();
+        assert_eq!(e.field, "teeth");
+        assert_eq!(
+            e.reason,
+            "the teeth of this pair would collide: the partner has too little profile shift and is undercut; \
+             use automatic profile shift on the partner"
         );
     }
 

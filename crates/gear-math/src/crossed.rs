@@ -67,14 +67,15 @@ pub fn check_crossed(picked: &GearSpec, partner: &GearSpec) -> Result<CrossedPai
         return refuse("pressure_angle", "a crossed helical partner needs the picked gear's pressure angle");
     }
     let x1 = cyl_dims(picked).x;
-    if x1 != 0.0 {
+    // As the undercut rule: a shift of rounding size is none.
+    if x1.abs() > 1e-9 {
         return refuse(
             "gear",
             format!("crossed helical gears are built without profile shift, and the picked gear has a shift of {x1:.3}"),
         );
     }
     let x2 = cyl_dims(partner).x;
-    if x2 != 0.0 {
+    if x2.abs() > 1e-9 {
         return refuse(
             "profile_shift",
             format!("crossed helical gears are built without profile shift, and the partner has a shift of {x2:.3}"),
@@ -126,10 +127,9 @@ pub fn crossed_partner(picked: &GearSpec, req: &PartnerRequest, helix_angle_deg:
     partner.validate()?;
     let alpha_t = cyl_dims(&partner).alpha_t;
     let beta = helix_angle_deg.to_radians();
-    let undercut = |teeth: u32| undercut_free_shift(partner.addendum, teeth, alpha_t, beta) > 1e-9;
-    if undercut(req.teeth) {
-        // The undercut-free shift falls as the teeth grow: the first count without it.
-        let least = (req.teeth + 1..).find(|&z| !undercut(z)).unwrap_or(u32::MAX);
+    if undercut_free_shift(partner.addendum, req.teeth, alpha_t, beta) > 1e-9 {
+        // The undercut-free shift addendum - z sin^2(alpha_t) / (2 cos beta) is 0 at this count.
+        let least = (2.0 * partner.addendum * beta.cos() / alpha_t.sin().powi(2)).ceil().max(4.0) as u32;
         return refuse(
             "teeth",
             format!(
@@ -229,6 +229,15 @@ mod tests {
         assert!(!partner.print.root_fillet);
         let req = PartnerRequest { face_width: Some(12.0), ..request(15, centre) };
         assert_eq!(crossed_partner(&picked, &req, 25.0, Hand::Left).unwrap().face_width, 12.0);
+    }
+
+    #[test]
+    fn a_profile_shift_of_rounding_size_counts_as_none() {
+        let picked = helical(20, 20.0, Hand::Right, ShiftMode::Manual(1e-12));
+        let partner = helical(15, 25.0, Hand::Right, ShiftMode::Manual(1e-12));
+        assert!(check_crossed(&picked, &partner).is_ok(), "{:?}", check_crossed(&picked, &partner));
+        let partner = helical(15, 25.0, Hand::Right, ShiftMode::Manual(-1e-12));
+        assert!(check_crossed(&picked, &partner).is_ok(), "{:?}", check_crossed(&picked, &partner));
     }
 
     #[test]
