@@ -1,0 +1,52 @@
+{
+  "description": "rack-pair.sc: the pinion of a rack pair may change its face width while it keeps at least 1 mm of axial overlap with its rack (here 10 mm: g1 z 0..12, the rack z 0..10); the rack check (check_rack, the pinion first) is re-run for the new width and passes. g1 rebuilt 12 wide where it stands: volume 12 x 1221.6615 = 14659.938, plus the rack's 10 x 618.5499 = 6185.499, so 20845.437; g1's bbox its tip circle (radius 22) round the origin, z 0..12.",
+  "entry": "create",
+  "params": {
+    "gear_id": "g1",
+    "type": "spur",
+    "face_width": 12,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "rack-pair.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g1",
+        "warnings": []
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 20845.437
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear",
+          "center_of_mass": [
+            0,
+            0,
+            6
+          ],
+          "bbox": {
+            "min": [
+              -22,
+              -22,
+              0
+            ],
+            "max": [
+              22,
+              22,
+              12
+            ]
+          }
+        },
+        {
+          "name": "g2 Gear"
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

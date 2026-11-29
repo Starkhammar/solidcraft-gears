@@ -1,0 +1,57 @@
+{
+  "description": "rack-pair.sc (g1 spur z20 at the origin; its rack g2, z10, height 12, from (20, -31.415927) along +y, linked): a rack may change its tooth count while its pinion stays over it. The pinion's foot on the rack, (g1's origin - g2's) . g2's x = 31.415927 = 5 p; with 12 teeth the rack is 12 p = 75.398224 long, its middle space k* = 6 at 6 p = 37.699112, so the shift is 6.283185 and the contact (reaching 2 / tan 20 = 5.494 either way of the pitch point) stays on the teeth through one pitch of travel either way (rack_holds_pinion_both_ways). Rebuilt where it stands (turned and placed by its transform: still from y -31.415927, now to -31.415927 + 75.398224 = 43.982297): volume g1 10 x 1221.6615 = 12216.615 plus the rack's 10 x 742.25989 (Appendix B) = 7422.599, so 19639.214; g2's bbox x 20 - 2 .. 20 + 10 (tips at y_rack 2, back at -10), y -31.415927 .. 43.982297, z 0..10, its centre of mass x 20 + 4.910435 (the outline's centroid depth, the same at any length: every pitch adds the same tooth and bar) and y -31.415927 + 37.699112 = 6.283185.",
+  "entry": "create",
+  "params": {
+    "gear_id": "g2",
+    "type": "rack",
+    "form": "straight",
+    "teeth": 12,
+    "rack_height": 12
+  },
+  "design": "rack-pair.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Rack m2 z12 (g2)",
+        "joint": "g2 Slide",
+        "warnings": [],
+        "dims": {
+          "length": 75.398224
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 19639.214
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            24.910435,
+            6.283185,
+            5
+          ],
+          "bbox": {
+            "min": [
+              18,
+              -31.415927,
+              0
+            ],
+            "max": [
+              30,
+              43.982297,
+              10
+            ]
+          }
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

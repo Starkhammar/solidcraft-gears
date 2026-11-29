@@ -13,8 +13,10 @@ use crate::params::{parse_create, read_target, to_params, Placement, Target};
 use crate::store::{kinds, read_joints, GearRecord, Link, Store};
 use gear_math::crossed::crossed_geometry;
 use gear_math::dims::{cyl_dims, ring_outer_radius, CylDims};
+use gear_math::internal::internal_geometry;
 use gear_math::mesh::parallel_geometry;
 use gear_math::rack::{rack_length, rack_pitch};
+use gear_math::rack_pair::rack_geometry;
 use gear_math::spec::{Form, GearSpec, GearType, SpecError};
 use gear_math::warnings::warnings;
 use serde_json::{json, Value};
@@ -265,7 +267,7 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
         .iter()
         .map(|(id, r)| {
             let now = frames.get(id);
-            json!({
+            let mut item = json!({
                 "gear": id,
                 "component": r.component,
                 "body": r.body,
@@ -275,13 +277,27 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
                 "origin_now": now.map(|f| f.origin),
                 // A gear whose lock is gone turns on no shaft.
                 "shaft_of": if store.lost_locks.contains(id) { Some(id.clone()) } else { store.shaft_base(id) },
-            })
+            });
+            // A mated rack is turned by its placement: its stored axis does not say which way it
+            // runs, its frame's x does.
+            if r.spec.gear_type == GearType::Rack {
+                item["along_now"] = json!(now.map(|f| f.x));
+            }
+            item
         })
         .collect();
     let links: Vec<Value> = store.links.iter().map(|l| link_reply(&store, l)).collect();
     let unreadable: Vec<Value> = store.unreadable.iter().map(|(id, u)| json!({"gear": id, "reason": u.reason})).collect();
-    let untracked: Vec<Value> =
-        store.untracked.iter().map(|u| json!({"joints": u.joints, "gears": u.gears, "ratio": u.ratio})).collect();
+    // A rack and pinion coupling's ratio is a travel per degree (or degrees per mm), not a turn
+    // ratio: such a link names its coupling instead.
+    let untracked: Vec<Value> = store
+        .untracked
+        .iter()
+        .map(|u| match u.coupling.as_str() {
+            "rack_pinion" => json!({"joints": u.joints, "gears": u.gears, "coupling": u.coupling}),
+            _ => json!({"joints": u.joints, "gears": u.gears, "ratio": u.ratio}),
+        })
+        .collect();
     let mut reply = json!({"gears": gears, "links": links, "dropped": dropped, "unreadable": unreadable, "untracked_links": untracked});
     if !store.unreadable_links.is_empty() {
         reply["unreadable_links"] = store.unreadable_links.iter().map(|u| json!({"link": u.raw, "reason": u.reason})).collect();
@@ -293,8 +309,10 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
 }
 
 /// A link as `list` gives it: `{a, b, kind}`, and, when both gears' specs are readable, a mesh's
-/// `ratio` (teeth of b / teeth of a) and `centre_distance`, plus the unsigned `shaft_angle`
-/// (degrees) of a crossed pair. A shaft link has nothing more.
+/// `ratio` (teeth of b / teeth of a; a ring pair's is positive, both turning the same way) and
+/// `centre_distance`, plus the unsigned `shaft_angle` (degrees) of a crossed pair; a rack pair's
+/// `travel_per_turn` and `pitch_line_distance` (the pinion's, whichever of the two is a). A shaft
+/// link has nothing more.
 fn link_reply(store: &Store, link: &Link) -> Value {
     let mut reply = json!({"a": link.a, "b": link.b, "kind": link.kind});
     let (Some(a), Some(b)) = (store.gears.get(&link.a), store.gears.get(&link.b)) else { return reply };
@@ -309,6 +327,17 @@ fn link_reply(store: &Store, link: &Link) -> Value {
             reply["ratio"] = json!(pair.ratio);
             reply["centre_distance"] = json!(pair.centre_distance);
             reply["shaft_angle"] = json!(pair.shaft_angle.to_degrees().abs());
+        }
+        kinds::INTERNAL => {
+            let (pinion, ring) = if a.spec.gear_type == GearType::Ring { (&b.spec, &a.spec) } else { (&a.spec, &b.spec) };
+            reply["ratio"] = json!(b.spec.teeth as f64 / a.spec.teeth as f64);
+            reply["centre_distance"] = json!(internal_geometry(pinion, ring).centre_distance);
+        }
+        kinds::RACK => {
+            let (pinion, rack) = if a.spec.gear_type == GearType::Rack { (&b.spec, &a.spec) } else { (&a.spec, &b.spec) };
+            let pair = rack_geometry(pinion, rack);
+            reply["travel_per_turn"] = json!(pair.travel_per_turn);
+            reply["pitch_line_distance"] = json!(pair.pitch_line_distance);
         }
         _ => {}
     }
@@ -1509,6 +1538,60 @@ pub(crate) mod tests {
         let reply = execute(&mut host, "list", &json!({})).unwrap();
         assert_eq!(reply["untracked_links"], json!([]));
         assert!(!commands(&host).contains(&"storage.set") && !commands(&host).contains(&"joint.delete"));
+    }
+
+    /// A ring link gives the ring pair's ratio (teeth of b / teeth of a: both turn the same way)
+    /// and centre distance, a rack link the pair's travel per pinion turn and pitch line distance
+    /// (the pinion first, whichever is a); a rack gear gives the way it runs now (`along_now`,
+    /// its frame's x: a rack mated beside a pinion at angle 0 runs along +y).
+    #[test]
+    fn list_reports_ring_and_rack_links() {
+        let listed = |mate: Value| {
+            let mut host = FakeHost::default();
+            execute(&mut host, "create", &json!({"bore_type": "none", "root_fillet": false})).unwrap();
+            let mut params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth"});
+            params.as_object_mut().unwrap().extend(mate.as_object().unwrap().clone());
+            execute(&mut host, "mate", &params).unwrap();
+            execute(&mut host, "list", &json!({})).unwrap()
+        };
+        let reply = listed(json!({"type": "ring", "teeth": 60, "ring_rim": 5}));
+        let link = &reply["links"][0];
+        assert_eq!((&link["a"], &link["b"], &link["kind"], &link["ratio"]), (&json!("g1"), &json!("g2"), &json!("internal"), &json!(3.0)));
+        assert!((link["centre_distance"].as_f64().unwrap() - 40.0).abs() < 1e-9, "{link}");
+        assert_eq!(link.as_object().unwrap().len(), 5, "{link}");
+        assert!(reply["gears"].as_array().unwrap().iter().all(|g| g.get("along_now").is_none()), "{reply}");
+        let reply = listed(json!({"type": "rack", "teeth": 10, "rack_height": 12}));
+        let link = &reply["links"][0];
+        assert_eq!((&link["a"], &link["b"], &link["kind"]), (&json!("g1"), &json!("g2"), &json!("rack")));
+        assert!((link["travel_per_turn"].as_f64().unwrap() - 125.663706).abs() < 1e-6, "{link}");
+        assert!((link["pitch_line_distance"].as_f64().unwrap() - 20.0).abs() < 1e-9, "{link}");
+        assert_eq!(link.as_object().unwrap().len(), 5, "{link}");
+        let rack = &reply["gears"][1];
+        assert!(near3(&rack["along_now"], [0.0, 1.0, 0.0]), "{rack}");
+        // a pinion mated on a picked rack: the link's a is the rack, the numbers the same
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "rack", "form": "straight", "teeth": 10, "rack_height": 12})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20, "bore_type": "none"})).unwrap();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        let link = &reply["links"][0];
+        assert_eq!((&link["a"], &link["kind"]), (&json!("g1"), &json!("rack")));
+        assert!((link["pitch_line_distance"].as_f64().unwrap() - 20.0).abs() < 1e-9, "{link}");
+        assert!(near3(&reply["gears"][0]["along_now"], [1.0, 0.0, 0.0]), "{reply}");
+    }
+
+    /// An untracked rack and pinion coupling's ratio is a travel per degree (mm), not a turn
+    /// ratio: `list` names the coupling and leaves the ratio out.
+    #[test]
+    fn list_gives_no_gear_ratio_for_an_untracked_rack_coupling() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "rack", "teeth": 10})).unwrap();
+        host.parts[1].bodies.clear();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(
+            reply["untracked_links"],
+            json!([{"joints": ["g1 Axis", "g2 Slide"], "gears": ["g1", "g2"], "coupling": "rack_pinion"}])
+        );
     }
 
     /// A gear whose `<id> Shaft` lock is gone turns on no shaft: `shaft_of` is its own id.

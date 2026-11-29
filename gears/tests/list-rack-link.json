@@ -1,0 +1,40 @@
+{
+  "description": "rack-pair.sc (spur-base's g1, spur m2 z20 without bore or fillet, and its rack g2, z10 height 12, made by mate at angle 0 and linked by joint.rack_pinion with the pinion's pitch radius 20). list reports the rack link with the pair's travel per pinion turn 2 pi r1 = 2 pi 20 = 125.663706 and its pitch line distance r1 + x1 m = 20 + 0 = 20 (rack_geometry with the pinion first). The rack was placed with its frame's x along d = z x n = +y (n = +x, angle 0), so along_now, its frame's x where it now stands, is [0, 1, 0] (its stored axis Z says nothing of which way it runs).",
+  "entry": "list",
+  "params": {},
+  "design": "rack-pair.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gears": [
+          {
+            "gear": "g1",
+            "joint": "g1 Axis"
+          },
+          {
+            "gear": "g2",
+            "component": "Rack m2 z10 (g2)",
+            "joint": "g2 Slide",
+            "along_now": [
+              0,
+              1,
+              0
+            ]
+          }
+        ],
+        "links": [
+          {
+            "a": "g1",
+            "b": "g2",
+            "kind": "rack",
+            "travel_per_turn": 125.663706,
+            "pitch_line_distance": 20
+          }
+        ],
+        "dropped": [],
+        "untracked_links": []
+      }
+    },
+    "tolerance": 0.0001
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "description": "ring-pair.sc (g1 spur z20 in its ring g2, z60, linked): a rebuild of the ring with 61 teeth would change the pair's centre distance (fixed by the link: m (z2 - z1) / 2 = 40 -> 41) and its mesh, so it is refused on teeth before anything is built, naming the pinion. The controlling fields type and form are sent.",
+  "entry": "create",
+  "params": {
+    "gear_id": "g2",
+    "type": "ring",
+    "form": "straight",
+    "teeth": 61,
+    "ring_rim": 5
+  },
+  "design": "ring-pair.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "meshes with g1"
+  }
+}

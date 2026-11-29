@@ -1,0 +1,57 @@
+{
+  "description": "ring-pair.sc: a meshing ring may change its rim. g2 (z60, centre (40, 0), the pinion g1 at the origin) rebuilt with ring_rim 8 where it stands: its outside diameter is its root diameter 2 (30 + 1.25) 2 = 125 plus 2 x 8 = 141. Volumes: g1 10 x 1221.6615 (outline area of z20, backlash 0.1, no fillet) = 12216.615; the ring 10 x (pi 70.5^2 - its virtual outline 11357.4818) = 42570.190 (Appendix B), so 54786.805. g2's bbox: its centre 40 +- 70.5 in x and y, z 0..10.",
+  "entry": "create",
+  "params": {
+    "gear_id": "g2",
+    "type": "ring",
+    "form": "straight",
+    "teeth": 60,
+    "ring_rim": 8
+  },
+  "design": "ring-pair.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Ring m2 z60 (g2)",
+        "joint": "g2 Axis",
+        "warnings": [],
+        "dims": {
+          "outside_diameter": 141
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 54786.805
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            40,
+            0,
+            5
+          ],
+          "bbox": {
+            "min": [
+              -30.5,
+              -70.5,
+              0
+            ],
+            "max": [
+              110.5,
+              70.5,
+              10
+            ]
+          }
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}
