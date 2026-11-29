@@ -11,6 +11,7 @@ test: build
     cargo test --workspace
     solidcraft-cli plugin test gears --require-cases
     just stage1-check
+    just ring-hand-check
 
 # A record saved by Gears 0.1.0 (no occurrence_id) gets its placement's id at its first rebuild:
 # gears/tests/stage1/rebuild-backfills-id.json rebuilds g1 of the stage 1 fixture stage1-spur.sc
@@ -29,6 +30,31 @@ stage1-check: build
         echo "stage1 rebuild-backfills-id: FAILED (target/stage1/rebuild-backfills-id.out)"
         exit 1
     fi
+
+# A ring's hand shows in no value a plugin case can assert (a left ring is the mirror image of a
+# right one), so it is pinned here on the body: a thin box across one pitch at radius 55..70 on +x,
+# just below the top face (gears/tests/hand/). A fresh ring has a space centred on +x at its lower
+# face; a right-hand ring's spaces turn counter-clockwise going up (by 3.266 deg over its width),
+# so the ring left in the box at the top lies at y > 0, and at y < 0 for a left hand
+# (commands.md, Ring gears).
+ring-hand-check: build
+    #!/bin/sh
+    set -e
+    gears="$PWD/gears"
+    approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
+    mkdir -p target/hand
+    for hand in right left; do
+        sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" gears/tests/hand/ring-$hand.json > target/hand/ring-$hand.json
+        solidcraft-cli run target/hand/ring-$hand.json --results --json-out target/hand/ring-$hand.out --quiet
+        y=$(jq '[.[] | objects | select(has("interferences"))][0].interferences[0].center[1]' target/hand/ring-$hand.out)
+        if [ "$hand" = right ]; then sign='> 0'; else sign='< 0'; fi
+        if jq -e -n "$y $sign" > /dev/null; then
+            echo "ring hand $hand: the top overlap lies at y $y ($sign)"
+        else
+            echo "ring hand $hand: FAILED, the top overlap lies at y $y, not $sign (target/hand/ring-$hand.out)"
+            exit 1
+        fi
+    done
 
 zip: build
     rm -f gears.zip

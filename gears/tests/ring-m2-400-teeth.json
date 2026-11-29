@@ -1,0 +1,14 @@
+{
+  "description": "A large ring that SolidCraft's kernel refused before its flanks were fitted to 0.0015 module (\"Face Loop has bad orientation\" with the wheels' 0.001 mm fit, which gives 5 spline points per flank instead of 3; commands.md, Ring gears): module 2, 400 teeth, rim 5, width 10, flank fit 0.003 mm (pitch diameter 800, inner tip diameter 796, root diameter 805, outside 815). Volume = 10 x (pi 407.5^2 - virtual outline area 503034.4495) = 186466.456; measured 186499.731 (1.78e-4): the same outline-fit difference as ring-400-teeth's 8.3 mm3 at module 1, four times larger at module 2 (it scales with the module squared), so this case also takes a tolerance of 2e-4 (one tooth space of the ring is 10 x 1257.8 = 12578 mm3, 6.7% of the volume). bbox the rim, centre of mass on the axis. Kept run about 20 s.",
+  "entry": "create",
+  "params": {"type": "ring", "form": "straight", "module": 2, "teeth": 400, "ring_rim": 5},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Ring m2 z400", "dims": {"pitch_diameter": 800, "tip_diameter": 796, "root_diameter": 805, "outside_diameter": 815}}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 186466.456},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [-407.5, -407.5, 0], "max": [407.5, 407.5, 10]}, "center_of_mass": [0, 0, 5]}]
+    },
+    "tolerance": 0.0002
+  }
+}

@@ -300,7 +300,9 @@ scripts outside the repository, and `plugin.run` of the built plugin).
   (herringbone), exactly as that family's wheel. The fallback (a rim cylinder cut by the teeth)
   was not needed.
 - **Built rings** (`plugin.run` of `create`, rim 5, dialog defaults; `plugin.run` ms, then
-  `inspect.measure`):
+  `inspect.measure`; Task 3's build, flanks fitted to 0.001 mm: with today's 0.0015 module fit the
+  straight z60 measures 29564.081 mm³ and 17695.115 mm², the helical 31325.139 and 18773.778, m1
+  z400 the same 78601.117):
 
   | Ring | Run | Volume (calculated) | Area (calculated) | Faces |
   |---|---|---|---|---|
@@ -348,9 +350,11 @@ scripts outside the repository, and `plugin.run` of the built plugin).
   takes a ring as the annulus from its tip circle to its outside radius (a gear in its hole does
   not overlap it, one over its rim does), with bounding spheres of the outside radius on crossed
   axes.
-- **Known limit: large rings fail in SolidCraft.** A valid straight ring with rim 5 fails to build
-  at these sizes: `solid.extrude failed: ... SMLib extrude: SMLib's check refuses the result: 2
-  failed tests: SmTrimmingTools::Test #3 Loop Orientation: Face Loop has bad orientation`:
+- **Large rings: the flank fit** (stage 2b Task 3 found the failure, Task 4 the remedy). With the
+  wheels' spline fit (`sketch.spline.fit_tolerance {tolerance: 0.001}`) a valid straight ring
+  with rim 5 fails at these sizes: `solid.extrude failed: ... SMLib extrude: SMLib's check refuses
+  the result: 2 failed tests: SmTrimmingTools::Test #3 Loop Orientation: Face Loop has bad
+  orientation` (Task 3, `plugin.run`):
 
   | Module | Built | Fails |
   |---|---|---|
@@ -361,17 +365,44 @@ scripts outside the repository, and `plugin.run` of the built plugin).
   | 2 | z60, z100, z200, z300, z350, z383, z384 | z390, z399, z400 |
   | 3 | z300 | z400 |
   | 4 | z250, z383 | z400 |
+  | 5 | | z390 (Task 4) |
 
-  The virtual outline alone (m2 z400, no circle) extrudes to one body (5030344.645 mm³ = 10 x its
-  outline area 503034.4495), and a spur m2 z400 wheel builds (5022527.744 mm³). Tried at m2 z400,
-  all failing: the rim circle drawn before the teeth (same error); the rim as two arcs (same); a
-  sweep with twist 0.000001 deg (`SMLib sweep`, same check); the teeth copied by halving (200,
-  then all 200 copied 180 deg; same); a rim `solid.cylinder` cut by the virtual outline's
-  `solid.extrude {operation: "cut"}` ("SMLib export: the mapped B-rep does not validate: portable
-  B-rep: a closed shell bounds two regions and encloses one"); the outline extruded as a new body
-  and cut from the rim cylinder by `solid.combine {operation: "cut"}` (the same export error). No
-  rule of size, tooth count or copy pattern separates the two columns; the plugin does not refuse
-  these rings yet.
+  Task 3 tried at m2 z400, all failing: the rim circle drawn before the teeth; the rim as two
+  arcs; a sweep with twist 0.000001 deg; the teeth copied by halving; a rim `solid.cylinder` cut
+  by the virtual outline ("portable B-rep: a closed shell bounds two regions and encloses one");
+  the outline body cut from the cylinder by `solid.combine`. Task 4's time-boxed experiment
+  (`run --results`: `plugin.run` of the 0.2.0-stage build for rim and width, otherwise the exact
+  command list `build_teeth` sends, from a native dump, with one change; straight unless stated):
+
+  | Size | Change | Result |
+  |---|---|---|
+  | m2 z400 | rim 8 / rim 20 | fails (same error), 19 s each |
+  | m2 z400 | face width 5 / 20 | fails (same error) |
+  | m2 z400 | extrude `profiles: [{point: [405, 0]}]` (between the loops), with and without `exact_regions: true` | fails (same error) |
+  | m2 z400 | flank fit 0.0001 (deviation 0.000045) | fails |
+  | m2 z400 | flank fit 0.001 (default: 5 spline points, deviation 0.00026) | fails |
+  | m2 z400 | flank fit 0.003, 0.005, 0.01 (3 spline points, deviation 0.0016) | **builds**, 186499.731 mm³ |
+  | m2 z390 / z395 / z399 / z385 / z384 | fit 0.01 or 0.003 | builds |
+  | m1.25 / m1.5 / m3 / m4 z400 | fit 0.0015 module (0.001875 / 0.00225 / 0.0045 / 0.006) | builds (deviation 0.0010 / 0.0012 / 0.0024 / 0.0032) |
+  | m5 z390 | fit 0.001 / 0.0075 | fails / builds (deviation 0.0041) |
+  | helical m2 z400 (sweep) | fit 0.001 / 0.003 | fails (`SMLib sweep`, same check) / builds, 198375.967 mm³ |
+  | m0.5, m1 z400; m2 z60, z100, z200, z300, z350; m4 z383; m20 z95 | fit 0.0015 module (m20: 0.0075 and 0.03) | builds; m1 z400 78601.117 as with 0.001; m2 z60 29564.081 (calculated 29563.997); m20 z95 deviation 0.0071 at 0.0075 |
+
+  Only the fit decides it: the tight fit's 5-point flank splines make the kernel's planar face
+  fail at these sizes, the 3-point ones never did. So `build_teeth` fits a ring's flanks to
+  0.0015 module, at least 0.001 and at most 0.0075 mm (`ring_spline_tolerance`; wheels keep
+  0.001, which never failed): the deviation stays under 0.0008 module (0.007 mm at the cap),
+  far inside the 0.05 mm each side of a ring's backlash. Case `ring-m2-400-teeth` pins it. Should
+  the kernel still refuse a ring (or any gear), the failure is reported in the user's words
+  (Racks, "A solid the kernel refuses").
+- **Hand, pinned** (`just ring-hand-check`, run by `just test`; scripts in `gears/tests/hand/`):
+  a right- and a left-hand helical ring z60 (rim 5), each with the thin box `High` of the probe
+  above at z 9.989, and `inspect.interference {bodies: ["g1 Gear", "High"]}`: the overlap's centre
+  lies at y +0.124371 for the right hand and -0.124371 for the left hand; the recipe fails if the
+  sign is not +/- respectively.
+- **Face counts** (cases): a straight ring z60 has 243 faces (60 x 4 side faces, the rim, the 2
+  ends), a helical one 244 (the swept rim is 2 faces), a kept herringbone one 486 (2 x 242 + 2
+  ends), which tells a herringbone ring from a single sweep of the same volume and area.
 
 ## Racks (stage 2b)
 

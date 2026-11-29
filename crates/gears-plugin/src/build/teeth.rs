@@ -14,6 +14,17 @@ use serde_json::{json, Value};
 /// How closely a fitted spline follows its points, in mm.
 const SPLINE_TOLERANCE: f64 = 0.001;
 
+/// How closely a ring's flank splines follow their points, in mm: 0.0015 module, at least
+/// [`SPLINE_TOLERANCE`] and at most 0.0075. With 0.001 SolidCraft's kernel refuses large rings
+/// ("Face Loop has bad orientation": module 2 from about 390 teeth, module 1.5 to 5 near 400);
+/// with this fit (3 spline points instead of 5 at module 2, deviation at most about 0.0008 module,
+/// 0.007 mm at the cap) every ring tried builds, a z60 ring measures within 3e-6 of its
+/// calculated volume as before, and the fit stays far inside the 0.05 mm half backlash
+/// (commands.md, Ring gears).
+fn ring_spline_tolerance(module: f64) -> f64 {
+    (0.0015 * module).clamp(SPLINE_TOLERANCE, 0.0075)
+}
+
 /// How far the chamfer's cutting triangle reaches past the gear, so no face of it lies on the
 /// gear's own faces, in mm.
 const CHAMFER_OVERREACH: f64 = 1.0;
@@ -59,10 +70,11 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
     };
 
     host.run("sketch.create", json!({"plane": plane(frame.origin, frame.x, frame.y), "name": profile}))?;
+    let tolerance = if ring { ring_spline_tolerance(spec.module) } else { SPLINE_TOLERANCE };
     let mut entities = Vec::new();
     for seg in tooth_segments(&d, shape.teeth, shape.print.root_fillet) {
         let (command, params) = match seg {
-            Seg::Spline { points } => ("sketch.spline.fit_tolerance", json!({"points": points, "tolerance": SPLINE_TOLERANCE})),
+            Seg::Spline { points } => ("sketch.spline.fit_tolerance", json!({"points": points, "tolerance": tolerance})),
             Seg::Arc { centre, from, to } => ("sketch.arc.center_point", json!({"center": centre, "start": from, "end": to})),
             Seg::Line { from, to } => ("sketch.line", json!({"points": [from, to]})),
         };
@@ -183,8 +195,8 @@ fn build_rack(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame) -> 
 }
 
 /// Runs `command`, which makes the gear's solid (its extrude, sweep or mirror). SolidCraft's
-/// kernel refuses some valid large gears (rings from about 390 teeth at module 2, commands.md),
-/// so a refusal is reported in the user's words: what could not be built, that the run changed
+/// kernel has refused valid large gears (rings near 400 teeth before their flank fit was
+/// loosened, commands.md) and may refuse others, so a refusal is reported in the user's words: what could not be built, that the run changed
 /// nothing (a failed command discards it), and what to try, then SolidCraft's own message.
 fn solid(host: &mut dyn Host, id: &str, spec: &GearSpec, command: &str, params: Value) -> Result<Value, HostError> {
     host.run(command, params).map_err(|e| match e.kind {
@@ -757,6 +769,25 @@ mod tests {
                 assert!(calls <= MAX_RING_CALLS, "{form:?} {teeth}: {calls}");
             }
         }
+    }
+
+    /// A ring's flanks are fitted to 0.0015 module (0.001 to 0.0075 mm): with the wheels' 0.001
+    /// SolidCraft's kernel refuses large rings (module 2 from about 390 teeth, module 4 and 5 at
+    /// 390-400; commands.md), and with the looser fit every one tried builds. Wheels keep 0.001.
+    #[test]
+    fn a_ring_fits_its_flanks_to_a_tolerance_that_grows_with_module() {
+        use gear_math::spec::Form;
+        for (module, tolerance) in [(0.5, 0.001), (1.0, 0.0015), (2.0, 0.003), (4.0, 0.006), (5.0, 0.0075), (20.0, 0.0075)] {
+            let teeth = if module > 5.0 { 95 } else { 60 };
+            let (_, calls) = run(&GearSpec { module, ..ring(teeth, Form::Straight) }, &origin_z());
+            let splines = find(&calls, "sketch.spline.fit_tolerance");
+            assert_eq!(splines.len(), 2);
+            for s in splines {
+                assert!((s["tolerance"].as_f64().unwrap() - tolerance).abs() < 1e-12, "module {module}: {s}");
+            }
+        }
+        let (_, calls) = run(&GearSpec { module: 4.0, ..GearSpec::default() }, &origin_z());
+        assert!(find(&calls, "sketch.spline.fit_tolerance").iter().all(|s| s["tolerance"] == 0.001));
     }
 
     #[test]

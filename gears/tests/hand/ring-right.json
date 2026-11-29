@@ -1,0 +1,5 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "ring", "form": "helical", "helix_angle": 20, "hand": "right", "teeth": 60, "ring_rim": 5}}},
+  {"command": "solid.box", "params": {"length": 15, "width": 6, "height": 0.01, "corner": [55, -3, 9.989], "name": "High", "body_name": "High"}},
+  {"command": "inspect.interference", "params": {"bodies": ["g1 Gear", "High"]}}
+]}
