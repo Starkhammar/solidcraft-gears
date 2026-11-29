@@ -1,0 +1,38 @@
+{
+  "description": "spur-base.sc (g1: default spur, no bore, no fillet). A spur m1.5 z30 on g1's shaft, above it with no gap (z 10..20), locked to g1 by the rigid joint g2 Shaft and turning on g1 Axis. Volume: g1 12216.615 + 10 x 1563.9028 (outline area of m1.5 z30, backlash 0.1, no fillet). Scripts send the controlling fields (relation, side): SolidCraft drops a field whose controller is absent.",
+  "entry": "mate",
+  "params": {
+    "gear": [{"type": "body", "name": "g1 Gear"}],
+    "relation": "same_shaft",
+    "side": "above",
+    "gap": 0,
+    "type": "spur",
+    "module": 1.5,
+    "teeth": 30,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Spur m1.5 z30 (g2)",
+        "joint": "g1 Axis",
+        "lock": "g2 Shaft",
+        "relation": "same_shaft",
+        "offset": 10,
+        "link": {"a": "g1", "b": "g2", "kind": "shaft"}
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {"volume_mm3": 27855.643},
+      "bodies": [
+        {"name": "g1 Gear"},
+        {"name": "g2 Gear", "center_of_mass": [0, 0, 15]}
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

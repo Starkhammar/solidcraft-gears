@@ -1,0 +1,37 @@
+{
+  "description": "spur-base.sc (g1: default spur, no bore, no fillet). A spur m1.5 z30 on g1's shaft, below it with a 2 mm gap: offset -(2 + 10) = -12, so z -12..-2 and its centre of mass at z -7. Same volume as mate-shaft-above. Scripts send the controlling fields (relation, side).",
+  "entry": "mate",
+  "params": {
+    "gear": [{"type": "body", "name": "g1 Gear"}],
+    "relation": "same_shaft",
+    "side": "below",
+    "gap": 2,
+    "type": "spur",
+    "module": 1.5,
+    "teeth": 30,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "joint": "g1 Axis",
+        "lock": "g2 Shaft",
+        "relation": "same_shaft",
+        "offset": -12,
+        "link": {"a": "g1", "b": "g2", "kind": "shaft"}
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {"volume_mm3": 27855.643},
+      "bodies": [
+        {"name": "g1 Gear"},
+        {"name": "g2 Gear", "center_of_mass": [0, 0, -7]}
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

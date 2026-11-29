@@ -203,7 +203,7 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
 | Command | Parameters used | Reply |
 |---|---|---|
 | `occurrence.move` | `occurrence`, `to_matrix: [12 numbers]` (row-major 3x4, translation last in each row: the absolute placement) | `{"occurrence", "transform" (column-major 4x4, as `component.list`), "pending"}` (V3) |
-| `joint.as_built` (rigid) | `type: "rigid"`, `a: <base placement>` (id or name), `b: "<component>:1"`, `name` | the joint turns with `a` (V7) |
+| `joint.as_built` (rigid) | `type: "rigid"`, `a: <base placement>` (id or name), `b: "<component>:1"`, `name` | `{"joint": 9, "name": "p3 Shaft", "errors": [], "conflicts": [], "fixed": [0], ...}`; the joint turns with `a` (V7; a numeric `a` below) |
 | `joint.gear` | `a`, `b` (joint names or ids), `ra`, `rb` (tooth counts work, V2), `internal?: true` | `{"link": 0, "ratio": -0.5}`; with `internal: true`, `ratio` +0.5 (here) |
 | `joint.list` | `{}` | `{"joints": [{"id", "name", "type", "a", "b", ...}], "links": [{"a", "b" (joint ids), "coupling": {"type": "gear", "ra", "rb", "internal"?}, "offset", "ratio", ...}]}` (V8); an empty design gives `"joints": [], "links": []` (here) |
 | `joint.delete` | `joint` (id or name), or `link` (index) | `{"deleted": 7, ...}`; `{"deleted_link": 0}` (here) |
@@ -211,6 +211,32 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
 - **A deleted joint takes its links with it** (here): `joint.gear {a: "j1", b: "j2", ra: 20, rb:
   40, internal: true}`, then `joint.delete {joint: "j1"}`: `joint.list` gives only `j2` and
   `"links": []`. `joint.delete {link: 0}` removes only the link (both joints stay).
+- **A rigid joint takes the base placement's numeric id** (2026-11-29, `run --results`):
+  `plugin.run` of `create {bore_type: "none", root_fillet: false}` (component 1, placement 2),
+  then a component `P3` holding a cylinder, `occurrence.ground {occurrence: "P3:1", grounded:
+  false}`, `joint.as_built {type: "rigid", a: 2, b: "P3:1", name: "p3 Shaft"}` → `{"joint": 9,
+  "name": "p3 Shaft", "errors": [], "conflicts": []}`; `joint.drive {joint: "g1 Axis", value:
+  30}`, then `component.list {compact: true}`: `Spur m2 z20:1` and `P3:1` both have the 30 deg
+  transform `[[0.866, 0.5, 0, 0], [-0.5, 0.866, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]`; `joint.list`
+  gives `p3 Shaft` as `{type: "rigid", a: 2, b: 7, values: []}`. So `finish_locked` passes the
+  base gear's stored `occurrence_id` (a stage 1 record without one: its placement name), which a
+  same-named component cannot confuse. The fake host takes either, as SolidCraft does.
+- **On the same shaft** (`mate` with `relation: "same_shaft"`): the new gear is built in the
+  picked gear's reference axes on its axis, offset s = w1 + hub height 1 + gap (above, beyond the
+  picked gear's hub) or −(gap + w2 + hub height 2) (below, its own hub towards the picked gear),
+  then locked to the picked gear's placement by the rigid joint `<id> Shaft`; it has no revolute
+  joint, its record's `joint` is the picked gear's (the shared axis joint) and its `lock` the
+  rigid one. A gear meshing with it is linked to that shared joint. Checked on real bodies
+  (`run --results`, dialog defaults unless stated): g1 spur z20, g2 on its shaft (spur m1.5 z18,
+  above, gap 0: offset 10), g3 meshing g2 (z40, centre distance 43.5, phase 4.5): `joint.list`
+  holds `g1 Axis` (revolute, 0 → 2), `g2 Shaft` (rigid, 2 → 9), `g3 Axis` (revolute, 0 → 16) and
+  one link `g1 Axis`–`g3 Axis` `{ra: 18, rb: 40}`, `ratio` −0.45; `joint.drive` of `g1 Axis` to 40
+  turned g2 with g1 (both transforms 40 deg) and put `g3 Axis` at −18 = −40 × 18/40; `list` gave
+  links `[{g1, g2, shaft}, {g2, g3, gear}]` and no `lost_links`. `mesh/shaft-train.json` (the same
+  train, study `g1 Axis` 0 → 20 deg, one pitch of g2) is `clear: true` at 19 samples;
+  `control/shaft-train-half-pitch.json` (g3 turned 4.5 deg, half its pitch, and linked again)
+  collides at all 19 samples, `Spur m1.5 z18 (g2):1` against `Spur m1.5 z40 (g3):1`, 103.77 mm³,
+  depth 1.45 mm.
 - `occurrence.move` before `joint.as_built`: the joint takes the moved pose as its zero (V4), so
   `finish_partner` moves the partner's placement first and joins it after.
 - `joint.gear` keeps `b` where it is and records the difference as the link's `offset` (V1).
@@ -250,6 +276,7 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   | `helical` | helical R z17 Auto, driven to 11 deg, + L z29 at 140 deg, own width 6 | 48.952178 | 3.234737 | |
   | `herringbone` | z20 + z25, both `preview: true` (two bodies each) | 47.888000 | 14.4 | 620 |
   | `double-helical` | z20 + z25, both `preview: true` | 47.888000 | 14.4 | 455 |
+  | `shaft-train` | z20; m1.5 z18 on its shaft; m1.5 z40 meshing the z18 (study of one z18 pitch, 20 deg) | 43.5 | 4.5 | |
 
   The check tells a wrong phase apart: the `spur` pair with g2 turned half its pitch (`joint.delete
   {link: 0}`, `joint.drive` of `g2 Axis` to 180/31, `joint.gear` again) collides at every sample,

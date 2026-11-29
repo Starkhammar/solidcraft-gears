@@ -1,0 +1,35 @@
+{
+  "description": "shaft-pair.sc (g1: default spur, no bore, no fillet; g2: spur m1.5 z30 on g1's shaft, z 10..20). A 60-tooth partner meshing with g2 (module 1.5) at (30 + 60) x 1.5 / 2 = 67.5 on +x, in g2's plane; its joint is linked to the shared axis joint g1 Axis (a compound train). Volume: 27855.643 + 10 x 6319.3009. Scripts send the controlling fields (relation, size_by).",
+  "entry": "mate",
+  "params": {
+    "gear": [{"type": "body", "name": "g2 Gear"}],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "teeth": 60,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "shaft-pair.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g3",
+        "joint": "g3 Axis",
+        "relation": "meshes",
+        "centre_distance": 67.5,
+        "ratio": 2,
+        "link": {"a": "g2", "b": "g3", "kind": "gear"}
+      }
+    },
+    "model": {
+      "body_count": 3,
+      "total": {"volume_mm3": 91048.652},
+      "bodies": [
+        {"name": "g1 Gear"},
+        {"name": "g2 Gear"},
+        {"name": "g3 Gear", "center_of_mass": [67.5, 0, 15]}
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

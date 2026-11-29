@@ -1,20 +1,22 @@
-//! Mate Gear: builds a partner gear for a picked one, in its own component on its own revolute
-//! joint, places it in mesh and links the two joints with SolidCraft's gear joint.
+//! Mate Gear: builds a partner gear for a picked one, in its own component. A partner that
+//! meshes gets its own revolute joint, is placed in mesh and its joint is linked to the picked
+//! gear's with SolidCraft's gear joint; a gear on the same shaft is locked to the picked gear by a
+//! rigid joint and turns on the picked gear's axis joint.
 
-use crate::build::assembly::{begin_component, component_frame_from, finish_partner, link_gears};
+use crate::build::assembly::{begin_component, component_frame_from, finish_locked, finish_partner, link_gears};
 use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
 use crate::entries::{dims_reply, unique_component_name, unknown_gear_id, unreadable_gear, warnings_reply, EntryError};
 use crate::frame::{cross, dot, reference_frame, rotation_in, Axis, Frame};
 use crate::host::Host;
-use crate::mate_params::{parse_mate, MateParams, Relation, Size};
+use crate::mate_params::{parse_mate, MateParams, Relation, Side, Size};
 use crate::params::{to_params, Placement, Target};
 use crate::store::{kinds, read_joints, GearRecord, Joints, Link, Store};
 use gear_math::crossed::{check_crossed, crossed_partner};
 use gear_math::dims::cyl_dims;
 use gear_math::mesh::{mesh_partner, parallel_geometry, teeth_for_ratio};
 use gear_math::phase::external_phase;
-use gear_math::spec::{GearSpec, GearType, SpecError};
+use gear_math::spec::{GearSpec, GearType, Hand, Print, SpecError};
 use serde_json::{json, Value};
 
 /// The gear a mate starts from: its id and record, where it now stands (`current`), its
@@ -45,9 +47,6 @@ struct Planned {
 /// Mate Gear. Every refusal comes before any build command.
 pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let params = parse_mate(raw).map_err(EntryError::Invalid)?;
-    if params.relation == Relation::SameShaft {
-        return Err(refuse("relation", "not built yet".into()));
-    }
     let preview = host.is_preview()?;
     let mut store = Store::load(host)?;
     store.reconcile(host)?;
@@ -55,6 +54,9 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     store.check_links(&joints);
     let list = host.run("component.list", json!({}))?;
     let picked = pick(&store, &joints, &params.target, &list)?;
+    if params.relation == Relation::SameShaft {
+        return same_shaft(host, store, &list, &picked, &params, preview);
+    }
     let spec = &picked.record.spec;
 
     let teeth = match params.size {
@@ -68,7 +70,7 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let Planned { partner, placed, phase, kind, numbers } = plan;
 
     let axis = picked.record.placement.axis;
-    let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, preview)?;
+    let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, Joining::Own, preview)?;
     link_gears(host, &picked.record.joint, &record.joint, spec.teeth, partner.teeth, false)?;
 
     let dims = cyl_dims(&partner);
@@ -164,6 +166,103 @@ fn plan_crossed(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plan
     Ok(Planned { partner, placed, phase, kind: kinds::CROSSED, numbers })
 }
 
+/// The specification of a gear on the picked gear's shaft: free (the two do not mesh). Type
+/// `same` takes the picked gear's type, helix angle, hand and groove; a type of its own takes
+/// them from the fields. Teeth, width and print settings are the fields', the bore the picked
+/// gear's unless one is chosen.
+fn shaft_spec(picked: &GearSpec, params: &MateParams, teeth: u32) -> Result<GearSpec, EntryError> {
+    let free = &params.free;
+    let (gear_type, helix_angle_deg, hand, groove_width) = match &params.gear_type {
+        None => (picked.gear_type.clone(), picked.helix_angle_deg, picked.hand.clone(), picked.groove_width),
+        // as create reads a spur gear
+        Some(GearType::Spur) => (GearType::Spur, 20.0, Hand::Right, 0.0),
+        Some(t) => {
+            let groove = if *t == GearType::DoubleHelical { free.groove_width } else { 0.0 };
+            (t.clone(), params.helix_angle_deg, params.hand.clone(), groove)
+        }
+    };
+    let spur = gear_type == GearType::Spur;
+    let spec = GearSpec {
+        gear_type,
+        module: free.module,
+        teeth,
+        pressure_angle_deg: free.pressure_angle_deg,
+        face_width: params.face_width.unwrap_or(picked.face_width),
+        helix_angle_deg,
+        hand,
+        groove_width,
+        shift: free.shift.clone(),
+        addendum: free.addendum,
+        dedendum: free.dedendum,
+        centre: params.centre_for(picked),
+        print: Print {
+            backlash: free.backlash,
+            bore_oversize: params.bore_oversize,
+            tooth_chamfer: if spur { params.tooth_chamfer } else { 0.0 },
+            root_fillet: params.root_fillet,
+        },
+    };
+    spec.validate().map_err(EntryError::Invalid)?;
+    Ok(spec)
+}
+
+/// The height of a gear's hub above its upper face (0 without one).
+fn hub_height(spec: &GearSpec) -> f64 {
+    spec.centre.hub.map_or(0.0, |(_, h)| h)
+}
+
+/// On the same shaft: a gear of free specification on the picked gear's axis, beyond its hub
+/// (above) or with its own hub towards it (below), `gap` apart, in the picked gear's reference
+/// axes (no tie to its rotation: the two do not mesh). It is locked to the picked gear's
+/// placement by a rigid joint and turns on the picked gear's axis joint, which its record names.
+fn same_shaft(
+    host: &mut dyn Host,
+    mut store: Store,
+    list: &Value,
+    picked: &Picked,
+    params: &MateParams,
+    preview: bool,
+) -> Result<Value, EntryError> {
+    // parse_mate sizes a same-shaft gear by teeth
+    let Size::Teeth(teeth) = params.size else {
+        return Err(refuse("size_by", "a gear on the same shaft is sized by its teeth".into()));
+    };
+    let spec = &picked.record.spec;
+    let partner = shaft_spec(spec, params, teeth)?;
+    let offset = match params.side {
+        Side::Above => spec.face_width + hub_height(spec) + params.gap,
+        Side::Below => -(params.gap + partner.face_width + hub_height(&partner)),
+    };
+    let placed = picked.reference.moved(picked.current.z.map(|c| offset * c));
+
+    let base = picked.record.occurrence_id.map_or_else(|| json!(picked.record.occurrence), |id| json!(id));
+    let joining = Joining::Locked { base, shared: picked.record.joint.clone() };
+    let axis = picked.record.placement.axis;
+    let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, joining, preview)?;
+
+    let dims = cyl_dims(&partner);
+    let notes = overlap_warnings(&store, list, &id, &partner, &placed, &[picked.id.as_str()]);
+    let link = Link { a: picked.id.clone(), b: id.clone(), kind: kinds::SHAFT.into() };
+    let reply = json!({
+        "gear": id,
+        "component": record.component,
+        "body": record.body,
+        "joint": record.joint,
+        "lock": record.lock,
+        "relation": "same_shaft",
+        "link": {"a": link.a, "b": link.b, "kind": link.kind},
+        "offset": offset,
+        "partner": to_params(&partner, &record.placement, None),
+        "dims": dims_reply(&dims),
+        "warnings": warnings_reply(&partner, &dims, notes),
+    });
+    store.gears.insert(id, record);
+    store.links.push(link);
+    store.save(host)?;
+    host.run("view.fit", json!({}))?;
+    Ok(reply)
+}
+
 /// The gear `target` names, with where it stands. A pick of a body of another placement of the
 /// gear's component is refused (it has no joint of its own), as is a gear whose joint is gone.
 pub(crate) fn pick(store: &Store, joints: &Joints, target: &Target, list: &Value) -> Result<Picked, EntryError> {
@@ -195,16 +294,26 @@ pub(crate) fn pick(store: &Store, joints: &Joints, target: &Target, list: &Value
     Ok(Picked { id: id.to_string(), record, current, reference, rotation })
 }
 
+/// How a new gear is held: on a revolute joint of its own, or locked by a rigid joint to the
+/// placement `base` (an id, or a name for a record saved without one) of a gear turning on
+/// `shared`.
+pub(crate) enum Joining {
+    Own,
+    Locked { base: Value, shared: String },
+}
+
 /// Builds `spec` as a new gear in its own component: a new id and unique component name, the
 /// teeth and centre built at `placed`'s origin in the frame of `axis` (as `create` builds a gear
-/// at its placement), then moved onto `placed` and joined to the root there. Returns the id and
-/// the record, whose stored placement is `placed`'s origin with `axis`.
+/// at its placement), then moved onto `placed` and joined there as `joining` says. Returns the
+/// id and the record, whose stored placement is `placed`'s origin with `axis` (a locked gear's
+/// `joint` is the shared one, its `lock` its rigid joint).
 pub(crate) fn build_partner(
     host: &mut dyn Host,
     store: &mut Store,
     spec: &GearSpec,
     placed: &Frame,
     axis: Axis,
+    joining: Joining,
     preview: bool,
 ) -> Result<(String, GearRecord), EntryError> {
     let id = store.new_id();
@@ -212,7 +321,10 @@ pub(crate) fn build_partner(
     let (component, occurrence, occurrence_id) = begin_component(host, &id, &unique_component_name(store, spec, &id))?;
     let mut made = build_teeth(host, &id, spec, &built, preview)?;
     build_centre(host, &id, spec, &cyl_dims(spec), &built, &mut made, preview)?;
-    let joint = finish_partner(host, &id, &occurrence, &built, placed)?;
+    let (joint, lock) = match joining {
+        Joining::Own => (finish_partner(host, &id, &occurrence, &built, placed)?, None),
+        Joining::Locked { base, shared } => (shared, Some(finish_locked(host, &id, &occurrence, &built, placed, base)?)),
+    };
     let record = GearRecord {
         spec: spec.clone(),
         placement: Placement { origin: placed.origin, axis },
@@ -223,7 +335,7 @@ pub(crate) fn build_partner(
         features: made.features,
         sketches: made.sketches,
         occurrence_id,
-        lock: None,
+        lock,
     };
     Ok((id, record))
 }
@@ -455,11 +567,157 @@ mod tests {
         assert_eq!(reply["partner"]["face_width"], 6.0);
     }
 
+    /// A mate `on the same shaft` of `gear_id` with `extra` params.
+    fn shaft(gear_id: &str, extra: Value) -> Value {
+        let mut p = json!({"gear_id": gear_id, "relation": "same_shaft"});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    }
+
     #[test]
-    fn same_shaft_is_not_built_yet() {
+    fn same_shaft_stacks_above_the_hub() {
+        let mut host = with_g1(json!({"hub": true, "hub_diameter": 12, "hub_height": 6}));
+        let reply = execute(&mut host, "mate", &shaft("g1", json!({"gap": 1, "type": "spur", "module": 1.5, "teeth": 30}))).unwrap();
+        assert_eq!(profile(&host, "g2")["plane"]["origin"], json!([0.0, 0.0, 17.0]));
+        assert!(find(&host, "occurrence.move").is_empty(), "{:?}", find(&host, "occurrence.move"));
+        assert_eq!(find(&host, "joint.as_built"), [&json!({"type": "rigid", "a": 3, "b": "Spur m1.5 z30 (g2):1", "name": "g2 Shaft"})]);
+        assert!(find(&host, "joint.gear").is_empty());
+        let store = Store::load(&mut host).unwrap();
+        let g2 = &store.gears["g2"];
+        assert_eq!((g2.joint.as_str(), g2.lock.as_deref(), g2.own_joint()), ("g1 Axis", Some("g2 Shaft"), "g2 Shaft"));
+        assert_eq!((g2.spec.module, g2.spec.teeth, g2.spec.face_width), (1.5, 30, 10.0));
+        assert_eq!(g2.placement, Placement { origin: [0.0, 0.0, 17.0], axis: Axis::Z });
+        assert_eq!(store.links, [Link { a: "g1".into(), b: "g2".into(), kind: "shaft".into() }]);
+
+        assert_eq!((&reply["gear"], &reply["component"], &reply["body"]), (&json!("g2"), &json!("Spur m1.5 z30 (g2)"), &json!("g2 Gear")));
+        assert_eq!((&reply["joint"], &reply["lock"], &reply["relation"]), (&json!("g1 Axis"), &json!("g2 Shaft"), &json!("same_shaft")));
+        assert_eq!(reply["link"], json!({"a": "g1", "b": "g2", "kind": "shaft"}));
+        assert!(near(&reply["offset"], 17.0), "{reply}");
+        assert_eq!((&reply["partner"]["module"], &reply["partner"]["teeth"], &reply["partner"]["pos_z"]), (&json!(1.5), &json!(30), &json!(17.0)));
+        assert_eq!(reply["dims"]["pitch_diameter"], 45.0);
+        assert_eq!(reply["warnings"], json!([]));
+        assert!(reply.get("phase").is_none() && reply.get("centre_distance").is_none(), "{reply}");
+    }
+
+    #[test]
+    fn same_shaft_below_puts_its_hub_towards_the_picked_gear() {
+        let mut host = with_g1(json!({"hub": true}));
+        let params = shaft("g1", json!({"side": "below", "gap": 2, "face_width": 8, "hub": true, "hub_height": 5}));
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        assert_eq!(profile(&host, "g2")["plane"]["origin"], json!([0.0, 0.0, -15.0]));
+        assert!(near(&reply["offset"], -15.0), "{reply}");
+        let g2 = &Store::load(&mut host).unwrap().gears["g2"];
+        assert_eq!((g2.spec.face_width, g2.spec.centre.hub), (8.0, Some((12.0, 5.0))));
+    }
+
+    #[test]
+    fn same_shaft_bore_defaults_to_the_picked_gears() {
+        let mut host = with_g1(json!({"bore_type": "d", "bore_diameter": 6, "d_flat_depth": 0.5}));
+        execute(&mut host, "mate", &shaft("g1", json!({"teeth": 30}))).unwrap();
+        let start = host.calls.iter().position(|(c, p)| c == "sketch.create" && p["name"] == "g2 Bore").expect("a g2 Bore sketch");
+        let line = host.calls[start..].iter().find(|(c, _)| c == "sketch.line").map(|(_, p)| p).unwrap();
+        // (6 + 0.2) / 2 - 0.5 = 2.6 from the centre
+        for point in line["points"].as_array().unwrap() {
+            assert!(near(&point[0], 2.6), "{line}");
+        }
+        let g2 = &Store::load(&mut host).unwrap().gears["g2"];
+        assert_eq!(g2.spec.centre.bore, gear_math::spec::Bore::D { d: 6.0, flat_depth: 0.5 });
+    }
+
+    #[test]
+    fn same_shaft_type_same_copies_helix_and_hand() {
+        let mut host = with_g1(json!({"type": "helical", "helix_angle": 25, "hand": "left"}));
+        let reply = execute(&mut host, "mate", &shaft("g1", json!({"teeth": 30}))).unwrap();
+        let p = &reply["partner"];
+        assert_eq!((&p["type"], &p["helix_angle"], &p["hand"]), (&json!("helical"), &json!(25.0), &json!("left")));
+        // the free teeth are the fields' (module 2 by default), not the picked gear's
+        assert_eq!((&p["module"], &p["teeth"]), (&json!(2.0), &json!(30)));
+        // a type of its own takes helix, hand and groove from the fields
+        let mut host = with_g1(json!({"type": "helical", "helix_angle": 25, "hand": "left"}));
+        let params = shaft("g1", json!({"type": "double_helical", "helix_angle": 30, "hand": "right", "groove_width": 4}));
+        let p = execute(&mut host, "mate", &params).unwrap()["partner"].clone();
+        assert_eq!((&p["type"], &p["helix_angle"], &p["hand"], &p["groove_width"]), (&json!("double_helical"), &json!(30.0), &json!("right"), &json!(4.0)));
+        let mut host = with_g1(json!({"type": "helical", "helix_angle": 25, "hand": "left"}));
+        let p = execute(&mut host, "mate", &shaft("g1", json!({"type": "spur"}))).unwrap()["partner"].clone();
+        assert_eq!(p["type"], "spur");
+        assert!(p.get("hand").is_none() && p.get("helix_angle").is_none(), "{p}");
+    }
+
+    #[test]
+    fn same_shaft_refuses_before_building() {
+        let cases = [
+            (shaft("g1", json!({"module": 50})), "module"),
+            (shaft("g1", json!({"face_width": 0})), "face_width"),
+            (shaft("g9", json!({})), "gear_id"),
+        ];
+        for (params, field) in cases {
+            let mut host = with_g1(json!({}));
+            assert_eq!(invalid(execute(&mut host, "mate", &params)).field, field, "{params}");
+            assert!(find(&host, "component.create").is_empty() && find(&host, "storage.set").is_empty(), "{params}");
+        }
+    }
+
+    #[test]
+    fn same_shaft_does_not_follow_the_picked_rotation() {
         let mut host = with_g1(json!({}));
-        assert_eq!(invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "same_shaft"}))).field, "relation");
-        assert!(host.calls.is_empty());
+        let (s, c) = 30f64.to_radians().sin_cos();
+        host.parts[0].transform = Some([[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+        execute(&mut host, "mate", &shaft("g1", json!({}))).unwrap();
+        // built and placed in the picked gear's reference: no move, the rigid joint keeps the pose
+        assert!(find(&host, "occurrence.move").is_empty());
+        assert_eq!(profile(&host, "g2")["plane"]["x_dir"], json!([1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn meshing_a_shaft_gear_drives_the_shared_axis() {
+        let mut host = with_g1(json!({}));
+        execute(&mut host, "mate", &shaft("g1", json!({"type": "spur", "module": 1.5, "teeth": 30}))).unwrap();
+        host.calls.clear();
+        let reply = execute(&mut host, "mate", &json!({"gear_id": "g2", "teeth": 60})).unwrap();
+        assert_eq!(find(&host, "joint.gear"), [&json!({"a": "g1 Axis", "b": "g3 Axis", "ra": 30, "rb": 60})]);
+        // at (30 + 60) * 1.5 / 2 on +x, in g2's plane
+        assert_eq!(profile(&host, "g3")["plane"]["origin"], json!([67.5, 0.0, 10.0]));
+        assert_eq!(reply["link"], json!({"a": "g2", "b": "g3", "kind": "gear"}));
+        // every link holds: the shaft link by g2's lock, the gear link by g1 Axis and g3 Axis
+        let listed = execute(&mut host, "list", &json!({})).unwrap();
+        assert!(listed.get("lost_links").is_none(), "{listed}");
+        let store = Store::load(&mut host).unwrap();
+        assert_eq!(store.links, [Link { a: "g1".into(), b: "g2".into(), kind: "shaft".into() }, Link { a: "g2".into(), b: "g3".into(), kind: "gear".into() }]);
+        let joints = crate::store::read_joints(&mut host).unwrap();
+        let mut checked = store.clone();
+        assert!(checked.check_links(&joints).is_empty());
+        // deleting g2's lock loses its shaft link only
+        host.joints.retain(|j| j.name != "g2 Shaft");
+        let joints = crate::store::read_joints(&mut host).unwrap();
+        let mut checked = store.clone();
+        assert_eq!(checked.check_links(&joints), [Link { a: "g1".into(), b: "g2".into(), kind: "shaft".into() }]);
+    }
+
+    #[test]
+    fn crossed_with_a_shaft_gear_drives_the_shared_axis() {
+        let mut host = with_g1(json!({}));
+        execute(&mut host, "mate", &shaft("g1", json!({"type": "helical", "teeth": 20, "bore_type": "none"}))).unwrap();
+        host.calls.clear();
+        let params = json!({"gear_id": "g2", "relation": "crossed", "helix_angle": 25, "hand": "right", "teeth": 15});
+        execute(&mut host, "mate", &params).unwrap();
+        assert_eq!(find(&host, "joint.gear"), [&json!({"a": "g1 Axis", "b": "g3 Axis", "ra": 20, "rb": 15})]);
+    }
+
+    #[test]
+    fn same_shaft_on_a_shaft_gear_stacks_a_third() {
+        let mut host = with_g1(json!({}));
+        execute(&mut host, "mate", &shaft("g1", json!({"teeth": 30}))).unwrap();
+        host.calls.clear();
+        let reply = execute(&mut host, "mate", &shaft("g2", json!({"teeth": 40, "gap": 1}))).unwrap();
+        // above g2 (z 10..20), locked to g2's placement (5), turning on g1 Axis
+        assert_eq!(profile(&host, "g3")["plane"]["origin"], json!([0.0, 0.0, 21.0]));
+        assert_eq!(find(&host, "joint.as_built"), [&json!({"type": "rigid", "a": 5, "b": "Spur m2 z40 (g3):1", "name": "g3 Shaft"})]);
+        assert_eq!((&reply["joint"], &reply["lock"]), (&json!("g1 Axis"), &json!("g3 Shaft")));
+        assert_eq!(reply["link"], json!({"a": "g2", "b": "g3", "kind": "shaft"}));
+        let store = Store::load(&mut host).unwrap();
+        assert_eq!(store.gears["g3"].joint, "g1 Axis");
+        let joints = crate::store::read_joints(&mut host).unwrap();
+        assert!(store.clone().check_links(&joints).is_empty());
     }
 
     fn close_to(a: &Value, b: &[f64], tol: f64) -> bool {
