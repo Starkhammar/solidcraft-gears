@@ -430,8 +430,8 @@ mod tests {
         [p[0] * c - p[1] * s, p[0] * s + p[1] * c]
     }
 
-    /// `external_mesh_gap` without its radius pre-filter and tooth window: every point turned and
-    /// tested on every sample.
+    /// `external_mesh_gap` the plain way: every point turned on every sample, then every reachable
+    /// segment of one gear against every reachable segment of the other.
     fn reference_mesh_gap(
         picked: &GearSpec,
         partner: &GearSpec,
@@ -461,12 +461,43 @@ mod tests {
                     [q[0] + centre[0], q[1] + centre[1]]
                 })
                 .collect();
-            let (g, crossed) = polyline_gap(&a, true, &b, true, &near_partner, &near_picked);
+            let (g, crossed) = reference_gap(&a, &b, &near_partner, &near_picked);
             result.min_gap = result.min_gap.min(g);
             result.max_gap = result.max_gap.max(g);
             result.overlap |= crossed;
         }
         result
+    }
+
+    /// The smallest distance between two closed polygons and whether they cross, every segment of
+    /// one against every segment of the other: nothing sorted, pruned or shared with the fast path.
+    /// Only segments with an end point that `keep_a` / `keep_b` accepts take part, as there.
+    fn reference_gap(a: &[P], b: &[P], keep_a: &dyn Fn(P) -> bool, keep_b: &dyn Fn(P) -> bool) -> (f64, bool) {
+        let segments = |pts: &[P], keep: &dyn Fn(P) -> bool| -> Vec<(P, P)> {
+            let n = pts.len();
+            (0..n).map(|i| (pts[i], pts[(i + 1) % n])).filter(|&(p, q)| keep(p) || keep(q)).collect()
+        };
+        let to_segment = |p: P, (a, b): (P, P)| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+        };
+        let side = |o: P, p: P, q: P| (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+        let (sa, sb) = (segments(a, keep_a), segments(b, keep_b));
+        let (mut best, mut crossed) = (f64::INFINITY, false);
+        for &(p, q) in &sa {
+            for &(u, v) in &sb {
+                if side(u, v, p) * side(u, v, q) < 0.0 && side(p, q, u) * side(p, q, v) < 0.0 {
+                    crossed = true;
+                    best = 0.0;
+                } else {
+                    let d = to_segment(p, (u, v)).min(to_segment(q, (u, v))).min(to_segment(u, (p, q))).min(to_segment(v, (p, q)));
+                    best = best.min(d);
+                }
+            }
+        }
+        (best, crossed)
     }
 
     /// A gear of each family the guard checks, module 2, face width 10.
@@ -481,11 +512,50 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_windowed_check_matches_the_reference() {
+    /// (picked, partner, position angle theta and picked rotation psi in degrees, extra turn of
+    /// the partner in its pitches beyond the phase)
+    type Case = (GearSpec, GearSpec, f64, f64, f64);
+
+    /// Compares the windowed check with the reference on each case and fillet setting, at
+    /// `samples` samples; gives the counts of comparisons, collisions and clear meshes.
+    fn compare_with_reference(cases: &[Case], fillets: &[bool], samples: usize) -> (usize, usize, usize) {
+        let (mut compared, mut overlapping, mut clear) = (0, 0, 0);
+        for (picked, partner, theta_deg, psi_deg, turn) in cases {
+            for &root_fillet in fillets {
+                let (a, b) = (with_fillet(picked, root_fillet), with_fillet(partner, root_fillet));
+                let (theta, psi) = (theta_deg.to_radians(), psi_deg.to_radians());
+                let a_w = parallel_geometry(&a, &b).centre_distance;
+                let what = format!(
+                    "{:?} z{} + z{} theta {theta_deg} psi {psi_deg} turn {turn} fillet {root_fillet} samples {samples}",
+                    a.gear_type, a.teeth, b.teeth
+                );
+                assert!(a_w.is_finite(), "{what}");
+                let phi = external_phase(&a, &b, psi, theta) + turn * 2.0 * PI / b.teeth as f64;
+                let new = external_mesh_gap(&a, &b, a_w, psi, phi, theta, samples);
+                let old = reference_mesh_gap(&a, &b, a_w, psi, phi, theta, samples);
+                let what = format!("{what}: {new:?} != {old:?}");
+                assert!(old.min_gap.is_finite() && old.max_gap.is_finite(), "{what}");
+                assert_eq!(new.overlap, old.overlap, "{what}");
+                assert!((new.min_gap - old.min_gap).abs() < 1e-12, "{what}");
+                assert!((new.max_gap - old.max_gap).abs() < 1e-12, "{what}");
+                compared += 1;
+                overlapping += usize::from(old.overlap);
+                clear += usize::from(!old.overlap && old.min_gap > 0.0);
+            }
+        }
+        (compared, overlapping, clear)
+    }
+
+    /// Fewer samples than the guard's keep the reference's cost down; both checks see the same
+    /// samples. `the_windowed_check_at_the_guard_sample_count` runs the guard's own count.
+    const BROAD_SAMPLES: usize = 12;
+
+    /// One family's broad set (`of_family`): very unequal pairs, equal small ones, the extremes,
+    /// shifted pairs and undercut pinions the guard refuses, at position angles round the whole
+    /// turn, picked rotations within a few pitches, and partner turns of 0, 1/4 and 1/2 pitch (1/2
+    /// puts its teeth on the picked gear's, so collisions are among the cases too).
+    fn broad_cases(family: usize) -> Vec<Case> {
         let (auto, none) = (ShiftMode::Auto, ShiftMode::None);
-        // (picked teeth, partner teeth, picked shift, partner shift): very unequal pairs, equal
-        // small ones, the extremes, and undercut pinions the guard refuses.
         let pairs = [
             (4, 40, auto.clone(), auto.clone()),
             (4, 4, auto.clone(), auto.clone()),
@@ -502,51 +572,96 @@ mod tests {
             (41, 100, auto.clone(), auto.clone()),
             (100, 400, none.clone(), none.clone()),
             (250, 400, none.clone(), none.clone()),
-            (400, 400, auto.clone(), auto.clone()),
+            (400, 400, auto, none),
         ];
-        // Turns of the partner in its pitches beyond the phase: 0.5 puts its teeth on the picked
-        // gear's, so collisions are among the cases too.
         let turns = [0.0, 0.25, 0.5];
-        // Fewer samples than the guard's keep the reference's cost down; both checks see the same
-        // samples, so their number does not matter to the comparison.
-        let samples = 12;
-        let (mut compared, mut overlapping, mut clear) = (0, 0, 0);
-        for family in 0..5 {
-            for (i, (z1, z2, shift1, shift2)) in pairs.iter().enumerate() {
+        pairs
+            .iter()
+            .enumerate()
+            .map(|(i, (z1, z2, shift1, shift2))| {
                 let k = family * pairs.len() + i;
-                let (hand1, hand2) = if k % 2 == 0 { (Hand::Right, Hand::Left) } else { (Hand::Left, Hand::Right) };
+                let (hand1, hand2) = if k.is_multiple_of(2) { (Hand::Right, Hand::Left) } else { (Hand::Left, Hand::Right) };
                 let picked = of_family(family, *z1, hand1, shift1.clone());
                 let partner = of_family(family, *z2, hand2, shift2.clone());
-                // Position angles round the whole turn and picked rotations within a few pitches.
-                let theta_deg = (k * 37 % 360) as f64 - 180.0;
-                let psi_deg = (k * 11 % 23) as f64;
-                let turn = turns[k % turns.len()];
-                for root_fillet in [false, true] {
-                    let (a, b) = (with_fillet(&picked, root_fillet), with_fillet(&partner, root_fillet));
-                    let (theta, psi) = (theta_deg.to_radians(), psi_deg.to_radians());
-                    let a_w = parallel_geometry(&a, &b).centre_distance;
-                    let what = format!(
-                        "{:?} z{} + z{} theta {theta_deg} psi {psi_deg} turn {turn} fillet {root_fillet}",
-                        a.gear_type, a.teeth, b.teeth
-                    );
-                    assert!(a_w.is_finite(), "{what}");
-                    let phi = external_phase(&a, &b, psi, theta) + turn * 2.0 * PI / b.teeth as f64;
-                    let new = external_mesh_gap(&a, &b, a_w, psi, phi, theta, samples);
-                    let old = reference_mesh_gap(&a, &b, a_w, psi, phi, theta, samples);
-                    let what = format!("{what}: {new:?} != {old:?}");
-                    assert!(old.min_gap.is_finite() && old.max_gap.is_finite(), "{what}");
-                    assert_eq!(new.overlap, old.overlap, "{what}");
-                    assert!((new.min_gap - old.min_gap).abs() < 1e-12, "{what}");
-                    assert!((new.max_gap - old.max_gap).abs() < 1e-12, "{what}");
-                    compared += 1;
-                    overlapping += usize::from(old.overlap);
-                    clear += usize::from(!old.overlap && old.min_gap > 0.0);
-                }
-            }
-        }
-        assert_eq!(compared, 160);
-        // The cases include collisions, not only clean meshes, and clean meshes, not only collisions.
-        assert!(overlapping >= 20 && clear >= 20, "{overlapping} overlapping, {clear} clear");
+                (picked, partner, (k * 37 % 360) as f64 - 180.0, (k * 11 % 23) as f64, turns[k % turns.len()])
+            })
+            .collect()
+    }
+
+    fn check_family(family: usize) {
+        let (compared, overlapping, clear) = compare_with_reference(&broad_cases(family), &[false, true], BROAD_SAMPLES);
+        assert_eq!(compared, 32);
+        // Collisions, not only clean meshes, and clean meshes, not only collisions.
+        assert!(overlapping >= 4 && clear >= 4, "family {family}: {overlapping} overlapping, {clear} clear");
+    }
+
+    // One test per family, so that they run in parallel.
+    #[test]
+    fn the_windowed_check_matches_the_reference_spur() {
+        check_family(0);
+    }
+
+    #[test]
+    fn the_windowed_check_matches_the_reference_helical_20() {
+        check_family(1);
+    }
+
+    #[test]
+    fn the_windowed_check_matches_the_reference_helical_35() {
+        check_family(2);
+    }
+
+    #[test]
+    fn the_windowed_check_matches_the_reference_herringbone() {
+        check_family(3);
+    }
+
+    #[test]
+    fn the_windowed_check_matches_the_reference_double_helical() {
+        check_family(4);
+    }
+
+    #[test]
+    fn the_windowed_check_matches_the_reference_unequal_widths_and_angles() {
+        let (auto, none) = (ShiftMode::Auto, ShiftMode::None);
+        // Unequal face widths change the mid-plane twist, so the rotations.
+        let cases = [
+            (helical(20, Hand::Right, none.clone(), 10.0), helical(30, Hand::Left, none.clone(), 6.0), 30.0, 7.0, 0.0),
+            (helical(20, Hand::Left, auto.clone(), 6.0), helical(30, Hand::Right, auto.clone(), 10.0), -45.0, 3.0, 0.5),
+            (helical(6, Hand::Left, auto.clone(), 8.0), helical(60, Hand::Right, auto.clone(), 8.0), 90.0, 0.0, 0.0),
+            (helical(6, Hand::Right, auto.clone(), 4.0), helical(60, Hand::Left, auto.clone(), 8.0), 120.0, 2.0, 0.25),
+            (spur(20, none.clone()), spur(40, none.clone()), 37.0, 11.0, 0.0),
+            (spur(5, auto.clone()), spur(400, auto.clone()), 120.0, 3.0, 0.0),
+            (spur(10, auto.clone()), spur(20, auto.clone()), -45.0, 2.0, 0.0),
+            (spur(30, ShiftMode::Manual(-0.3)), spur(50, ShiftMode::Manual(0.3)), 200.0, 0.0, 0.0),
+            (spur(400, auto.clone()), spur(400, auto), 90.0, 0.0, 0.25),
+        ];
+        let (compared, overlapping, _) = compare_with_reference(&cases, &[false, true], BROAD_SAMPLES);
+        assert_eq!(compared, 18);
+        assert!(overlapping >= 2, "{overlapping}");
+    }
+
+    #[test]
+    fn the_windowed_check_at_the_guard_sample_count() {
+        let (auto, none) = (ShiftMode::Auto, ShiftMode::None);
+        let dh = |z, hand| of_family(4, z, hand, ShiftMode::Auto);
+        // Small pinions, very unequal pairs, shifted pairs and colliding ones (an undercut pinion,
+        // half a pitch out of phase).
+        let cases = [
+            (spur(4, auto.clone()), spur(40, auto.clone()), 0.0, 0.0, 0.0),
+            (spur(5, auto.clone()), spur(400, auto.clone()), 120.0, 3.0, 0.0),
+            (spur(8, none.clone()), spur(40, none.clone()), 0.0, 0.0, 0.0),
+            (spur(12, ShiftMode::Manual(0.4)), spur(30, ShiftMode::Manual(0.1)), -45.0, 2.0, 0.0),
+            (spur(25, ShiftMode::Manual(-0.2)), spur(25, ShiftMode::Manual(0.3)), 200.0, 0.0, 0.5),
+            (spur(20, none.clone()), spur(40, none.clone()), 37.0, 11.0, 0.5),
+            (helical(6, Hand::Left, auto.clone(), 8.0), helical(60, Hand::Right, auto.clone(), 8.0), 90.0, 0.0, 0.0),
+            (helical(20, Hand::Right, none.clone(), 10.0), helical(30, Hand::Left, none, 6.0), 30.0, 7.0, 0.0),
+            (of_family(3, 10, Hand::Right, auto.clone()), of_family(3, 10, Hand::Left, auto), 0.0, 5.0, 0.25),
+            (dh(17, Hand::Left), dh(100, Hand::Right), -120.0, 1.0, 0.0),
+        ];
+        let (compared, overlapping, clear) = compare_with_reference(&cases, &[false, true], MESH_SAMPLES);
+        assert_eq!(compared, 20);
+        assert!(overlapping >= 4 && clear >= 4, "{overlapping} overlapping, {clear} clear");
     }
 
     #[test]
