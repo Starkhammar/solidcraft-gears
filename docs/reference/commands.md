@@ -319,6 +319,20 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   these point-contact pairs `motion.interference` reports a collision's `depth_mm` but often not
   its volume (`volume_mm3: null`, `not_measured`: SMLib refuses the intersection body, "Bad
   CurveCusp"); a collision is still reported (`clear: false`).
+- **Editing linked gears** (`create` with `gear_id`, `edit_rules::check_edit`, before any build
+  command; one more `component.list` when the gear has links). A gear with a `gear` or `crossed`
+  link keeps type, module, teeth, pressure angle, helix angle, hand, effective profile shift,
+  addendum, dedendum, backlash and (double helical) groove; a meshing herringbone or double
+  helical gear also its face width. A face width change must keep 1 mm of axial overlap with a
+  parallel mate and the crossed contact 1 mm inside the teeth; on a shaft, growth into a
+  neighbour is refused and a changed gap warned (`shaft_gap`). Verified on real bodies
+  (2026-11-29, `just mesh-check`, 19 samples each, all `clear: true`): `edit-spur-width` (spur
+  pair driven to 7 deg, g1 rebuilt 12 wide with hub, D bore and holes, g2 rebuilt 8 wide without
+  fillet), `edit-shaft-train` (driven to 11 deg, g2 rebuilt 8 wide with a hub, g1 rebuilt 7 wide:
+  `shaft_gap` 3.00 mm), `edit-crossed-bore` (crossed pair driven to 5 deg, the tilted g2 rebuilt
+  with a hex bore). A rebuilt crossed partner stays tilted in place (case
+  `edit-crossed-partner-bore` on `crossed-pair.sc`: bbox and centre of mass unchanged, volume less
+  the bore).
 - **A field shown under its controller's default must also be shown without it.** SolidCraft
   drops a field whose condition is false, and a missing controller matches neither `eq` nor `in`
   (plugins.md, "Conditional fields"), so `{"field": "size_by", "eq": "teeth"}` hid `teeth` from a

@@ -1,0 +1,7 @@
+{
+  "description": "shaft-pair.sc (g1 z 0..10, g2 on its shaft z 10..20, no gap): g1 rebuilt 12 wide would run into g2, which an edit never moves: refused.",
+  "entry": "create",
+  "params": {"gear_id": "g1", "face_width": 12, "bore_type": "none", "root_fillet": false},
+  "design": "shaft-pair.sc",
+  "expect": {"error": "invalid_input", "message": "run into gear g2"}
+}

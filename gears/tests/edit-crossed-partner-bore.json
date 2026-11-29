@@ -1,0 +1,19 @@
+{
+  "description": "crossed-pair.sc (g1 helical R z20; g2 helical R 25 deg z15 on a crossed axis: its stored axis is Z, the 45 degree tilt is its placement's transform). g2 rebuilt with a 5 mm round bore (5.2 with the oversize), all its other fields as stored: it stays tilted and in place. Before the edit (measured): g2 bbox min (19.283555, -16.650625, -11.574641), max (56.384893, 16.598954, 21.643889), centre of mass (37.834224, 0, 5), volume 8340.487; an upright g2 would span only z 1.46..11.46. After: the same bbox and centre of mass, volume 8340.487 - pi 2.6^2 10 = 8128.115.",
+  "entry": "create",
+  "params": {"gear_id": "g2", "type": "helical", "module": 2, "teeth": 15, "pressure_angle": 20, "face_width": 10, "helix_angle": 25, "hand": "right",
+             "profile_shift_mode": "none", "addendum": 1, "dedendum": 1.25, "backlash": 0.1, "bore_type": "round", "bore_diameter": 5, "root_fillet": false},
+  "design": "crossed-pair.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g2", "component": "Helical m2 z15 β25 (g2)", "warnings": []}},
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {"name": "g1 Gear", "volume_mm3": 13896.946},
+        {"name": "g2 Gear", "volume_mm3": 8128.115, "center_of_mass": [37.834224, 0, 5],
+         "bbox": {"min": [19.283555, -16.650625, -11.574641], "max": [56.384893, 16.598954, 21.643889]}}
+      ]
+    },
+    "tolerance": 0.001
+  }
+}

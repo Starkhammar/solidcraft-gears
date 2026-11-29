@@ -1,6 +1,7 @@
 //! Gears: a SolidCraft command plugin.
 
 pub mod build;
+pub mod edit_rules;
 pub mod entries;
 pub mod frame;
 pub mod host;

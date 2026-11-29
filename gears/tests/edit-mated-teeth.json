@@ -1,0 +1,7 @@
+{
+  "description": "spur-pair.sc (g1 spur z20 meshing g2 z40, linked): a rebuild of g1 with 21 teeth would break the mesh, so it is refused before anything is built, naming the mate.",
+  "entry": "create",
+  "params": {"gear_id": "g1", "teeth": 21, "bore_type": "none", "root_fillet": false},
+  "design": "spur-pair.sc",
+  "expect": {"error": "invalid_input", "message": "meshes with g2"}
+}

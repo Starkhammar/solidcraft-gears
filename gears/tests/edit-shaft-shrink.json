@@ -1,0 +1,10 @@
+{
+  "description": "shaft-pair.sc: g1 rebuilt 8 wide leaves a 2 mm gap below g2 (z 10..20, not moved): built, and the reply warns shaft_gap.",
+  "entry": "create",
+  "params": {"gear_id": "g1", "face_width": 8, "bore_type": "none", "root_fillet": false},
+  "design": "shaft-pair.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1", "warnings": [{"code": "shaft_gap", "message": "the gap to gear g2 on the same shaft is now 2.00 mm"}]}},
+    "model": {"body_count": 2}
+  }
+}

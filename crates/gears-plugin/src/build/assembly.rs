@@ -140,6 +140,16 @@ pub fn component_ref(list: &Value, component: &Value) -> Value {
     }
 }
 
+/// The id of the gear's placement in a `component.list` reply: its stored id, else the id of
+/// the placement of its stored name in its component (none when the reply gives no id).
+pub fn placement_id(list: &Value, id: &str, record: &GearRecord) -> Result<Option<u64>, HostError> {
+    if record.occurrence_id.is_some() {
+        return Ok(record.occurrence_id);
+    }
+    let component = find_component(list, id, record)?;
+    Ok(occurrences(component).find(|o| o["name"] == record.occurrence.as_str()).and_then(|o| o["id"].as_u64()))
+}
+
 /// The gear's frame where its component now is, from a `component.list` reply: the stored
 /// placement carried by the transform of the gear's placement (a joint may have turned it). The
 /// placement is found by its id, else by its stored name inside the gear's component.

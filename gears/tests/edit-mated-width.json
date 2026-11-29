@@ -1,0 +1,11 @@
+{
+  "description": "spur-pair.sc: a meshing spur gear may change its face width. g1 rebuilt 12 wide (z 0..12, its mate g2 z 0..10 keeps 10 mm of overlap): volume 12 x 1221.6615 (outline area of z20, backlash 0.1, no fillet) + g2's 10 x 4973.8431 = 64398.369.",
+  "entry": "create",
+  "params": {"gear_id": "g1", "face_width": 12, "bore_type": "none", "root_fillet": false},
+  "design": "spur-pair.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1", "warnings": []}},
+    "model": {"body_count": 2, "total": {"volume_mm3": 64398.369}},
+    "tolerance": 0.001
+  }
+}

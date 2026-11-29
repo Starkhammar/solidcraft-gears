@@ -1,8 +1,10 @@
 //! The plugin's entries, against any host.
 
 use crate::build::assembly::{
-    begin_component, component_frame_from, component_ref, find_component, finish_component, remove_geometry, rename_component,
+    begin_component, component_frame_from, component_ref, find_component, finish_component, placement_id, remove_geometry,
+    rename_component,
 };
+use crate::edit_rules::{check_edit, gear_frames, linked};
 use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
 use crate::frame::Frame;
@@ -102,7 +104,15 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
             if moves_the_gear(raw, &params.placement, &old.placement) {
                 notes.push(json!({"code": "placement_ignored", "message": PLACEMENT_IGNORED}));
             }
-            (id.clone(), rebuild(host, id, old, spec, &dims, preview)?)
+            // A linked gear may change only what keeps its meshes and shaft whole.
+            let mut ids = linked(&store, id);
+            if !ids.is_empty() {
+                let list = host.run("component.list", json!({}))?;
+                ids.push(id.clone());
+                let frames = gear_frames(&list, &store, &ids)?;
+                notes.extend(check_edit(&store, id, spec, &frames).map_err(EntryError::Invalid)?);
+            }
+            (id.clone(), rebuild(host, &store, id, old, spec, &dims, preview)?)
         }
     };
     let reply = json!({
@@ -151,9 +161,11 @@ fn moves_the_gear(raw: &Value, asked: &Placement, stored: &Placement) -> bool {
 /// placement and the joint are kept, so `pos_*` and `axis` of the new params do not apply. The
 /// gear is built in its component's frame, so a gear its joint has turned rebuilds turned. When
 /// the type, module, tooth count or helix angle change, the component takes the name a new gear
-/// of `spec` would get. Returns the updated record.
+/// of `spec` would get, made unique in the design. A record saved without its placement's id
+/// (stage 1) takes the id of the placement found. Returns the updated record.
 fn rebuild(
     host: &mut dyn Host,
+    store: &Store,
     id: &str,
     old: &GearRecord,
     spec: &GearSpec,
@@ -162,15 +174,15 @@ fn rebuild(
 ) -> Result<GearRecord, HostError> {
     let list = host.run("component.list", json!({}))?;
     let frame = component_frame_from(&list, id, old)?;
+    let occurrence_id = placement_id(&list, id, old)?;
     // By name, as stage 1 did, unless another component shares it (then by id, V5).
     host.run("component.activate", json!({"component": component_ref(&list, find_component(&list, id, old)?)}))?;
     remove_geometry(host, id, old)?;
     let mut built = build_teeth(host, id, spec, &frame, preview)?;
     build_centre(host, id, spec, dims, &frame, &mut built, preview)?;
     host.run("component.activate.parent", json!({}))?;
-    let name = component_name(spec, id);
-    let (component, occurrence) = if name != component_name(&old.spec, id) {
-        rename_component(host, id, old, &name)?
+    let (component, occurrence) = if component_name(spec, id) != component_name(&old.spec, id) {
+        rename_component(host, id, old, &unique_component_name(store, spec, id))?
     } else {
         (old.component.clone(), old.occurrence.clone())
     };
@@ -181,6 +193,7 @@ fn rebuild(
         body: built.body,
         features: built.features,
         sketches: built.sketches,
+        occurrence_id,
         ..old.clone()
     })
 }
@@ -260,14 +273,15 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
 }
 
 /// [`component_name`], or, when the design already has a component of that name (the user's),
-/// `<name> (<id>)`, also for g1: so the new component's placement is `<name>:1` (V5).
+/// the first free one of `<name> (<id>)` (also for g1), `<name> (<id> 2)`, `<name> (<id> 3)`, ...,
+/// where `<name>` is the name without the id: so the component's placement is `<name>:1` (V5).
 pub(crate) fn unique_component_name(store: &Store, spec: &GearSpec, id: &str) -> String {
-    let name = component_name(spec, id);
-    if store.component_names.contains(&name) {
-        format!("{name} ({id})")
-    } else {
-        name
-    }
+    let plain = component_name(spec, "g1");
+    std::iter::once(component_name(spec, id))
+        .chain(std::iter::once(format!("{plain} ({id})")))
+        .chain((2..).map(|n| format!("{plain} ({id} {n})")))
+        .find(|name| !store.component_names.contains(name))
+        .expect("an endless list of names has a free one")
 }
 
 /// "Spur m2 z20", "Helical m2 z20 β20", "Herringbone m2 z20 β20", "Double helical m2 z20 β20"; from the second gear on the id
@@ -1051,6 +1065,50 @@ mod tests {
         assert_eq!(reply["gear"], "g1");
         // a design without a same-named component: activated by name, as stage 1 did
         assert_eq!(find(&host, "component.activate"), [&json!({"component": "Spur m2 z20"})]);
+    }
+
+    #[test]
+    fn a_stage_1_record_gets_its_occurrence_id_at_its_first_rebuild() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        host.document["gears"]["g1"].as_object_mut().unwrap().remove("occurrence_id");
+        execute(&mut host, "create", &json!({"gear_id": "g1", "face_width": 12})).unwrap();
+        assert_eq!(host.document["gears"]["g1"]["occurrence_id"], 3);
+        // and keeps it through a renaming rebuild (ids survive a rename)
+        execute(&mut host, "create", &json!({"gear_id": "g1", "teeth": 30})).unwrap();
+        assert_eq!(host.document["gears"]["g1"]["occurrence_id"], 3);
+    }
+
+    #[test]
+    fn a_renaming_rebuild_takes_a_unique_name() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        // the user already has a component of the name 30 teeth would give
+        host.parts.push(FakeComponent { name: "Spur m2 z30".into(), id: 100, occurrence_id: 101, ..FakeComponent::default() });
+        host.calls.clear();
+        let reply = execute(&mut host, "create", &json!({"gear_id": "g1", "teeth": 30})).unwrap();
+        assert_eq!(find(&host, "component.rename"), [&json!({"component": "Spur m2 z20", "name": "Spur m2 z30 (g1)"})]);
+        assert_eq!(reply["component"], "Spur m2 z30 (g1)");
+        let record = Store::load(&mut host).unwrap().gears["g1"].clone();
+        assert_eq!((record.component.as_str(), record.occurrence.as_str()), ("Spur m2 z30 (g1)", "Spur m2 z30 (g1):1"));
+        // the next rebuild finds it
+        execute(&mut host, "create", &json!({"gear_id": "g1", "teeth": 30, "face_width": 12})).unwrap();
+    }
+
+    #[test]
+    fn unique_component_name_tries_until_the_name_is_free() {
+        let mut store = Store::default();
+        let spec = GearSpec::default();
+        assert_eq!(unique_component_name(&store, &spec, "g1"), "Spur m2 z20");
+        store.component_names.insert("Spur m2 z20".into());
+        assert_eq!(unique_component_name(&store, &spec, "g1"), "Spur m2 z20 (g1)");
+        store.component_names.insert("Spur m2 z20 (g1)".into());
+        assert_eq!(unique_component_name(&store, &spec, "g1"), "Spur m2 z20 (g1 2)");
+        store.component_names.insert("Spur m2 z20 (g1 2)".into());
+        assert_eq!(unique_component_name(&store, &spec, "g1"), "Spur m2 z20 (g1 3)");
+        // from g2 on, the id is in the name already
+        store.component_names.insert("Spur m2 z20 (g2)".into());
+        assert_eq!(unique_component_name(&store, &spec, "g2"), "Spur m2 z20 (g2 2)");
     }
 
     #[test]

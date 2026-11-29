@@ -278,9 +278,11 @@ impl Store {
         Ok(())
     }
 
-    /// Checks every gear against its component (`component.list`; the bodies of components that
-    /// share a name are taken together, since SolidCraft allows that): a gear whose component is
-    /// gone, or holds no body, is dropped with every link naming it. A gear whose body is not in
+    /// Checks every gear against its component (`component.list`): the component holding the
+    /// record's placement id, if it still has the stored name; for a record without an id (stage
+    /// 1), the components of the stored name, whose bodies are taken together, since SolidCraft
+    /// allows a shared name. A gear whose component is gone, or holds no body, is dropped with
+    /// every link naming it. A gear whose body is not in
     /// its component under the stored name (the user renamed it) is kept; its `body` is refreshed
     /// to the one body there that no other gear names, or, among several, to the one named
     /// `<id> ...`; otherwise the stored name stays. An unreadable record is left as it is, except
@@ -290,11 +292,16 @@ impl Store {
     pub fn reconcile(&mut self, host: &mut dyn Host) -> Result<Reconciled, HostError> {
         let reply = host.run("component.list", json!({}))?;
         let mut bodies: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        // Each placement id with its component's name and bodies.
+        let mut placed: BTreeMap<u64, (String, Vec<String>)> = BTreeMap::new();
         self.component_names.clear();
         for c in reply["components"].as_array().into_iter().flatten() {
             if let Some(name) = c["name"].as_str() {
                 self.component_names.insert(name.to_string());
-                let names = c["bodies"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from);
+                let names: Vec<String> = c["bodies"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+                for occurrence in c["occurrences"].as_array().into_iter().flatten().filter_map(|o| o["id"].as_u64()) {
+                    placed.insert(occurrence, (name.to_string(), names.clone()));
+                }
                 bodies.entry(name.to_string()).or_default().extend(names);
             }
         }
@@ -306,7 +313,13 @@ impl Store {
             .collect();
         let mut result = Reconciled::default();
         for (id, record) in self.gears.iter_mut() {
-            let names = match bodies.get(&record.component) {
+            // By the placement's id when the record has one: its own component, still of the
+            // stored name (a renamed component counts as gone); else by name.
+            let own = match record.occurrence_id {
+                Some(occurrence) => placed.get(&occurrence).filter(|(name, _)| *name == record.component).map(|(_, b)| b),
+                None => bodies.get(&record.component),
+            };
+            let names = match own {
                 None => {
                     result.dropped.push(id.clone());
                     continue;
@@ -648,6 +661,66 @@ mod tests {
         assert_eq!(store.gears["g1"].body, "g1 Gear");
         assert_eq!(store.gears["g2"].body, "g2 Gear");
         assert_eq!(store.gears["g3"].body, "g3 Gear copy");
+    }
+
+    /// `three_gears()` with occurrence ids 11, 21, 31 and a design holding their components (ids
+    /// 10, 20, 30) with their bodies.
+    fn three_gears_by_id() -> (Store, FakeHost) {
+        let mut store = three_gears();
+        for (n, record) in store.gears.values_mut().enumerate() {
+            record.occurrence_id = Some(10 * (n as u64 + 1) + 1);
+        }
+        let mut host = FakeHost::default();
+        host.parts = store
+            .gears
+            .values()
+            .map(|r| FakeComponent {
+                name: r.component.clone(),
+                id: r.occurrence_id.unwrap() - 1,
+                occurrence_id: r.occurrence_id.unwrap(),
+                bodies: vec![r.body.clone()],
+                ..FakeComponent::default()
+            })
+            .collect();
+        (store, host)
+    }
+
+    #[test]
+    fn reconcile_by_occurrence_id_takes_only_the_gears_own_component() {
+        let (mut store, mut host) = three_gears_by_id();
+        // a user's component of g1's name holding a body, listed first
+        host.parts.insert(0, FakeComponent { name: "Spur m2 z20 (g1)".into(), id: 50, occurrence_id: 51, bodies: vec!["Body1".into()], ..FakeComponent::default() });
+        // g1 renamed its body: adopted from its own component, the user's Body1 does not count
+        host.parts[1].bodies = vec!["Big gear".into()];
+        let r = store.reconcile(&mut host).unwrap();
+        assert_eq!((r.dropped.as_slice(), r.refreshed.as_slice()), ([].as_slice(), ["g1".to_string()].as_slice()));
+        assert_eq!(store.gears["g1"].body, "Big gear");
+        // g1's own component without a body: dropped, although the same-named one holds one
+        host.parts[1].bodies.clear();
+        assert_eq!(store.reconcile(&mut host).unwrap().dropped, ["g1"]);
+    }
+
+    #[test]
+    fn reconcile_drops_a_stale_occurrence_id() {
+        let (mut store, mut host) = three_gears_by_id();
+        // g2's placement is gone; a component of its name (another placement id) is there
+        host.parts[1].occurrence_id = 99;
+        assert_eq!(store.reconcile(&mut host).unwrap().dropped, ["g2"]);
+        assert_eq!(store.gears.keys().collect::<Vec<_>>(), ["g1", "g3"]);
+        assert!(store.links.iter().all(|l| l.a != "g2" && l.b != "g2"));
+    }
+
+    #[test]
+    fn reconcile_drops_an_occurrence_id_of_a_component_of_another_name() {
+        let (mut store, mut host) = three_gears_by_id();
+        // g3's placement id now belongs to a component of another name (renamed by the user)
+        host.parts[2].name = "My gear".into();
+        assert_eq!(store.reconcile(&mut host).unwrap().dropped, ["g3"]);
+        // a record without an id is still found by name
+        let (mut store, mut host) = three_gears_by_id();
+        store.gears.get_mut("g2").unwrap().occurrence_id = None;
+        host.parts[1].occurrence_id = 99;
+        assert!(store.reconcile(&mut host).unwrap().dropped.is_empty());
     }
 
     #[test]

@@ -1,0 +1,8 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "helical"}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 15, "helix_angle": 25, "hand": "right"}}},
+  {"command": "joint.drive", "params": {"joint": "g1 Axis", "value": 5}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"gear_id": "g2", "type": "helical", "teeth": 15, "helix_angle": 25, "hand": "right", "profile_shift_mode": "none", "bore_type": "hex", "bore_diameter": 6}}},
+  {"command": "motion.study", "params": {"name": "pitch", "steps": 18, "keys": [{"joint": "g1 Axis", "points": [[0, 5.0], [18, 23.0]]}]}},
+  {"command": "motion.interference", "params": {"study": "pitch", "budget_s": 600}}
+]}

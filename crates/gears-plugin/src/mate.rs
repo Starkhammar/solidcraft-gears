@@ -35,11 +35,12 @@ fn refuse(field: &'static str, reason: String) -> EntryError {
 }
 
 /// A partner worked out for one relation: its spec, where it stands, its phase (radians), the
-/// link kind, and the relation's own numbers for the reply.
+/// relation as the reply names it, the link kind, and the relation's own numbers for the reply.
 struct Planned {
     partner: GearSpec,
     placed: Frame,
     phase: f64,
+    relation: &'static str,
     kind: &'static str,
     numbers: Vec<(&'static str, Value)>,
 }
@@ -67,7 +68,7 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         Relation::Crossed => plan_crossed(&picked, &params, teeth)?,
         _ => plan_meshes(&picked, &params, teeth)?,
     };
-    let Planned { partner, placed, phase, kind, numbers } = plan;
+    let Planned { partner, placed, phase, relation, kind, numbers } = plan;
 
     let axis = picked.record.placement.axis;
     let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, Joining::Own, preview)?;
@@ -81,7 +82,7 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         "component": record.component,
         "body": record.body,
         "joint": record.joint,
-        "relation": if kind == kinds::CROSSED { "crossed" } else { "meshes" },
+        "relation": relation,
         "link": {"a": link.a, "b": link.b, "kind": link.kind},
         "phase": phase.to_degrees(),
         "partner": to_params(&partner, &record.placement, None),
@@ -127,7 +128,7 @@ fn plan_meshes(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plann
         ("working_pressure_angle", json!(pair.working_pressure_angle.to_degrees())),
         ("contact_ratio", json!(pair.contact_ratio)),
     ];
-    Ok(Planned { partner, placed, phase, kind: kinds::GEAR, numbers })
+    Ok(Planned { partner, placed, phase, relation: "meshes", kind: kinds::GEAR, numbers })
 }
 
 /// Meshes with, on crossed axes: a helical partner whose axis is the picked axis turned by the
@@ -163,7 +164,7 @@ fn plan_crossed(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plan
         ("centre_distance", json!(pair.centre_distance)),
         ("ratio", json!(pair.ratio)),
     ];
-    Ok(Planned { partner, placed, phase, kind: kinds::CROSSED, numbers })
+    Ok(Planned { partner, placed, phase, relation: "crossed", kind: kinds::CROSSED, numbers })
 }
 
 /// The specification of a gear on the picked gear's shaft: free (the two do not mesh). Type
@@ -207,7 +208,7 @@ fn shaft_spec(picked: &GearSpec, params: &MateParams, teeth: u32) -> Result<Gear
 }
 
 /// The height of a gear's hub above its upper face (0 without one).
-fn hub_height(spec: &GearSpec) -> f64 {
+pub(crate) fn hub_height(spec: &GearSpec) -> f64 {
     spec.centre.hub.map_or(0.0, |(_, h)| h)
 }
 
@@ -758,6 +759,24 @@ mod tests {
         assert_eq!(store.links, [Link { a: "g1".into(), b: "g2".into(), kind: "crossed".into() }]);
         let g2 = &store.gears["g2"];
         assert_eq!((g2.spec.teeth, g2.joint.as_str(), g2.placement.axis), (15, "g2 Axis", Axis::Z));
+        assert!((0..3).all(|i| (g2.placement.origin[i] - origin[i]).abs() < 1e-6), "{:?}", g2.placement);
+    }
+
+    #[test]
+    fn crossed_partner_of_its_own_width_starts_half_its_width_before_the_contact() {
+        let mut host = with_g1(json!({"type": "helical", "bore_type": "none"}));
+        let params = json!({"gear_id": "g1", "relation": "crossed", "helix_angle": 25, "hand": "right", "teeth": 15,
+                            "own_face_width": true, "face_width": 6});
+        execute(&mut host, "mate", &params).unwrap();
+        // contact centre C = (37.834224, 0, 5) on g1's mid-plane; the partner's axis z2 = (0, h, h);
+        // its origin is C - (6 / 2) z2
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let origin = [37.834224, -3.0 * h, 5.0 - 3.0 * h];
+        let joint = find(&host, "joint.as_built")[0];
+        assert!(close_to(&joint["at"]["point"], &origin, 1e-6) && close_to(&joint["at"]["z"], &[0.0, h, h], 1e-9), "{joint}");
+        assert!(close_to(&profile(&host, "g2")["plane"]["origin"], &origin, 1e-6), "{}", profile(&host, "g2"));
+        let g2 = &Store::load(&mut host).unwrap().gears["g2"];
+        assert_eq!(g2.spec.face_width, 6.0);
         assert!((0..3).all(|i| (g2.placement.origin[i] - origin[i]).abs() < 1e-6), "{:?}", g2.placement);
     }
 
