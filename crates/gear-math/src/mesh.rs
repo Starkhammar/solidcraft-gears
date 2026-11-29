@@ -2,7 +2,7 @@
 //! Lengths in mm, angles in radians.
 
 use crate::dims::{cyl_dims, inv, undercut_free_shift, CylDims};
-use crate::mesh_check::{external_mesh_gap, MESH_SAMPLES};
+use crate::mesh_check::{external_interferes, MESH_SAMPLES};
 use crate::phase::external_phase;
 use crate::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError};
 use std::f64::consts::PI;
@@ -172,8 +172,7 @@ pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelP
     }
     // The rules above can miss a collision; the sections through one pitch cannot.
     let partner_rotation = external_phase(picked, partner, 0.0, 0.0);
-    let gap = external_mesh_gap(picked, partner, pair.centre_distance, 0.0, partner_rotation, 0.0, MESH_SAMPLES);
-    if crate::mesh_check::sections_interfere(gap.min_gap, gap.overlap) {
+    if external_interferes(picked, partner, pair.centre_distance, 0.0, partner_rotation, 0.0, MESH_SAMPLES) {
         return collision_refusal(picked, partner);
     }
     Ok(pair)

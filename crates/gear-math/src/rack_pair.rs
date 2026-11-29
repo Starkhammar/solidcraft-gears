@@ -149,7 +149,7 @@ pub fn check_rack(pinion: &GearSpec, rack: &GearSpec) -> Result<RackPair, SpecEr
 /// pitch, so every phase is one of those the pitch of travel passes through).
 fn teeth_collide(pinion: &GearSpec, rack: &GearSpec) -> bool {
     let shift = rack_shift(pinion, 0.0, 0.0);
-    rack_interferes(pinion, &rack_beyond_reach(pinion, rack, shift), 0.0, 0.0, shift, MESH_SAMPLES)
+    rack_interferes(pinion, &rack_beyond_reach(pinion, rack, shift), 0.0, 0.0, shift, MESH_SAMPLES, true)
 }
 
 /// Why `pinion` and `rack` collide. An undercut pinion is told to use automatic profile shift,
@@ -185,12 +185,20 @@ const STANDARD_ADDENDUM: f64 = 1.0;
 const STANDARD_DEDENDUM: f64 = 1.25;
 
 /// `rack` with as many teeth as put both its ends, over one pitch of travel with its middle space
-/// at `shift`, a pitch and more beyond the pinion's tip circle: within the pinion's reach it is
-/// the endless rack. Not validated (it may be longer than a rack is built).
+/// at `shift`, a pitch and more beyond the chord the pinion's reach (its tip circle plus the
+/// check's margin) cuts from the rack's tip line: no rack point beyond that chord can take part,
+/// so within it this is the endless rack. Its teeth grow with the square root of the pinion's
+/// size, not with its tooth count (a 400-tooth pinion of module 1: 28 teeth, where a rack past its
+/// tip circle had 134). Not validated.
 fn rack_beyond_reach(pinion: &GearSpec, rack: &GearSpec, shift: f64) -> GearSpec {
     let p = rack_pitch(rack);
-    let reach = cyl_dims(pinion).tip_r + 1.0;
-    let half = ((reach + shift.abs()) / p).ceil() as u32 + 2;
+    let d1 = cyl_dims(pinion);
+    // The check keeps rack points within tip_r + 0.5 of the pinion's centre; 1.0 here for slack.
+    let reach = d1.tip_r + 1.0;
+    // Every rack point lies at least this far along n from the pinion's centre: the tip line.
+    let tips = d1.pitch_r + d1.x * d1.m_n - rack.addendum * rack.module;
+    let chord = if tips > 0.0 { (reach * reach - tips * tips).max(0.0).sqrt() } else { reach };
+    let half = ((chord + shift.abs()) / p).ceil() as u32 + 2;
     GearSpec { teeth: 2 * half, ..rack.clone() }
 }
 
@@ -787,6 +795,36 @@ mod tests {
         let tall_pinion = GearSpec { addendum: 1.0, dedendum: 1.3, ..spur(10, ShiftMode::None) };
         let e = check_rack(&tall_pinion, &straight_rack(20)).unwrap_err();
         assert!(e.reason.ends_with("is undercut; use automatic profile shift on it"), "{}", e.reason);
+    }
+
+    #[test]
+    fn the_endless_rack_needs_only_the_reach_chord() {
+        // Beyond the chord the pinion's reach cuts from the rack's tip line no rack point takes
+        // part: a rack of that length gives the same sections as one reaching past the tip circle
+        // (to rounding: its middle space has another index).
+        let m1 = |s: GearSpec| GearSpec { module: 1.0, ..s };
+        let cases = [
+            (spur(20, ShiftMode::None), straight_rack(10)),
+            (spur(10, ShiftMode::None), straight_rack(10)),
+            (helical(20, Hand::Right, ShiftMode::None), left_rack(10)),
+            (m1(spur(400, ShiftMode::None)), m1(straight_rack(10))),
+            (spur(400, ShiftMode::None), straight_rack(10)),
+        ];
+        for (pinion, rack) in &cases {
+            let shift = rack_shift(pinion, 0.0, 0.0);
+            let chord = rack_beyond_reach(pinion, rack, shift);
+            let p = rack_pitch(rack);
+            let half = ((cyl_dims(pinion).tip_r + 1.0 + shift.abs()) / p).ceil() as u32 + 2;
+            let long = GearSpec { teeth: 2 * half, ..rack.clone() };
+            for extra in [0.0, p / 2.0] {
+                let g = |r: &GearSpec| rack_mesh_gap(pinion, r, 0.0, 0.0, shift + extra, MESH_SAMPLES);
+                let (a, b) = (g(&chord), g(&long));
+                let what = format!("z{} {:?}: {} teeth for {}: {a:?} != {b:?}", pinion.teeth, pinion.shift, chord.teeth, long.teeth);
+                assert_eq!(a.overlap, b.overlap, "{what}");
+                assert!((a.min_gap - b.min_gap).abs() < 1e-12 && (a.max_gap - b.max_gap).abs() < 1e-12, "{what}");
+            }
+        }
+        assert_eq!(rack_beyond_reach(&cases[3].0, &cases[3].1, 0.0).teeth, 28);
     }
 
     #[test]

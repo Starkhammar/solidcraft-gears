@@ -238,6 +238,38 @@ pub fn external_mesh_gap(
     position_angle: f64,
     samples: usize,
 ) -> MeshGap {
+    let how = Sampling { samples, refine_below: None, periodic: true, stop_at_interference: false };
+    external_gap(picked, partner, centre_distance, picked_rotation, partner_rotation, position_angle, how)
+}
+
+/// Whether [`external_mesh_gap`]'s sections interfere ([`sections_interfere`]) on any of
+/// `samples` samples, or, about each sample whose gap is small, on any position the refinement
+/// down to 1/1440 of a pitch visits ([`sample_pitch`]); stops at the first that does (m2 pa25
+/// z35 with z8, backlash 0.03: 48 samples find a least gap of 0.0000009 mm, 1440 a crossing).
+pub(crate) fn external_interferes(
+    picked: &GearSpec,
+    partner: &GearSpec,
+    centre_distance: f64,
+    picked_rotation: f64,
+    partner_rotation: f64,
+    position_angle: f64,
+    samples: usize,
+) -> bool {
+    let how = Sampling { samples, refine_below: Some(refine_threshold(picked, partner)), periodic: true, stop_at_interference: true };
+    let g = external_gap(picked, partner, centre_distance, picked_rotation, partner_rotation, position_angle, how);
+    sections_interfere(g.min_gap, g.overlap)
+}
+
+/// [`external_mesh_gap`], sampled as `how` says.
+fn external_gap(
+    picked: &GearSpec,
+    partner: &GearSpec,
+    centre_distance: f64,
+    picked_rotation: f64,
+    partner_rotation: f64,
+    position_angle: f64,
+    how: Sampling,
+) -> MeshGap {
     let (tip1, tip2) = (cyl_dims(picked).tip_r, cyl_dims(partner).tip_r);
     let (z1, z2) = (picked.teeth as f64, partner.teeth as f64);
     let (s, c) = position_angle.sin_cos();
@@ -252,17 +284,12 @@ pub fn external_mesh_gap(
     };
     let near_picked = |p: P| p[0] * p[0] + p[1] * p[1] < reach2 * reach2;
     let (base1, base2) = (picked_rotation + mid_twist(picked), partner_rotation + mid_twist(partner));
-    let mut result = MeshGap { min_gap: f64::INFINITY, max_gap: f64::NEG_INFINITY, overlap: false };
-    for i in 0..samples {
-        let e = 2.0 * PI / z1 * i as f64 / samples as f64;
+    sample_pitch(how, &mut |t| {
+        let e = 2.0 * PI / z1 * t;
         let a = side1.placed_pieces(base1 + e, [0.0, 0.0], position_angle, &near_partner);
         let b = side2.placed_pieces(base2 - e * z1 / z2, centre, position_angle + PI, &near_picked);
-        let (g, crossed) = pieces_gap(&a, &b);
-        result.min_gap = result.min_gap.min(g);
-        result.max_gap = result.max_gap.max(g);
-        result.overlap |= crossed;
-    }
-    result
+        pieces_gap(&a, &b)
+    })
 }
 
 /// The mid-plane sections of a pinion inside a ring: the pinion at the origin turned
@@ -437,6 +464,14 @@ fn refine_threshold(pinion: &GearSpec, partner: &GearSpec) -> f64 {
 /// regular step shows as a small gap at the samples beside it, falling towards it, and is
 /// followed down; a stretch of small but steady gaps stops after a level or two. A pair whose
 /// samples all lie near its nominal gap costs nothing more.
+///
+/// The trigger is empirical, not a proof: it finds a collision between two regular samples only
+/// when a sample beside it has a gap below the threshold. In every sweep it held with room to
+/// spare: in a 5,000-pair rack sweep (stage 2b review) the collisions found between samples had
+/// a neighbouring regular gap of at most 3.6e-5 mm, against a threshold of at least 0.002 mm;
+/// the external, internal and rack sweeps of stage 2b found no collision at 1440 samples that
+/// the refinement missed. Dense-reference tests at backlash 0.1, 0.02 and 0.005 hold it to that
+/// (`the_refined_checks_match_a_dense_reference_at_low_backlash`).
 /// `max_gap` is over the regular samples; `min_gap` and `overlap` over every position visited.
 fn sample_pitch(how: Sampling, gap_at: &mut dyn FnMut(f64) -> (f64, bool)) -> MeshGap {
     let per = if how.refine_below.is_some() { FINE_PER_PITCH.div_ceil(how.samples.max(1)) } else { 1 };
@@ -523,6 +558,10 @@ pub fn rack_mesh_gap(
 /// Whether [`rack_mesh_gap`]'s sections cross or touch (overlap, or a least gap of 0 or less) on
 /// any of `samples` samples, or, about each sample whose gap is small, on any position the
 /// refinement down to 1/1440 of a pitch visits ([`sample_pitch`]); stops at the first that does.
+///
+/// `endless`: the rack stands for an endless one (its ends beyond the pinion's reach), so the
+/// position one pitch on is the position at 0, and the refinement wraps round as for wheels.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn rack_interferes(
     pinion: &GearSpec,
     rack: &GearSpec,
@@ -530,8 +569,9 @@ pub(crate) fn rack_interferes(
     position_angle: f64,
     shift: f64,
     samples: usize,
+    endless: bool,
 ) -> bool {
-    let how = Sampling { samples, refine_below: Some(refine_threshold(pinion, rack)), periodic: false, stop_at_interference: true };
+    let how = Sampling { samples, refine_below: Some(refine_threshold(pinion, rack)), periodic: endless, stop_at_interference: true };
     let g = rack_gap(pinion, rack, pinion_rotation, position_angle, shift, how);
     sections_interfere(g.min_gap, g.overlap)
 }
@@ -1951,6 +1991,27 @@ mod tests {
     }
 
     #[test]
+    fn the_refinement_wraps_round_a_periodic_pitch() {
+        // A notch just before the end of the pitch (at 1 - 0.2 / 48), steep on its left and
+        // shallow on its right, which runs on past the end: sample 0 lies in its shallow side
+        // (gap 0.004), sample 47 outside its steep one (0.047). Only a periodic pitch (wheels, the
+        // endless rack) refines from sample 0 back to the end, and finds it.
+        let step = 1.0 / 48.0;
+        let notch = |t: f64| {
+            let c = 1.0 - 0.2 * step;
+            // the distance before (negative) or after the notch, round the pitch
+            let u = (t - c + 0.5).rem_euclid(1.0) - 0.5;
+            let depth = if u < 0.0 { 1.0 + u / (0.05 * step) } else { 1.0 - u / (0.7 * step) };
+            let g = 0.047 - 0.06 * depth.max(0.0);
+            (g, g < 0.0)
+        };
+        let refined = Sampling { samples: 48, refine_below: Some(0.0235), periodic: true, stop_at_interference: false };
+        assert!(notch(0.0).0 < 0.0235 && notch(47.0 * step).0 > 0.0235);
+        assert!(sample_pitch(refined, &mut |t| notch(t)).overlap);
+        assert!(!sample_pitch(Sampling { periodic: false, ..refined }, &mut |t| notch(t)).overlap);
+    }
+
+    #[test]
     fn the_refinement_costs_nothing_near_the_nominal_gap() {
         let refined = Sampling { samples: 48, refine_below: Some(0.0235), periodic: false, stop_at_interference: false };
         let mut calls = 0;
@@ -2009,12 +2070,124 @@ mod tests {
             let reference = reference_rack_gap(pinion, &rack, 0.0, 0.0, shift, dense);
             let collides = sections_interfere(reference.min_gap, reference.overlap);
             let what = format!("z{} {:?}: dense {reference:?}", pinion.teeth, pinion.shift);
-            assert_eq!(rack_interferes(pinion, &rack, 0.0, 0.0, shift, MESH_SAMPLES), collides, "{what}");
+            assert_eq!(rack_interferes(pinion, &rack, 0.0, 0.0, shift, MESH_SAMPLES, false), collides, "{what}");
             assert!(reference.min_gap < 0.004, "{what}");
             colliding += usize::from(collides);
             clear += usize::from(!collides);
         }
         assert!(colliding >= 2 && clear >= 2, "{colliding} colliding, {clear} clear");
+    }
+
+    /// Both members' backlash set to `b`.
+    fn backlash(s: &GearSpec, b: f64) -> GearSpec {
+        let mut s = s.clone();
+        s.print.backlash = b;
+        s
+    }
+
+    #[test]
+    fn an_external_collision_between_samples_is_found() {
+        // Module 2, pressure angle 25, z35 and z8 unshifted, backlash 0.03, fillet: the 48
+        // regular samples find a least gap of 0.0000009 mm; 1440 and 4800 a crossing.
+        let at_25 = |s: GearSpec| GearSpec { pressure_angle_deg: 25.0, ..backlash(&with_fillet(&s, true), 0.03) };
+        let (a, b) = (at_25(spur(35, ShiftMode::None)), at_25(spur(8, ShiftMode::None)));
+        let a_w = parallel_geometry(&a, &b).centre_distance;
+        let phi = external_phase(&a, &b, 0.0, 0.0);
+        let regular = external_mesh_gap(&a, &b, a_w, 0.0, phi, 0.0, MESH_SAMPLES);
+        assert!(!sections_interfere(regular.min_gap, regular.overlap), "{regular:?}");
+        let dense = reference_mesh_gap(&a, &b, a_w, 0.0, phi, 0.0, 4800);
+        assert!(sections_interfere(dense.min_gap, dense.overlap), "{dense:?}");
+        assert!(external_interferes(&a, &b, a_w, 0.0, phi, 0.0, MESH_SAMPLES));
+        let e = crate::mesh::check_external(&a, &b).unwrap_err();
+        assert_eq!(e.field, "teeth");
+        assert!(e.reason.starts_with("the teeth of this pair would collide"), "{}", e.reason);
+    }
+
+    /// The refined verdict of each check against a reference at every 1/1440 of a pitch, at
+    /// backlash `b` (0.02 and 0.005; 0.1 is in the dense tests above): pairs near their limits,
+    /// colliding and clear.
+    fn dense_verdicts_agree(check: usize, b: f64) -> (usize, usize) {
+        let dense = FINE_PER_PITCH;
+        let (mut colliding, mut clear) = (0, 0);
+        {
+            match check {
+                0 => {
+                    let at_25 = |s: GearSpec| GearSpec { pressure_angle_deg: 25.0, ..backlash(&with_fillet(&s, true), b) };
+                    for (p, q) in [
+                        (at_25(spur(35, ShiftMode::None)), at_25(spur(8, ShiftMode::None))),
+                        (backlash(&spur(20, ShiftMode::None), b), backlash(&spur(40, ShiftMode::None), b)),
+                        (backlash(&spur(9, ShiftMode::None), b), backlash(&spur(30, ShiftMode::None), b)),
+                        (backlash(&helical(12, Hand::Right, ShiftMode::Auto, 10.0), b), backlash(&helical(30, Hand::Left, ShiftMode::Auto, 10.0), b)),
+                    ] {
+                        let a_w = parallel_geometry(&p, &q).centre_distance;
+                        let phi = external_phase(&p, &q, 0.0, 0.0);
+                        let r = reference_mesh_gap(&p, &q, a_w, 0.0, phi, 0.0, dense);
+                        let collides = sections_interfere(r.min_gap, r.overlap);
+                        assert_eq!(external_interferes(&p, &q, a_w, 0.0, phi, 0.0, MESH_SAMPLES), collides, "z{} + z{} backlash {b}: {r:?}", p.teeth, q.teeth);
+                        colliding += usize::from(collides);
+                        clear += usize::from(!collides);
+                    }
+                }
+                1 => {
+                    let fillet = |s: GearSpec| backlash(&with_fillet(&s, true), b);
+                    for (p, z2) in [(fillet(spur(25, ShiftMode::None)), 33), (fillet(spur(20, ShiftMode::None)), 29), (fillet(spur(20, ShiftMode::None)), 60), (fillet(spur(12, ShiftMode::Auto)), 30)] {
+                        let ring = backlash(&ring_for(&p, z2), b);
+                        let (a, phi) = internal_placement(&p, &ring, 0.0, 0.0);
+                        let r = reference_internal_gap(&p, &ring, a, 0.0, phi, 0.0, dense, Search::Grid);
+                        let collides = sections_interfere(r.min_gap, r.overlap);
+                        assert_eq!(internal_interferes(&p, &ring, a, 0.0, phi, 0.0, MESH_SAMPLES), collides, "z{} in z{z2} backlash {b}: {r:?}", p.teeth);
+                        colliding += usize::from(collides);
+                        clear += usize::from(!collides);
+                    }
+                }
+                _ => {
+                    let at_14_5 = |s: GearSpec| GearSpec { pressure_angle_deg: 14.5, ..backlash(&s, b) };
+                    for p in [at_14_5(spur(15, ShiftMode::Manual(0.1))), at_14_5(spur(20, ShiftMode::None)), backlash(&spur(14, ShiftMode::None), b), backlash(&spur(20, ShiftMode::None), b)] {
+                        let rack = rack_for(&p, 20);
+                        let shift = crate::rack_pair::rack_shift(&p, 0.0, 0.0);
+                        let r = reference_rack_gap(&p, &rack, 0.0, 0.0, shift, dense);
+                        let collides = sections_interfere(r.min_gap, r.overlap);
+                        assert_eq!(rack_interferes(&p, &rack, 0.0, 0.0, shift, MESH_SAMPLES, false), collides, "z{} {:?} backlash {b}: {r:?}", p.teeth, p.shift);
+                        colliding += usize::from(collides);
+                        clear += usize::from(!collides);
+                    }
+                }
+            }
+        }
+        (colliding, clear)
+    }
+
+    // One test per check and backlash, so that they run in parallel; each check meets a collision
+    // and clear pairs over its two backlashes.
+    #[test]
+    fn the_refined_checks_match_a_dense_reference_at_low_backlash_external_0_02() {
+        let (colliding, clear) = dense_verdicts_agree(0, 0.02);
+        assert!(colliding >= 1 && clear >= 1, "{colliding} colliding, {clear} clear");
+    }
+
+    #[test]
+    fn the_refined_checks_match_a_dense_reference_at_low_backlash_external_0_005() {
+        let (colliding, clear) = dense_verdicts_agree(0, 0.005);
+        assert!(colliding >= 1 && clear >= 1, "{colliding} colliding, {clear} clear");
+    }
+
+    #[test]
+    fn the_refined_checks_match_a_dense_reference_at_low_backlash_internal_0_02() {
+        let (colliding, clear) = dense_verdicts_agree(1, 0.02);
+        assert!(colliding >= 1 && clear >= 1, "{colliding} colliding, {clear} clear");
+    }
+
+    #[test]
+    fn the_refined_checks_match_a_dense_reference_at_low_backlash_internal_0_005() {
+        let (colliding, clear) = dense_verdicts_agree(1, 0.005);
+        assert!(colliding >= 1 && clear >= 1, "{colliding} colliding, {clear} clear");
+    }
+
+    #[test]
+    fn the_refined_checks_match_a_dense_reference_at_low_backlash_rack() {
+        let (c1, k1) = dense_verdicts_agree(2, 0.02);
+        let (c2, k2) = dense_verdicts_agree(2, 0.005);
+        assert!(c1 + c2 >= 1 && k1 + k2 >= 2, "{} colliding, {} clear", c1 + c2, k1 + k2);
     }
 
     #[test]
