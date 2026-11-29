@@ -174,6 +174,23 @@ pub fn angle_dimension(vertex: P, from_deg: f64, to_deg: f64, radius: f64, label
     ]
 }
 
+/// A gap too narrow for arrows inside it (backlash): an arrow at each end pointing in along a→b,
+/// each on a short tail outside the gap, and a leader from b straight down `drop` to the label,
+/// centred below it.
+pub fn gap_dimension(a: P, b: P, text: &str, drop: f64) -> Vec<Item> {
+    let u = unit(a, b);
+    let tail = ARROW_LENGTH + EXTENSION_PAST;
+    let end = [b[0], b[1] - drop];
+    vec![
+        Item::Line { points: vec![add(a, scaled(u, -tail)), a], construction: false },
+        arrowhead(a, u),
+        Item::Line { points: vec![b, add(b, scaled(u, tail))], construction: false },
+        arrowhead(b, scaled(u, -1.0)),
+        Item::Line { points: vec![b, end], construction: false },
+        label(text, [end[0], end[1] - LABEL_GAP], Align::Centre),
+    ]
+}
+
 /// A leader line from the named spot to the label.
 pub fn leader(spot: P, at: P, text: &str, align: Align) -> Vec<Item> {
     let shift = match align {
@@ -247,6 +264,29 @@ mod tests {
         let Item::Text { text, at, align, .. } = texts[0] else { panic!() };
         assert_eq!((text.as_str(), *align), ("40 mm", Align::Centre));
         assert!((at[0] - 20.0).abs() < 1e-9 && at[1] > 10.0 + LABEL_HEIGHT, "{at:?}");
+    }
+
+    #[test]
+    fn gap_dimension_points_in_from_outside() {
+        let items = gap_dimension([0.0, 0.0], [1.0, 0.0], "0.1 mm", 20.0);
+        let arrows: Vec<&Vec<P>> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Line { points, .. } if points.len() == 3 => Some(points),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(arrows.len(), 2);
+        // the arrow at a comes from the left, the one at b from the right
+        assert_eq!(arrows[0][1], [0.0, 0.0]);
+        assert!(arrows[0][0][0] < 0.0 && arrows[0][2][0] < 0.0);
+        assert_eq!(arrows[1][1], [1.0, 0.0]);
+        assert!(arrows[1][0][0] > 1.0 && arrows[1][2][0] > 1.0);
+        // a leader straight down from b to the label, centred below it
+        assert!(items.contains(&Item::Line { points: vec![[1.0, 0.0], [1.0, -20.0]], construction: false }));
+        let Some(Item::Text { text, at, align, .. }) = items.iter().find(|i| matches!(i, Item::Text { .. })) else { panic!() };
+        assert_eq!((text.as_str(), *align), ("0.1 mm", Align::Centre));
+        assert!((at[0] - 1.0).abs() < 1e-12 && at[1] < -20.0, "{at:?}");
     }
 
     #[test]
