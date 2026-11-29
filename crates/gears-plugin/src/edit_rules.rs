@@ -9,10 +9,11 @@ use crate::mate::hub_height;
 use crate::store::{kinds, Store, Untracked};
 use gear_math::dims::cyl_dims;
 use crate::mate::rack_offset_range;
-use gear_math::internal::check_internal_with_cost;
-use gear_math::mesh::{check_external_with_cost, PairRefusal};
+use gear_math::internal::check_internal_within;
+use gear_math::mesh::{check_external_within, PairRefusal};
+use gear_math::mesh_check::RunWork;
 use gear_math::rack::{rack_length, rack_shear, rack_space_x};
-use gear_math::rack_pair::{check_rack_with_cause, rack_holds_pinion_both_ways, RackCause};
+use gear_math::rack_pair::{check_rack_within, rack_holds_pinion_both_ways, RackCause};
 use gear_math::spec::{GearSpec, GearType, ShiftMode, SpecError};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -89,8 +90,13 @@ fn overlap(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// still pass the pair check with each parallel mate. Every meshing pair on a parallel axis is
 /// re-judged by the check the mate used (`check_external`, `check_internal`, `check_rack`, the
 /// pinion first) when the edit changes a value that check reads (root fillet, tooth chamfer, face
-/// width, a rack's tooth count); a refusal names that field, and a check that gives up at its work
-/// limit (its typed cost) is refused as one that cannot be made, not as a misfit. A rack's tooth
+/// width, a rack's tooth count), an external pair in the order it was mated in (a link's `a` is
+/// the gear that was picked: the check's work differs a little with the order, and a pair the mate
+/// accepted just under its limit must not be refused for cost on an edit). A refusal names that
+/// field, and a check that gives up at its work limit (its typed cost) is refused as one that
+/// cannot be made, not as a misfit. Every re-check of the run spends one budget
+/// ([`RunWork`], these are the only checks an edit makes): a gear whose partners together need
+/// more than a run may spend is refused the same way, saying so, never accepted. A rack's tooth
 /// count is free only when every lock on it is a stored link; a rack whose tooth count changes, or
 /// whose slanting teeth change width, must still hold each pinion where it now stands along it
 /// ([`rack_holds_pinion_both_ways`]). Nothing is moved or re-linked: what an edit may change
@@ -182,13 +188,22 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
     .find(|(_, changed)| *changed)
     .map(|(key, _)| key);
     let towards = |m: &Frame| dot(std::array::from_fn(|i| m.origin[i] - f.origin[i]), f.z);
+    // The work every re-check of this run may spend together.
+    let run = RunWork::new();
     for link in &store.links {
         let other = if link.a == id { &link.b } else if link.b == id { &link.a } else { continue };
         let (Some(m), Some(mate)) = (frames.get(other), store.gears.get(other)) else { continue };
-        // A pair judged unfit no longer meshes; a pair whose check gave up at its work limit
-        // could not be judged, and the edit is refused for that, not for a misfit.
+        // A pair judged unfit no longer meshes; a pair whose check gave up at its work limit, or
+        // at the run's, could not be judged, and the edit is refused for that, not for a misfit.
         let judged = |field: &'static str, too_long: bool, e: SpecError| {
-            let reason = if too_long {
+            let reason = if too_long && run.exhausted() {
+                format!(
+                    "this change cannot be checked: gear {id} has too many large partners ({}) to re-check within one plugin run, \
+                     so nothing was changed (each pair as it stands was accepted when it was mated); leave the {} as it was",
+                    joined(&mates),
+                    field.replace('_', " ")
+                )
+            } else if too_long {
                 format!(
                     "this change cannot be checked: gear {id} and gear {other} are too large a pair to re-check within a plugin run, \
                      so nothing was changed (the pair as it stands was accepted when it was mated); leave the {} as it was",
@@ -204,10 +219,14 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
             kinds::GEAR | kinds::INTERNAL | kinds::RACK => {
                 match (link.kind.as_str(), rechecked) {
                     (_, None) => {}
-                    (kinds::GEAR, Some(field)) => pair(field, check_external_with_cost(new, &mate.spec).map(|_| ()))?,
+                    (kinds::GEAR, Some(field)) => {
+                        // As the mate checked it: the picked gear (the link's `a`) first.
+                        let (picked, partner) = if link.a == id { (new, &mate.spec) } else { (&mate.spec, new) };
+                        pair(field, check_external_within(picked, partner, &run).map(|_| ()))?;
+                    }
                     (kinds::INTERNAL, Some(field)) => {
                         let (pinion, ring) = if new.gear_type == GearType::Ring { (&mate.spec, new) } else { (new, &mate.spec) };
-                        pair(field, check_internal_with_cost(pinion, ring).map(|_| ()))?;
+                        pair(field, check_internal_within(pinion, ring, &run).map(|_| ()))?;
                     }
                     (_, Some(field)) => {
                         let edits_rack = new.gear_type == GearType::Rack;
@@ -224,7 +243,7 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
                                 return refuse(field, off_the_rack(other, foot, pinion, rack));
                             }
                         }
-                        if let Err(r) = check_rack_with_cause(pinion, rack) {
+                        if let Err(r) = check_rack_within(pinion, rack, &run) {
                             return Err(judged(field, r.cause == RackCause::Cost, r.error));
                         }
                     }
@@ -735,6 +754,128 @@ mod tests {
         assert_eq!(e.field, "face_width", "{}", e.reason);
         assert!(e.reason.starts_with("this change cannot be checked: gear g1 and gear g2 are too large a pair"), "{}", e.reason);
         assert!(built_nothing(&host));
+    }
+
+    /// Helical m0.3 z400 at 20 degrees, helix 45, addendum 1.5, dedendum 2, no shift, no backlash:
+    /// with its 400-tooth partner the heaviest external pair found that is accepted (103.8 million
+    /// of the check's 104; 89 million with one gear's root fillet off; gear-math's
+    /// `worst_cost_inputs_of_the_three_checks`, plugin case `mate-helical-m03-400-hx45-backlash-0`).
+    fn heavy() -> Value {
+        json!({"module": 0.3, "teeth": 400, "pressure_angle": 20, "helix_angle": 45, "addendum": 1.5, "dedendum": 2,
+            "profile_shift_mode": "none", "backlash": 0})
+    }
+
+    /// g1 with `partners` partners round it (g2, g3, ...), made as ordinary helical gears and
+    /// then given the [`heavy`] values in the saved data by hand (specs are read unvalidated).
+    fn heavy_gear_with(partners: usize) -> FakeHost {
+        let mut host = pair(json!({"type": "helical", "hand": "right", "bore_type": "none"}), json!({}));
+        for i in 1..partners {
+            let angle = 360.0 * i as f64 / partners as f64;
+            execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 40, "angle": angle})).unwrap();
+        }
+        for i in 1..=partners + 1 {
+            host.document["gears"][format!("g{i}")]["spec"].as_object_mut().unwrap().extend(heavy().as_object().unwrap().clone());
+        }
+        host.calls.clear();
+        host
+    }
+
+    /// One work budget for a whole run (gear-math's `RunWork`): an edit re-checks every link of
+    /// the edited gear, and three partners that each take most of a check's limit would together
+    /// cost more fuel than a plugin run has. The second re-check runs out of the run's budget and
+    /// the edit is refused on the edited field, for cost, with nothing changed; the same gear
+    /// with one such partner is re-checked and rebuilt.
+    #[test]
+    fn a_gear_with_too_many_large_partners_is_refused_for_cost() {
+        let g1 = with(&heavy(), json!({"type": "helical", "hand": "right", "bore_type": "none"}));
+        let mut host = heavy_gear_with(3);
+        let before = host.document.clone();
+        let e = refused(edit(&mut host, "g1", with(&g1, json!({"root_fillet": false}))));
+        assert_eq!(e.field, "root_fillet", "{}", e.reason);
+        assert_eq!(
+            e.reason,
+            "this change cannot be checked: gear g1 has too many large partners (g2, g3 and g4) to re-check within one plugin run, \
+             so nothing was changed (each pair as it stands was accepted when it was mated); leave the root fillet as it was"
+        );
+        assert!(built_nothing(&host));
+        assert_eq!(host.document, before);
+        // a change no check reads is free
+        edit(&mut host, "g1", with(&g1, json!({"bore_type": "round", "bore_diameter": 5}))).unwrap();
+
+        let mut host = heavy_gear_with(1);
+        let reply = edit(&mut host, "g1", with(&g1, json!({"root_fillet": false}))).unwrap();
+        assert_eq!(reply["gear"], "g1");
+        assert!(!built_nothing(&host));
+    }
+
+    /// A rack re-checks each of its pinions in the same run, on the same budget: spur m0.3 z400
+    /// at 25 degrees, addendum 1.5, dedendum 1.6, shift -0.6, no backlash is the costliest rack
+    /// check found (27.4 million of the check's 52; plugin case `mate-rack-m03-400-pa25-backlash-0`).
+    /// One such pinion is re-checked; with two the second runs out of the run's budget.
+    #[test]
+    fn a_rack_with_too_many_large_pinions_is_refused_for_cost() {
+        let heavy = json!({"module": 0.3, "pressure_angle": 25, "addendum": 1.5, "dedendum": 1.6, "backlash": 0});
+        let pinion = with(&heavy, json!({"teeth": 400, "profile_shift_mode": "manual", "profile_shift": -0.6}));
+        for (pinions, accepted) in [(1, true), (2, false)] {
+            // g1 the rack, its pinions g2.. along it
+            let mut host = FakeHost::default();
+            execute(&mut host, "create", &json!({"type": "rack", "form": "straight", "teeth": 40, "rack_height": 12})).unwrap();
+            for i in 0..pinions {
+                let mate = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20, "rack_offset": -40.0 + 80.0 * i as f64});
+                execute(&mut host, "mate", &mate).unwrap();
+            }
+            host.document["gears"]["g1"]["spec"].as_object_mut().unwrap().extend(heavy.as_object().unwrap().clone());
+            for i in 0..pinions {
+                host.document["gears"][format!("g{}", i + 2)]["spec"].as_object_mut().unwrap().extend(pinion.as_object().unwrap().clone());
+            }
+            host.calls.clear();
+            let rack = with(&heavy, json!({"type": "rack", "form": "straight", "teeth": 40, "rack_height": 12, "face_width": 12}));
+            let result = edit(&mut host, "g1", rack);
+            if accepted {
+                result.unwrap();
+                continue;
+            }
+            let e = refused(result);
+            assert_eq!(e.field, "face_width", "{}", e.reason);
+            assert_eq!(
+                e.reason,
+                "this change cannot be checked: gear g1 has too many large partners (g2 and g3) to re-check within one plugin run, \
+                 so nothing was changed (each pair as it stands was accepted when it was mated); leave the face width as it was"
+            );
+            assert!(built_nothing(&host));
+        }
+    }
+
+    /// An external pair is re-checked in the order it was mated in, the picked gear (the link's
+    /// `a`) first, whichever gear is edited: the check's work differs a little with the order.
+    /// Spur m0.5 at 25 degrees, addendum 1.5, dedendum 1.6, no backlash, z302 with z400 (shift
+    /// -0.6) needs 103.58 million with the z302 gear first, under the check's 104 million, and
+    /// more than the limit with the z400 gear first. Saved by hand as g1 (picked) and g2: g2
+    /// rebuilt wider is re-checked as the mate checked it and accepted; with the link saved the
+    /// other way round, the same edit is refused for cost.
+    #[test]
+    fn an_external_pair_is_re_checked_in_the_order_it_was_mated_in() {
+        let teeth = |z: u32, shift: Value| {
+            with(&json!({"module": 0.5, "teeth": z, "pressure_angle": 25, "addendum": 1.5, "dedendum": 1.6, "backlash": 0}), shift)
+        };
+        let z302 = teeth(302, json!({"profile_shift_mode": "none"}));
+        let z400 = teeth(400, json!({"profile_shift_mode": "manual", "profile_shift": -0.6}));
+        let design = |picked: &str| {
+            let mut host = pair(json!({"bore_type": "none"}), json!({"bore_type": "none"}));
+            host.document["gears"]["g1"]["spec"].as_object_mut().unwrap().extend(z302.as_object().unwrap().clone());
+            host.document["gears"]["g2"]["spec"].as_object_mut().unwrap().extend(z400.as_object().unwrap().clone());
+            let other = if picked == "g1" { "g2" } else { "g1" };
+            host.document["links"] = json!([{"a": picked, "b": other, "kind": "gear"}]);
+            host
+        };
+        let wider = with(&z400, json!({"bore_type": "none", "face_width": 12}));
+        let mut host = design("g1");
+        let reply = edit(&mut host, "g2", wider.clone()).unwrap();
+        assert_eq!(reply["gear"], "g2");
+        let mut host = design("g2");
+        let e = refused(edit(&mut host, "g2", wider));
+        assert_eq!(e.field, "face_width", "{}", e.reason);
+        assert!(e.reason.starts_with("this change cannot be checked: gear g2 and gear g1 are too large a pair"), "{}", e.reason);
     }
 
     /// Spur g1 and a rack g2 of 10 teeth beside it (along +y from (20, -31.415927), the pinion's

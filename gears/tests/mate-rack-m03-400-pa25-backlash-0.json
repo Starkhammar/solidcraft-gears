@@ -1,0 +1,37 @@
+{
+  "description": "spur-m03-400-pa25-tall-backlash-0-base.sc (g1: spur m0.3 z400 at 25 degrees, addendum 1.5, dedendum 1.6, shift -0.6, backlash 0, root fillet, no bore; a gear valid only without backlash: with 0.1 its profile shift is refused). The costliest rack check the stage 2b math fix round 5 search found (round 4's search chose tooth counts at backlash 0.1 and missed it): 27.4 million of work, under gear_math::rack_pair::RACK_CHECK_WORK's 29.7 million; no backlash, so every refined position is visited and the vertex test runs on each. Accepted: touching is not colliding. It passes with 1.033e10 fuel and runs out at 1.016e10 (374 fuel a unit: a rack unit costs the most of the three checks'), a margin of 1.9 under the plugin's 2e10. A 200-tooth rack, height 12, takes the pinion's tooth values: pitch line distance 0.3 (200 - 0.6) = 59.82, rack shift 0 (a spur pinion at rotation 0). Volumes are not asserted.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "rack",
+    "teeth": 200,
+    "rack_height": 12
+  },
+  "design": "spur-m03-400-pa25-tall-backlash-0-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Rack m0.3 z200 (g2)",
+        "pitch_line_distance": 59.82,
+        "rack_shift": 0,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "rack"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2
+    },
+    "tolerance": 0.0001
+  }
+}

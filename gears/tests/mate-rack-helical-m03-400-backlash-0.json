@@ -1,5 +1,5 @@
 {
-  "description": "helical-m03-400-pa25-tall-backlash-0-base.sc (g1: helical m0.3 z400 at 25 degrees, helix 20 right, addendum 1.5, dedendum 1.6, shift -0.6, backlash 0, root fillet, no bore). The costliest rack check the stage 2b math fix round 4 search found: 26.1 million of work (under gear_math::internal::CHECK_WORK's 52 million), no backlash, so every refined position is visited and the vertex test runs on each. Accepted. It passes with 1e10 fuel and runs out at 5e9. A 200-tooth rack (left hand), height 12. Volumes are not asserted.",
+  "description": "helical-m03-400-pa25-tall-backlash-0-base.sc (g1: helical m0.3 z400 at 25 degrees, helix 20 right, addendum 1.5, dedendum 1.6, shift -0.6, backlash 0, root fillet, no bore). The costliest rack check the stage 2b math fix round 4 search found (round 5 found a costlier one, mate-rack-m03-400-pa25-backlash-0 at 27.4 million): 26.1 million of work, under gear_math::rack_pair::RACK_CHECK_WORK's 29.7 million; no backlash, so every refined position is visited and the vertex test runs on each. Accepted. It passes with 1e10 fuel and runs out at 5e9. A 200-tooth rack (left hand), height 12. Volumes are not asserted.",
   "entry": "mate",
   "params": {
     "gear": [

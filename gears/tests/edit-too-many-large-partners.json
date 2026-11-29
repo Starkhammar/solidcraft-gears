@@ -1,0 +1,23 @@
+{
+  "description": "spur-m05-400-three-heavy.sc (g1: spur m0.5 z400 at 25 degrees, addendum 1.5, dedendum 1.6, shift -0.6, backlash 0, root fillet, no bore; g2, g3, g4: its 300-tooth partners at 0, 120 and 240 degrees, each pair accepted by mate with 103.9 million of the external check's 104 million, gear_math::mesh::EXTERNAL_CHECK_WORK). g1 rebuilt without its root fillet: the edit re-checks every link of g1, and each pair would need 89.1 million with the fillet off, 267 million in all, about 2.3e10 fuel at this pair's 87 a unit, more than the plugin's 2e10 (before the budget this run used all its fuel and was stopped). The checks of one run share one work budget (gear_math::mesh_check::RUN_WORK, 104 million): the first re-check spends 89.1 million, the second runs out of what is left and gives up, and the edit is refused on root_fillet as one that cannot be checked, before anything is built, instead of running out of fuel. The run spends the whole budget: it passes with 9.22e9 fuel and runs out at 8.98e9 (commands.md, The fuel of a run).",
+  "entry": "create",
+  "params": {
+    "gear_id": "g1",
+    "type": "spur",
+    "module": 0.5,
+    "teeth": 400,
+    "pressure_angle": 25,
+    "addendum": 1.5,
+    "dedendum": 1.6,
+    "profile_shift_mode": "manual",
+    "profile_shift": -0.6,
+    "backlash": 0,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "spur-m05-400-three-heavy.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "this change cannot be checked: gear g1 has too many large partners (g2, g3 and g4) to re-check within one plugin run, so nothing was changed (each pair as it stands was accepted when it was mated); leave the root fillet as it was"
+  }
+}
