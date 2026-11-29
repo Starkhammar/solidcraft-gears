@@ -317,7 +317,7 @@ on scratch scripts) and while building `mate`. The facts not repeated in the sub
 - **`list` gives where each gear stands** (fix round 1): each gear item also has `axis_now` (the
   z of its placement's frame, from `component.list`), `origin_now` (that frame's origin, the
   centre of the lower face) and `shaft_of` (`Store::shaft_base`: the gear owning the axis joint
-  the item names, its own id when it has no `lock`). `axis_now` and `origin_now` are `null` when
+  the item names, its own id when it has no `lock`; since the final fix wave also its own id when its `lock` is gone, since it is then on no shaft). `untracked_links` (always given) lists SolidCraft gear couplings between joints of Gears gears that no stored link explains (see "A gear deleted by hand in a compound train"). `axis_now` and `origin_now` are `null` when
   the placement cannot be found; `list` still answers. A crossed partner's record keeps the axis it
   was built on, the picked gear's (`mate` passes the picked gear's stored axis to `build_partner`),
   so its saved `axis` is Z only when the picked gear is on Z; `axis_now` is its real direction.
@@ -359,7 +359,7 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   shaft, so one deleted lock strands no other gear); a gear whose lock is gone is refused as a
   pick ("gear <id> has lost its lock <lock>") and is on no shaft for the edit rules; stacking on
   a shaft whose base gear cannot be read is refused ("the base gear <id> of gear <id>'s shaft
-  cannot be read, so nothing can be locked to the shaft") unless the unreadable record still
+  cannot be read, so nothing can be locked to the shaft"; a base gear that is gone, its body deleted with its joint left: "the base gear of gear <id>'s shaft, which owned its axis joint <joint>, is gone or its saved data cannot be read, ...") unless the unreadable record still
   holds its `occurrence_id`, which then is the lock's base; it has no revolute
   joint, its record's `joint` is the picked gear's (the shared axis joint) and its `lock` the
   rigid one. A gear meshing with it is linked to that shared joint. Checked on real bodies
@@ -455,6 +455,53 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   these point-contact pairs `motion.interference` reports a collision's `depth_mm` but often not
   its volume (`volume_mm3: null`, `not_measured`: SMLib refuses the intersection body, "Bad
   CurveCusp"); a collision is still reported (`clear: false`).
+- **More pairs on real solids** (2026-11-29, `just mesh-check` scripts added in the final fix
+  wave, dialog defaults unless stated, one picked pitch, 19 samples, run time in brackets):
+
+  | Script | Pair | Centre distance | Phase (deg) | Result |
+  |---|---|---|---|---|
+  | `shifted-spur` | spur z10 Auto (x 0.415111) + z25 at 30° (standard distance 35) | 35.770591 | 13.2 | clear (3 s) |
+  | `helical-left` | helical **L** z18, driven to 9°, + R z27 at 200° | 47.888000 | 7.333333 | clear (11 s) |
+  | `crossed-then-meshes` | R β20 z20 + crossed R β25 z15 (45°), then a parallel L z25 mated onto the tilted z15 at angle 0 | 37.834224, 44.135117 | 9.396482, 8.762111 | clear (14 s) |
+  | `herringbone-kept` | z20 kept (one body), driven to 7°, + z25 kept | 47.888000 | 8.8 | clear (42 s) |
+  | `double-helical-kept` | z20 kept, driven to 7°, + z25 kept | 47.888000 | 8.8 | clear (27 s) |
+  | `control/helical-half-pitch` | `helical`, g2 then turned 6.206897° (half its pitch) and linked again | | | collides at all 19 samples, 106.93 mm³, depth 1.911 mm |
+
+- **An undercut picked gear on crossed axes** (2026-11-29, `run --results`, the plugin of commit
+  b2ff8ad, which did not check the picked gear yet, from a scratch copy of the package): `plugin.run`
+  of `create {type: "helical", teeth: z, helix_angle: 20, hand: "right", profile_shift_mode:
+  "none", bore_type: "none"}` (backlash 0.1, root fillet), `mate {gear_id: "g1", relation:
+  "crossed", size_by: "teeth", teeth: 30, helix_angle: 25, hand: "right"}` (shaft angle 45, phase
+  10.698241), then a study of one picked pitch (360/z, 18 steps) and `motion.interference
+  {budget_s: 600}`:
+
+  | Picked z | Undercut without shift | Centre distance | Result |
+  |---|---|---|---|
+  | 6 | yes | 39.486404 | **collides** from step 0 to step 18, depth 0.0638 mm (`volume_mm3: null`, `not_measured`: SMLib refuses the intersection body) |
+  | 8 | yes | 41.614760 | clear, 19 samples |
+  | 15 (the least free of undercut at 20°: 2 cos 20 / sin² 21.173 = 14.40) | no | 49.064004 | clear, 19 samples |
+
+  So the rule is needed (an undercut 6-tooth gear collides) and sufficient here (the least count
+  it allows is clear). The 8-tooth gear is undercut and still clear on these solids; `check_crossed`
+  refuses it anyway, so both ends of a crossed pair follow the same rule (`crossed_partner`
+  already refused an undercut partner). Case `mate-crossed-undercut` (`helical-z12-none.sc`).
+- **A gear deleted by hand in a compound train** (2026-11-29, `run --results`): g1 spur z20, g2 on
+  its shaft (m1.5 z18, above), g3 meshing g2 (z40), all `bore_type: "none"`, `root_fillet:
+  false`; `joint.list` before: `g1 Axis` (5, revolute 0 → 2), `g2 Shaft` (10, rigid 2 → 7), `g3
+  Axis` (15, revolute 0 → 12), one link 5–15 `{ra: 18, rb: 40}`, `ratio` −0.45.
+  - `selection.delete {items: [{type: "body", name: "g2 Gear"}]}`: all three joints and the link
+    stay, `errors: []`; g2's component `Spur m1.5 z18 (g2)` and its placement 7 stay with no body.
+    `joint.drive` of `g1 Axis` to 40: g1 and g2's empty placement turn 40°, g3 turns −18° (from its
+    phase 4.5° to −13.5°): the link still drives g3.
+  - `component.delete {component: "Spur m1.5 z18 (g2)"}` (reply `{"deleted": [6], "features": [8,
+    9]}`): the component, its placement and `g2 Shaft` go; `g1 Axis`, `g3 Axis` and the link 5–15
+    stay, and driving g1 to 40 still turns g3 −18°.
+  - In both, `list` (0.2.0 before this fix) gave `dropped: ["g2"]`, `links: []` and no sign of the
+    link. `list` now reports it as `untracked_links: [{joints: ["g1 Axis", "g3 Axis"], gears:
+    ["g1", "g3"], ratio: -0.45}]` (case `list-untracked-link`, design `train-deleted-shaft-gear.sc`)
+    and an edit of g3's teeth is refused (case `edit-untracked-link`). The plugin deletes nothing;
+    such a link is removed with `joint.delete {"link": <index in joint.list's links>}` (Delete
+    Joint), which leaves both joints (see above).
 - **Editing linked gears** (`create` with `gear_id`, `edit_rules::check_edit`, before any build
   command; one more `component.list` on every edit, for the frames of all gears). A gear with a `gear` or `crossed`
   link keeps type, module, teeth, pressure angle, helix angle, hand, effective profile shift,
