@@ -6,6 +6,7 @@ pub mod edit_rules;
 pub mod entries;
 pub mod frame;
 pub mod host;
+pub mod manual;
 pub mod mate;
 pub mod mate_params;
 pub mod params;

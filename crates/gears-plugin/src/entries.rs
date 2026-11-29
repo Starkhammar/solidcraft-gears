@@ -56,6 +56,7 @@ pub fn execute(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value
         "create" => create(host, params),
         "edit" => edit(host, params),
         "list" => list(host),
+        "manual" => crate::manual::manual(host, params),
         "mate" => crate::mate::mate(host, params),
         other => Err(EntryError::Invalid(SpecError { field: "entry", reason: format!("unknown entry {other}") })),
     }

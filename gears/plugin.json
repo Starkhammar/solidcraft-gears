@@ -6,12 +6,12 @@
   "capabilities": ["commands@0.2", "storage@0.1", "forms@0.1"],
   "runtime": {
     "module": "gears.wasm",
-    "ribbon_groups": [{"label": "Gears", "icon": "icons/gear.svg", "entries": ["create", "mate", "edit", "list"]}],
+    "ribbon_groups": [{"label": "Gears", "icon": "icons/gear.svg", "entries": ["create", "mate", "edit", "list", "manual"]}],
     "data_format": 1,
     "commands": [
       "plugin.preview",
       "sketch.create", "sketch.spline.fit_tolerance", "sketch.arc.center_point", "sketch.line",
-      "sketch.circle.center", "sketch.polygon.circumscribed", "sketch.pattern.circular", "sketch.move", "sketch.finish",
+      "sketch.circle.center", "sketch.polygon.circumscribed", "sketch.pattern.circular", "sketch.move", "sketch.finish", "sketch.text",
       "solid.extrude", "solid.sweep", "solid.mirror", "solid.revolve", "solid.cylinder",
       "component.create", "component.activate", "component.activate.parent", "component.rename", "occurrence.ground", "occurrence.move",
       "joint.as_built", "joint.gear", "joint.rack_pinion", "joint.list",
@@ -119,6 +119,13 @@
       "name": "list",
       "effect": "read",
       "input_schema": {"type": "object", "x-solidcraft-icon": "icons/list.svg", "properties": {}}
+    }, {
+      "name": "manual",
+      "effect": "edit",
+      "input_schema": {"type": "object", "x-solidcraft-icon": "icons/gear.svg", "additionalProperties": true, "properties": {
+        "topic": {"type": "string", "title": "Topic", "default": "pressure_angle", "oneOf": [{"const": "pressure_angle", "title": "Pressure angle"}]},
+        "style": {"type": "string", "title": "Style", "default": "sketch", "oneOf": [{"const": "sketch", "title": "Lines and text"}, {"const": "solid", "title": "Lines, text and plates"}]}
+      }}
     }],
     "limits": {"fuel": 20000000000, "memory_mib": 64, "deadline_ms": 5000, "host_calls": 256}
   }
