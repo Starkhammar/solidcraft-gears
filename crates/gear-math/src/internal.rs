@@ -120,6 +120,10 @@ fn check_types(pinion_type: &GearType, ring: &GearSpec) -> Result<(), SpecError>
 
 /// Checks that `pinion` meshes inside `ring` on a parallel axis. Both gears are judged here,
 /// whichever of them was picked.
+///
+/// Invariant: the 2D check always runs with the pinion at rotation 0 and the ring at position
+/// angle 0, its phase worked out for that, whatever the placement `mate` then makes; so the
+/// verdict, and the work spent against [`CHECK_WORK`], do not depend on the placement.
 pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair, SpecError> {
     check_types(&pinion.gear_type, ring)?;
     let same = |what: &str| format!("a ring gear and its pinion need the same {what}");
@@ -168,22 +172,33 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
     }
 }
 
-/// The most work ([`Work`]) the 2D check of a pair may spend: of an internal pair here, and of an
-/// external pair (`check_external`) and a rack pair (`check_rack`), which count their work the
-/// same way (outline points made, segments looked at and placed, pairs of pieces compared,
-/// vertices tested and pieces looked at by the vertex test). A pair whose check needs more is
-/// refused as too long to check, never accepted. External and rack pairs reach it only at module
-/// 0.3 with 400 teeth and no backlash (the stage 2b math fix round 3 search: the worst at module
-/// 1 needs 29.7 million externally and 14.8 million on a rack); the external check spends it in
-/// about 200 ms natively, the internal one in up to about 300 ms. The plugin's fuel is 2e10 (raised from 5e9 in the
-/// stage 2b math fix round; SolidCraft's ceiling is 1e11); this limit and [`REFUSAL_WORK`] are
-/// four times stage 2b Task 7's, keeping its margin (measured through the plugin then: a run
-/// that spent 13 million passed with 3.25e9 of 5e9 fuel; natively about 175 thousand a
+/// The most work ([`Work`]) the 2D check of an internal pair may spend here, and of a rack pair
+/// (`check_rack`); the external check has its own, [`crate::mesh::EXTERNAL_CHECK_WORK`]. They
+/// count outline points made, segments looked at and placed, pairs of pieces compared, and the
+/// vertex test's vertices and pieces looked at. A pair whose check needs more is refused as too
+/// long to check, never accepted.
+///
+/// The plugin's fuel is 2e10 (raised from 5e9 in the stage 2b math fix round; SolidCraft's
+/// ceiling is 1e11); this limit and [`REFUSAL_WORK`] are four times stage 2b Task 7's, keeping its
+/// margin: an internal check that spends this limit (case `mate-ring-too-close-to-check`) passes
+/// with 2e10 and runs out at 1e10, 192 to 385 fuel a unit (natively about 175 thousand units a
 /// millisecond). Nearly every pair needs far less (z20 in z60 0.3 million, m1 z300 in z400 2.4
-/// million, m1 z392 in z400 8.8 million). A pinion only a few teeth smaller than a ring of
-/// several hundred, whose teeth then nearly all come near the ring's, can need much more: m1
-/// z395 in z400 at 25 degrees, 47 million, is checked and accepted; z398 in z400 at 25 degrees
-/// with a 20 degree helix and short teeth, 372 million (about 2 s natively), is refused.
+/// million, m1 z392 in z400 8.8 million).
+///
+/// What it refuses, as measured by `rack_pair`'s `worst_cost_inputs_of_the_three_checks` (stage
+/// 2b math fix round 4; inputs `validate` accepts only):
+/// - internal: 145 of 9,088 inputs that reach the 2D check (pinions 5 and 8 teeth smaller than a
+///   ring of 400 teeth or the most valid, modules 0.3 to 20, at the least ring backlash and 0.01
+///   more), every one a pinion of 392 or 395 teeth in a 400-tooth ring: 97 at module 0.3, 30 at
+///   0.4, 14 at 0.5, 4 at 2 (helical 45 degrees, short teeth). The heaviest accepted: 51.5
+///   million (m0.4 z395 in z400 at 20 degrees). The worst at module 0.7 and 1 need 28.8 and 24.2
+///   million.
+/// - rack: none of 11,388 inputs (the same gears as the external search, on a 200-tooth rack or
+///   the longest valid). The heaviest: 26.1 million (helical 20 degrees, m0.3 z400 at 25 degrees,
+///   addendum 1.5, dedendum 1.6, shift -0.6, backlash 0; case
+///   `mate-rack-helical-m03-400-backlash-0`), which passes with 1e10 and runs out at 5e9.
+///
+/// Other inputs were not searched.
 pub const CHECK_WORK: u64 = 52_000_000;
 
 /// The most work a refusal of an internal pair may spend, its own check included, before it

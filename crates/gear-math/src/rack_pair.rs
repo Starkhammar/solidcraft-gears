@@ -137,6 +137,12 @@ pub fn check_rack(pinion: &GearSpec, rack: &GearSpec) -> Result<RackPair, SpecEr
 /// over its middle space through one pitch of travel at any phase ([`rack_holds_pinion`] at the
 /// worst shift). A pair without backlash is accepted: its flanks touch ([`crate::mesh_check`]'s
 /// touching rule).
+///
+/// Invariant: the 2D check always runs with the picked gear at rotation 0 and the partner at
+/// position angle 0, its phase worked out for that, whatever the placement `mate` then makes; so
+/// the verdict, and the work the check spends against its limit, do not depend on the placement
+/// (the work does vary with the position angle: one external pair needs 67.0 million at 0 and
+/// 87.4 million at 0.3 rad).
 // `!(total >= 1.0)` is meant: it also refuses NaN.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn check_rack_with_cause(pinion: &GearSpec, rack: &GearSpec) -> Result<RackPair, RackRefusal> {
@@ -942,19 +948,15 @@ mod tests {
         }
     }
 
-    /// The collision verdict `check_rack` accepts a pair by holds wherever `mate` then places it
-    /// (stage 2b carry item): the pinion picked (turned psi, the rack at theta) or the rack picked
-    /// (the pinion at a foot along it, n at theta), for marginal pairs on either side of the line:
-    /// unshifted pinions near the undercut limit, zero backlash, a shifted small pinion. Turns
-    /// that are not multiples of half a pitch.
-    /// The two worst inputs the review measured (module 0.3, 400 teeth, backlash 0), each answered
-    /// within `CHECK_WORK`: the rack pair is checked and accepted on its merits (24.3 million of
-    /// work: 366 ms natively before the vertex test was made cheaper, 140 ms after); the external
-    /// pair needs more than the limit and is refused for cost, on `teeth`, after spending the
-    /// limit. A check that passes its limit never accepts.
+    /// The two worst inputs of the stage 2b fix round 3 review (module 0.3, 400 teeth, backlash 0),
+    /// each answered within its limit: the rack pair is checked and accepted on its merits (24.3
+    /// million of work, under `CHECK_WORK`; 366 ms natively before the vertex test was made
+    /// cheaper, 140 ms after); the external pair needs more than `EXTERNAL_CHECK_WORK` and is
+    /// refused for cost, on `teeth`, after spending that limit. A check that passes its limit never
+    /// accepts.
     #[test]
     fn the_worst_inputs_are_answered_within_the_work_limit() {
-        use crate::mesh::{check_external, parallel_geometry, TOO_LONG_TO_CHECK as EXTERNAL_TOO_LONG};
+        use crate::mesh::{check_external, parallel_geometry, EXTERNAL_CHECK_WORK, TOO_LONG_TO_CHECK as EXTERNAL_TOO_LONG};
         use crate::mesh_check::external_interferes_within;
         use crate::phase::external_phase;
         let tall = |s: GearSpec| {
@@ -982,16 +984,16 @@ mod tests {
         assert_eq!(gear.validate(), Ok(()));
         let a_w = parallel_geometry(&gear, &gear).centre_distance;
         let phi = external_phase(&gear, &gear, 0.0, 0.0);
-        let work = Work::limited(CHECK_WORK);
+        let work = Work::limited(EXTERNAL_CHECK_WORK);
         assert_eq!(external_interferes_within(&gear, &gear, a_w, 0.0, phi, 0.0, MESH_SAMPLES, &work), None);
         // it stops one position past the limit
-        assert!(work.spent() > CHECK_WORK && work.spent() < CHECK_WORK + 200_000, "{}", work.spent());
+        assert!(work.spent() > EXTERNAL_CHECK_WORK && work.spent() < EXTERNAL_CHECK_WORK + 400_000, "{}", work.spent());
         let e = check_external(&gear, &gear).unwrap_err();
         assert_eq!((e.field, e.reason.as_str()), ("teeth", EXTERNAL_TOO_LONG));
         // Unlimited, the same check finishes (and accepts the touching pair) past the limit.
         let work = Work::unlimited();
         assert_eq!(external_interferes_within(&gear, &gear, a_w, 0.0, phi, 0.0, MESH_SAMPLES, &work), Some(false));
-        assert!(work.spent() > CHECK_WORK, "{}", work.spent());
+        assert!(work.spent() > EXTERNAL_CHECK_WORK, "{}", work.spent());
 
         // A limit too small for a pair that would be accepted: never an acceptance.
         let small = Work::limited(1_000);
@@ -1000,40 +1002,130 @@ mod tests {
         assert_eq!(external_interferes_within(&gear, &gear, a_w, 0.0, phi, 0.0, MESH_SAMPLES, &small), None);
     }
 
-    /// The work each of the three checks needs at the corners of the valid ranges, for
-    /// `CHECK_WORK`: the inputs that cost the most, their native time and verdict, and how many
-    /// hit the limit. Run with `cargo test --release -p gear-math worst_cost -- --ignored --nocapture`.
+    /// The external check has its own limit, twice the internal and rack checks': the heaviest
+    /// external pairs at module 0.7 and 1 (no backlash) are checked and accepted on their merits,
+    /// and pairs over it are refused for cost, never accepted. Its derivation is at
+    /// [`crate::mesh::EXTERNAL_CHECK_WORK`].
+    #[test]
+    fn the_external_check_has_its_own_limit() {
+        use crate::mesh::{check_external, parallel_geometry, EXTERNAL_CHECK_WORK, TOO_LONG_TO_CHECK as EXTERNAL_TOO_LONG};
+        use crate::mesh_check::external_interferes_within;
+        use crate::phase::external_phase;
+        assert_eq!(EXTERNAL_CHECK_WORK, 2 * CHECK_WORK);
+        let gear = |module: f64, shift: ShiftMode| {
+            let mut s = GearSpec { module, teeth: 400, pressure_angle_deg: 25.0, addendum: 1.5, dedendum: 1.6, shift, ..GearSpec::default() };
+            s.print.backlash = 0.0;
+            s
+        };
+        let work_of = |p: &GearSpec| {
+            let a_w = parallel_geometry(p, p).centre_distance;
+            let work = Work::unlimited();
+            external_interferes_within(p, p, a_w, 0.0, external_phase(p, p, 0.0, 0.0), 0.0, MESH_SAMPLES, &work);
+            work.spent()
+        };
+        // Over the internal limit, under the external one: accepted.
+        for module in [0.7, 1.0] {
+            let p = gear(module, ShiftMode::Manual(1.0));
+            assert_eq!(p.validate(), Ok(()), "m{module}");
+            let work = work_of(&p);
+            assert!(work > CHECK_WORK && work < EXTERNAL_CHECK_WORK, "m{module}: {work}");
+            assert!(check_external(&p, &p).is_ok(), "m{module}");
+        }
+        // Over the external limit: refused for cost.
+        let p = gear(0.4, ShiftMode::Manual(0.5));
+        assert_eq!(p.validate(), Ok(()));
+        assert!(work_of(&p) > EXTERNAL_CHECK_WORK);
+        let e = check_external(&p, &p).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("teeth", EXTERNAL_TOO_LONG));
+    }
+
+    /// Work against native time, one thread, for heavy external pairs `mate` can make (the
+    /// partner from `mesh_partner`: the picked gear's values, automatic shift frozen).
+    #[test]
+    #[ignore = "a probe: external work units against time"]
+    fn probe_external_units_against_time() {
+        use crate::mesh::{mesh_partner, parallel_geometry, PartnerRequest};
+        use crate::mesh_check::external_interferes_within;
+        use crate::phase::external_phase;
+        use std::time::Instant;
+        let gear = |module: f64, helix: f64, alpha: f64, ha: f64, hf: f64, shift: ShiftMode, fillet: bool| {
+            let mut s = GearSpec { module, pressure_angle_deg: alpha, addendum: ha, dedendum: hf, shift, teeth: 400, ..GearSpec::default() };
+            if helix > 0.0 {
+                s.gear_type = GearType::Helical;
+                s.helix_angle_deg = helix;
+            }
+            s.print.backlash = 0.0;
+            s.print.root_fillet = fillet;
+            s
+        };
+        let cases = [
+            ("a m0.3 helical45 pa20 1.5/2 None + 400", gear(0.3, 45.0, 20.0, 1.5, 2.0, ShiftMode::None, true), 400),
+            ("b m0.5 spur pa25 1.5/1.6 M-0.6 + 300", gear(0.5, 0.0, 25.0, 1.5, 1.6, ShiftMode::Manual(-0.6), true), 300),
+            ("c m2 helical45 pa20 1/1.25 M0.5 nofillet + 200", gear(2.0, 45.0, 20.0, 1.0, 1.25, ShiftMode::Manual(0.5), false), 200),
+            ("d m0.3 helical20 pa25 1.5/1.6 M-0.6 + 400", gear(0.3, 20.0, 25.0, 1.5, 1.6, ShiftMode::Manual(-0.6), true), 400),
+            ("e m0.7 spur pa25 1.5/1.6 M1.0 + 400", gear(0.7, 0.0, 25.0, 1.5, 1.6, ShiftMode::Manual(1.0), true), 400),
+            ("f m1 spur pa25 1.5/1.6 M1.0 + 400", gear(1.0, 0.0, 25.0, 1.5, 1.6, ShiftMode::Manual(1.0), true), 400),
+            ("g m0.4 spur pa25 1.5/1.6 M0.5 + 400", gear(0.4, 0.0, 25.0, 1.5, 1.6, ShiftMode::Manual(0.5), true), 400),
+            ("h m1 spur pa20 1/1.25 None + 400", gear(1.0, 0.0, 20.0, 1.0, 1.25, ShiftMode::None, true), 400),
+        ];
+        for (what, p, z) in cases {
+            if p.validate().is_err() {
+                println!("{what}: invalid");
+                continue;
+            }
+            let req = PartnerRequest { gear_type: None, teeth: z, face_width: None, centre: p.centre.clone(), bore_oversize: 0.2, tooth_chamfer: 0.0, root_fillet: true };
+            let q = match mesh_partner(&p, &req) {
+                Ok(q) => q,
+                Err(e) => {
+                    // the partner mate would make, without the check
+                    println!("{what}: mate refuses: {}", e.reason);
+                    continue;
+                }
+            };
+            let a_w = parallel_geometry(&p, &q).centre_distance;
+            let phi = external_phase(&p, &q, 0.0, 0.0);
+            let work = Work::limited(400_000_000);
+            let t = Instant::now();
+            let v = external_interferes_within(&p, &q, a_w, 0.0, phi, 0.0, MESH_SAMPLES, &work);
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            println!("{what}: partner {:?}: {v:?} work {:.1}M in {ms:.1} ms: {:.0} thousand a ms", q.shift, work.spent() as f64 / 1e6, work.spent() as f64 / ms / 1e3);
+        }
+    }
+
+    /// The work each of the three checks needs at the corners of the valid ranges, for the work
+    /// limits and what they refuse: every valid input (`validate` refuses the rest) of modules
+    /// 0.3, 0.4, 0.5, 0.7, 1, 2, 5 and 20 at the most teeth valid; pressure angles 14.5, 20, 25
+    /// and 30; tooth heights (addendum / dedendum) 1 / 1.25, 1.2 / 1.6, 1.2 / 2, 1.5 / 1.6, 1.5 / 2
+    /// and 0.3 / 0.4; spur, and helical at 20 and 45 degrees; shift none, automatic, 0.5, 1.0 and
+    /// -0.6; backlash 0, 0.001 and 0.01; fillet on and off. External pairs with their twin, and
+    /// with partners of 300, 200 and one tooth fewer; racks of 200 teeth (or the most valid);
+    /// rings of 400 (or the most valid) round pinions 5 and 8 teeth smaller, at the least ring
+    /// backlash and at 0.01 more. Prints every input over a limit and the worst of each kind.
+    /// Run with `cargo test --release -p gear-math worst_cost -- --ignored --nocapture`.
     #[test]
     #[ignore = "a search: prints the worst-cost inputs"]
     fn worst_cost_inputs_of_the_three_checks() {
         use crate::internal::{check_internal, internal_geometry, internal_phase};
-        use crate::mesh::{check_external, parallel_geometry};
+        use crate::mesh::{check_external, parallel_geometry, EXTERNAL_CHECK_WORK};
         use crate::mesh_check::{external_interferes_within, internal_interferes_within};
         use crate::phase::external_phase;
+        use std::sync::Mutex;
         use std::time::Instant;
+        const CAP: u64 = 400_000_000;
         let mut specs = Vec::new();
-        for module in [0.3, 1.0, 5.0, 20.0] {
-            for alpha in [14.5, 30.0] {
-                for (ha, hf) in [(1.0, 1.25), (1.5, 2.0), (0.3, 0.4), (1.5, 1.6)] {
-                    for helix in [0.0, 45.0] {
-                        for shift in [ShiftMode::None, ShiftMode::Auto, ShiftMode::Manual(1.0), ShiftMode::Manual(-0.6)] {
+        for module in [0.3, 0.4, 0.5, 0.7, 1.0, 2.0, 5.0, 20.0] {
+            for alpha in [14.5, 20.0, 25.0, 30.0] {
+                for (ha, hf) in [(1.0, 1.25), (1.2, 1.6), (1.2, 2.0), (1.5, 1.6), (1.5, 2.0), (0.3, 0.4)] {
+                    for helix in [0.0, 20.0, 45.0] {
+                        for shift in [ShiftMode::None, ShiftMode::Auto, ShiftMode::Manual(0.5), ShiftMode::Manual(1.0), ShiftMode::Manual(-0.6)] {
                             for fillet in [true, false] {
-                                let mut s = GearSpec {
-                                    module,
-                                    pressure_angle_deg: alpha,
-                                    addendum: ha,
-                                    dedendum: hf,
-                                    shift: shift.clone(),
-                                    ..GearSpec::default()
-                                };
+                                let mut s = GearSpec { module, pressure_angle_deg: alpha, addendum: ha, dedendum: hf, shift: shift.clone(), ..GearSpec::default() };
                                 if helix > 0.0 {
                                     s.gear_type = GearType::Helical;
                                     s.helix_angle_deg = helix;
-                                    s.face_width = 100.0;
                                 }
                                 s.print.root_fillet = fillet;
-                                // the most teeth valid at this module
-                                let Some(teeth) = (4..=400).rev().step_by(1).find(|&z| GearSpec { teeth: z, ..s.clone() }.validate().is_ok()) else { continue };
+                                let Some(teeth) = (4..=400).rev().find(|&z| GearSpec { teeth: z, ..s.clone() }.validate().is_ok()) else { continue };
                                 s.teeth = teeth;
                                 specs.push(s);
                             }
@@ -1042,85 +1134,143 @@ mod tests {
                 }
             }
         }
-        let mut rows: Vec<(String, u64, f64, String)> = Vec::new();
-        for s in &specs {
-            for backlash in [0.0, 0.001] {
-                let mut p = s.clone();
-                p.print.backlash = backlash;
-                let what = |kind: &str| format!("{kind} m{} z{} pa{} ha{} hf{} helix {} {:?} fillet {} backlash {backlash}", p.module, p.teeth, p.pressure_angle_deg, p.addendum, p.dedendum, p.helix_angle_deg, p.shift, p.print.root_fillet);
-                // external: the gear with its twin (opposite hand)
-                let q = GearSpec { hand: if p.gear_type == GearType::Helical { Hand::Left } else { Hand::Right }, ..p.clone() };
-                let pair = parallel_geometry(&p, &q);
-                if pair.centre_distance.is_finite() {
-                    let work = Work::unlimited();
-                    external_interferes_within(&p, &q, pair.centre_distance, 0.0, external_phase(&p, &q, 0.0, 0.0), 0.0, MESH_SAMPLES, &work);
-                    let t = Instant::now();
-                    let verdict = check_external(&p, &q).err().map(|e| e.reason).unwrap_or_else(|| "accepted".into());
-                    rows.push((what("external"), work.spent(), t.elapsed().as_secs_f64() * 1e3, verdict));
-                }
-                // rack: a 200-tooth rack of its form (the check uses the endless rack)
-                let form = if p.gear_type == GearType::Helical { Form::Helical } else { Form::Straight };
-                let hand = if p.gear_type == GearType::Helical { Hand::Left } else { Hand::Right };
-                let mut r = GearSpec { gear_type: GearType::Rack, form, hand, teeth: 200, rack_height: 12.0 * p.module.max(1.0), shift: ShiftMode::None, centre: GearSpec::default().centre, ..p.clone() };
-                r.print.root_fillet = false;
-                while r.validate().is_err() && r.teeth > 4 {
-                    r.teeth /= 2;
-                }
-                if r.validate().is_ok() && matches!(p.gear_type, GearType::Spur | GearType::Helical) {
-                    let work = Work::unlimited();
-                    teeth_collide_within(&p, &r, &work);
-                    let t = Instant::now();
-                    let verdict = check_rack(&p, &r).err().map(|e| e.reason).unwrap_or_else(|| "accepted".into());
-                    rows.push((what("rack"), work.spent(), t.elapsed().as_secs_f64() * 1e3, verdict));
-                }
+        // (kind, what, work (CAP when it reaches it), native ms of the unbounded check, verdict)
+        type Row = (&'static str, String, u64, f64, String);
+        let rows: Mutex<Vec<Row>> = Mutex::new(Vec::new());
+        let describe = |p: &GearSpec| {
+            let kind = if p.gear_type == GearType::Helical { format!("helical {}", p.helix_angle_deg) } else { "spur".into() };
+            format!("m{} z{} {kind} pa{} {}/{} {:?} fillet {} backlash {}", p.module, p.teeth, p.pressure_angle_deg, p.addendum, p.dedendum, p.shift, p.print.root_fillet, p.print.backlash)
+        };
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let chunk = specs.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            for part in specs.chunks(chunk) {
+                let rows = &rows;
+                scope.spawn(move || {
+                    let mut out = Vec::new();
+                    for s in part {
+                        for backlash in [0.0, 0.001, 0.01] {
+                            let mut p = s.clone();
+                            p.print.backlash = backlash;
+                            let other_hand = if p.gear_type == GearType::Helical { Hand::Left } else { Hand::Right };
+                            // external partners
+                            let mut partners = vec![GearSpec { hand: other_hand.clone(), ..p.clone() }];
+                            for z in [300, 200, p.teeth - 1] {
+                                if z < p.teeth {
+                                    partners.push(GearSpec { hand: other_hand.clone(), teeth: z, shift: if z == p.teeth - 1 { ShiftMode::Auto } else { ShiftMode::None }, ..p.clone() });
+                                }
+                            }
+                            for q in partners {
+                                if q.validate().is_err() {
+                                    continue;
+                                }
+                                let verdict = check_external(&p, &q).err().map(|e| e.reason).unwrap_or_else(|| "accepted".into());
+                                let ran = verdict == "accepted" || verdict.contains("collide") || verdict.contains("takes longer");
+                                if !ran {
+                                    continue;
+                                }
+                                let pair = parallel_geometry(&p, &q);
+                                let work = Work::limited(CAP);
+                                let t = Instant::now();
+                                external_interferes_within(&p, &q, pair.centre_distance, 0.0, external_phase(&p, &q, 0.0, 0.0), 0.0, MESH_SAMPLES, &work);
+                                let ms = t.elapsed().as_secs_f64() * 1e3;
+                                out.push(("external", format!("{} + z{} {:?}", describe(&p), q.teeth, q.shift), work.spent().min(CAP), ms, verdict));
+                            }
+                            // rack
+                            if matches!(p.gear_type, GearType::Spur | GearType::Helical) {
+                                let form = if p.gear_type == GearType::Helical { Form::Helical } else { Form::Straight };
+                                let mut r = GearSpec { gear_type: GearType::Rack, form, hand: other_hand.clone(), teeth: 200, rack_height: 12.0 * p.module.max(1.0), shift: ShiftMode::None, centre: GearSpec::default().centre, ..p.clone() };
+                                r.print.root_fillet = false;
+                                while r.validate().is_err() && r.teeth > 4 {
+                                    r.teeth /= 2;
+                                }
+                                if r.validate().is_ok() {
+                                    let verdict = check_rack(&p, &r).err().map(|e| e.reason).unwrap_or_else(|| "accepted".into());
+                                    if verdict == "accepted" || verdict.contains("collide") || verdict.contains("takes longer") || verdict.starts_with("the rack is too short") {
+                                        let work = Work::limited(CAP);
+                                        let t = Instant::now();
+                                        teeth_collide_within(&p, &r, &work);
+                                        let ms = t.elapsed().as_secs_f64() * 1e3;
+                                        out.push(("rack", describe(&p), work.spent().min(CAP), ms, verdict));
+                                    }
+                                }
+                            }
+                        }
+                        // internal
+                        for gap in [5u32, 8] {
+                            let least = crate::dims::stated_least_ring_backlash(s.module);
+                            for extra in [0.0, 0.01] {
+                                let form = if s.gear_type == GearType::Helical { Form::Helical } else { Form::Straight };
+                                let mut ring = GearSpec { gear_type: GearType::Ring, form, teeth: 400, ring_rim: s.module.max(5.0), shift: ShiftMode::None, centre: GearSpec::default().centre, ..s.clone() };
+                                ring.print.root_fillet = false;
+                                ring.print.backlash = least + extra;
+                                while ring.validate().is_err() && ring.teeth > 20 {
+                                    ring.teeth -= 10;
+                                }
+                                if ring.validate().is_err() || ring.teeth <= gap + 4 {
+                                    continue;
+                                }
+                                let mut p = GearSpec { teeth: ring.teeth - gap, ..s.clone() };
+                                p.print.backlash = least + extra;
+                                if p.validate().is_err() {
+                                    continue;
+                                }
+                                let g = internal_geometry(&p, &ring);
+                                if !g.centre_distance.is_finite() {
+                                    continue;
+                                }
+                                let verdict = check_internal(&p, &ring).err().map(|e| e.reason).unwrap_or_else(|| "accepted".into());
+                                if !(verdict == "accepted" || verdict.contains("interfere") || verdict.contains("takes longer")) {
+                                    continue;
+                                }
+                                let work = Work::limited(CAP);
+                                let t = Instant::now();
+                                internal_interferes_within(&p, &ring, g.centre_distance, 0.0, internal_phase(&p, &ring, 0.0, 0.0), 0.0, MESH_SAMPLES, &work);
+                                let ms = t.elapsed().as_secs_f64() * 1e3;
+                                out.push(("internal", format!("{} in z{}", describe(&p), ring.teeth), work.spent().min(CAP), ms, verdict));
+                            }
+                        }
+                    }
+                    rows.lock().unwrap().extend(out);
+                });
             }
-            // internal: the largest pinion a few teeth smaller than a 400-tooth ring (if valid), at
-            // the least backlash the ring allows
-            for gap in [5u32, 8] {
-                let least = crate::dims::stated_least_ring_backlash(s.module);
-                let mut ring = GearSpec { gear_type: GearType::Ring, form: if s.gear_type == GearType::Helical { Form::Helical } else { Form::Straight }, teeth: 400, ring_rim: s.module.max(5.0), shift: ShiftMode::None, centre: GearSpec::default().centre, ..s.clone() };
-                ring.print.root_fillet = false;
-                ring.print.backlash = least;
-                while ring.validate().is_err() && ring.teeth > 20 {
-                    ring.teeth -= 10;
-                }
-                if ring.validate().is_err() || ring.teeth <= gap + 4 {
-                    continue;
-                }
-                let mut p = GearSpec { teeth: ring.teeth - gap, ..s.clone() };
-                p.print.backlash = least;
-                if p.validate().is_err() {
-                    continue;
-                }
-                let g = internal_geometry(&p, &ring);
-                if !g.centre_distance.is_finite() {
-                    continue;
-                }
-                let work = Work::unlimited();
-                internal_interferes_within(&p, &ring, g.centre_distance, 0.0, internal_phase(&p, &ring, 0.0, 0.0), 0.0, MESH_SAMPLES, &work);
-                let t = Instant::now();
-                let verdict = check_internal(&p, &ring).err().map(|e| e.reason).unwrap_or_else(|| "accepted".into());
-                rows.push((format!("internal m{} z{} in z{} pa{} ha{} hf{} helix {} {:?} fillet {} backlash {least}", p.module, p.teeth, ring.teeth, p.pressure_angle_deg, p.addendum, p.dedendum, p.helix_angle_deg, p.shift, p.print.root_fillet), work.spent(), t.elapsed().as_secs_f64() * 1e3, verdict));
+        });
+        let rows = rows.into_inner().unwrap();
+        for (kind, limit) in [("external", EXTERNAL_CHECK_WORK), ("rack", CHECK_WORK), ("internal", CHECK_WORK)] {
+            let mut of: Vec<_> = rows.iter().filter(|r| r.0 == kind).collect();
+            of.sort_by_key(|r| std::cmp::Reverse(r.2));
+            let over: Vec<_> = of.iter().filter(|r| r.2 > limit).collect();
+            println!("== {kind}: {} inputs checked in 2D, {} over the limit {limit}", of.len(), over.len());
+            let mut groups: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+            for r in &over {
+                let module = r.1.split(' ').next().unwrap().to_string();
+                let backlash = r.1.split("backlash ").nth(1).unwrap().split(' ').next().unwrap().to_string();
+                *groups.entry(format!("{module} backlash {backlash}")).or_default() += 1;
             }
-        }
-        for kind in ["external", "rack", "internal"] {
-            let mut of: Vec<_> = rows.iter().filter(|r| r.0.starts_with(kind)).collect();
-            of.sort_by_key(|r| std::cmp::Reverse(r.1));
-            let over = of.iter().filter(|r| r.1 > CHECK_WORK).count();
-            println!("== {kind}: {} inputs, {over} over CHECK_WORK ({CHECK_WORK})", of.len());
-            for r in of.iter().take(6) {
-                println!("{} | work {} | {:.1} ms | {}", r.0, r.1, r.2, r.3);
+            println!("   over, by module and backlash: {groups:?}");
+            for r in over.iter() {
+                println!("   OVER {} | work {:.1}M | {:.1} ms | {}", r.1, r.2 as f64 / 1e6, r.3, r.4);
             }
-            for module in ["m1 ", "m5 ", "m20 "] {
-                let at: Vec<_> = of.iter().filter(|r| r.0.contains(&format!(" {module}"))).collect();
-                let over = at.iter().filter(|r| r.1 > CHECK_WORK).count();
-                if let Some(r) = at.first() {
-                    println!("  worst at {module}({} inputs, {over} over): {} | work {} | {:.1} ms | {}", at.len(), r.0, r.1, r.2, r.3);
+            let accepted: Vec<_> = of.iter().filter(|r| r.4 == "accepted").collect();
+            for r in accepted.iter().take(5) {
+                println!("   worst accepted: {} | work {:.1}M | {:.1} ms | {:.0} thousand a ms", r.1, r.2 as f64 / 1e6, r.3, r.2 as f64 / r.3 / 1e3);
+            }
+            if let Some(r) = of.iter().filter(|r| r.2 < limit && r.2 > limit / 4).min_by(|a, b| (a.2 as f64 / a.3).total_cmp(&(b.2 as f64 / b.3))) {
+                println!("   slowest work units (over a quarter of the limit): {} | work {:.1}M | {:.1} ms | {:.0} thousand a ms", r.1, r.2 as f64 / 1e6, r.3, r.2 as f64 / r.3 / 1e3);
+            }
+            for module in ["m0.3", "m0.4", "m0.5", "m0.7", "m1", "m2", "m5", "m20"] {
+                if let Some(r) = of.iter().find(|r| r.1.starts_with(&format!("{module} "))) {
+                    println!("   worst at {module}: {} | work {:.1}M | {}", r.1, r.2 as f64 / 1e6, r.4);
                 }
             }
         }
     }
 
+    /// The collision verdict `check_rack` accepts a pair by holds wherever `mate` then places it
+    /// (stage 2b carry item): the pinion picked (turned psi, the rack at theta) or the rack picked
+    /// (the pinion at a foot along it, n at theta), for marginal pairs on either side of the line:
+    /// unshifted pinions near the undercut limit, zero backlash, a shifted small pinion. Turns
+    /// that are not multiples of half a pitch.
     #[test]
     fn a_marginal_rack_pair_gets_one_verdict_wherever_it_is_placed() {
         let no_backlash = |s: GearSpec| {

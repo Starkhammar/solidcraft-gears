@@ -472,7 +472,9 @@ fn external_gap(
         let (a, looked_a) = side1.placed_pieces_counted(base1 + e, [0.0, 0.0], position_angle, &near_partner);
         let (b, looked_b) = side2.placed_pieces_counted(base2 - e * z1 / z2, centre, position_angle + PI, &near_picked);
         let (gap, crossed, compared) = pieces_gap_counted(&a, &b, Some((side1.material, side2.material)));
-        work.spend(looked_a + looked_b + a.len() + b.len() + compared);
+        // The external check also counts the sorts of its pieces, so that its work follows its time
+        // whatever the gears (EXTERNAL_CHECK_WORK's calibration).
+        work.spend(looked_a + looked_b + a.len() + b.len() + compared + sort_work(a.len()) + sort_work(b.len()));
         (gap, crossed)
     })
 }
@@ -611,6 +613,11 @@ fn internal_gap(
         work.spend(looked_a + looked_b + a.len() + b.len() + compared);
         (gap, crossed)
     })
+}
+
+/// The work of sorting `n` pieces: n log2 n comparisons, about.
+fn sort_work(n: usize) -> usize {
+    n * (usize::BITS - n.leading_zeros()) as usize
 }
 
 /// The finest step of the refinement: this many positions per pitch.

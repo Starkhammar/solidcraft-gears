@@ -710,7 +710,6 @@ pub(crate) fn overlap_warnings(store: &Store, list: &Value, new_id: &str, spec: 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     use crate::entries::execute;
     use crate::frame::{placement_matrix, Axis, Frame};
     use crate::host::FakeHost;
@@ -745,6 +744,35 @@ mod tests {
     }
 
     /// A design holding g1, made by `create` with `params`.
+    /// The checks judge a pair at rotation 0 and position angle 0 whatever the placement, so the
+    /// verdict of a pair at the edge of the external check's work limit does not depend on where
+    /// `mate` puts the partner: at the angle 0 and 123 degrees, the picked gear turned 7 degrees.
+    /// (Its work does vary with the position angle: one pair needs 67.0 million at 0 and 87.4 at
+    /// 0.3 rad.) One pair 0.2% under the limit, accepted; one over it, refused for cost.
+    #[test]
+    fn a_pair_at_the_work_limit_gets_one_verdict_wherever_it_is_placed() {
+        let near = json!({"type": "helical", "module": 0.3, "teeth": 400, "pressure_angle": 20, "helix_angle": 45, "hand": "right",
+            "addendum": 1.5, "dedendum": 2, "profile_shift_mode": "none", "backlash": 0, "bore_type": "none"});
+        let over = json!({"type": "spur", "module": 0.4, "teeth": 400, "pressure_angle": 25, "addendum": 1.5, "dedendum": 1.6,
+            "profile_shift_mode": "manual", "profile_shift": 0.5, "backlash": 0, "bore_type": "none"});
+        for (g1, accepted) in [(near, true), (over, false)] {
+            let mut verdicts = Vec::new();
+            for (angle, turn) in [(0.0, 0.0), (123.0, 0.0), (123.0, 7.0f64)] {
+                let mut host = with_g1(g1.clone());
+                let (s, c) = turn.to_radians().sin_cos();
+                host.parts[0].transform = Some([[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+                let result = execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 400, "bore_type": "none", "angle": angle}));
+                let verdict = result.map(|_| "accepted".to_string()).map_err(|e| invalid(Err(e)).reason);
+                assert_eq!(verdict.is_ok(), accepted, "{g1} at {angle} turned {turn}: {verdict:?}");
+                verdicts.push(verdict);
+            }
+            assert!(verdicts.windows(2).all(|w| w[0] == w[1]), "{verdicts:?}");
+            if !accepted {
+                assert!(verdicts[0].as_ref().unwrap_err().contains("takes longer to check than a plugin run may"), "{verdicts:?}");
+            }
+        }
+    }
+
     fn with_g1(params: Value) -> FakeHost {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &params).unwrap();

@@ -2,7 +2,6 @@
 //! Lengths in mm, angles in radians.
 
 use crate::dims::{cyl_dims, inv, undercut_free_shift, CylDims};
-use crate::internal::CHECK_WORK;
 use crate::mesh_check::{external_interferes_within, Work, MESH_SAMPLES};
 use crate::phase::external_phase;
 use crate::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError};
@@ -114,6 +113,12 @@ fn face_width_refusal<T>() -> Result<T, SpecError> {
 }
 
 /// Checks that `partner` meshes externally with `picked` on a parallel axis.
+///
+/// Invariant: the 2D check always runs with the picked gear at rotation 0 and the partner at
+/// position angle 0, its phase worked out for that, whatever the placement `mate` then makes; so
+/// the verdict, and the work the check spends against its limit, do not depend on the placement
+/// (the work does vary with the position angle: one external pair needs 67.0 million at 0 and
+/// 87.4 million at 0.3 rad).
 // `!(total >= 1.0)` is meant: it also refuses NaN.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelPair, SpecError> {
@@ -173,7 +178,7 @@ pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelP
     }
     // The rules above can miss a collision; the sections through one pitch cannot.
     let partner_rotation = external_phase(picked, partner, 0.0, 0.0);
-    let work = Work::limited(CHECK_WORK);
+    let work = Work::limited(EXTERNAL_CHECK_WORK);
     match external_interferes_within(picked, partner, pair.centre_distance, 0.0, partner_rotation, 0.0, MESH_SAMPLES, &work) {
         None => refuse("teeth", TOO_LONG_TO_CHECK),
         Some(true) => collision_refusal(picked, partner),
@@ -181,8 +186,38 @@ pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelP
     }
 }
 
-/// The refusal of a pair whose 2D check needs more work than [`CHECK_WORK`]: large gears of a
-/// small module without backlash, their flanks touching on every position the check visits.
+/// The most work ([`crate::mesh_check::Work`]) the external 2D check may spend; a pair that needs
+/// more is refused for cost ([`TOO_LONG_TO_CHECK`]), never accepted. Twice the internal and rack
+/// checks' [`crate::internal::CHECK_WORK`]: an external unit costs less fuel.
+///
+/// Derivation (stage 2b math fix round 4). The external check counts its work as the internal
+/// and rack checks do and, unlike them, also the sorts of its pieces (n log2 n each), so that its
+/// count follows its time: 509 to 676 thousand units a millisecond natively (one thread) over
+/// heavy pairs of every kind tried (spur and helical 20 and 45 degrees, modules 0.3 to 2, tall and
+/// short teeth), a spread of 1.33. Through the plugin (`plugin test` with a lower `fuel`), a
+/// refusal that spends this limit (spur m0.4 z400 at 25 degrees, addendum 1.5, dedendum 1.6,
+/// shift 0.5, backlash 0, with its 400-tooth partner; case `mate-m04-400-too-long-to-check`)
+/// passes with 9e9 fuel and runs out at 8e9: 77 to 87 fuel a unit. At units 1.33 times dearer the
+/// limit would cost about 1.2e10, so the plugin's 2e10 keeps a margin of at least 1.67 (2.2 as
+/// measured). The heaviest accepted pair found (helical m0.3 z400 at 20 degrees, helix 45,
+/// addendum 1.5, dedendum 2, no shift, backlash 0, with its 400-tooth partner: 103.8 million;
+/// case `mate-helical-m03-400-hx45-backlash-0`) passes with 1e10 and runs out at 5e9. For the
+/// internal and rack checks see [`crate::internal::CHECK_WORK`].
+///
+/// What it refuses, as measured by `rack_pair`'s `worst_cost_inputs_of_the_three_checks` (43,362
+/// valid external inputs that reach the 2D check: a gear of modules 0.3, 0.4, 0.5, 0.7, 1, 2, 5
+/// or 20 at the most teeth valid, pressure angles 14.5 to 30, six tooth heights, spur and helical
+/// 20 and 45 degrees, five shifts, backlash 0, 0.001 and 0.01, fillet on and off, with its twin
+/// and with partners of 300, 200 and one tooth fewer): 732, every one with a 400-tooth gear at
+/// module 0.3 (486: 484 at backlash 0, one at 0.001, one at 0.01), 0.4 (205, backlash 0) or 0.5
+/// (41, backlash 0), its partner of 400, 399, 300 or 200 teeth. None at module 0.7 or more (the
+/// worst there: 98.6 million at 0.7, 87.1 at 1, 73.0 at 2, 60.7 at 5, 22.6 at 20, all with no
+/// backlash, accepted). Other inputs were not searched.
+pub const EXTERNAL_CHECK_WORK: u64 = 104_000_000;
+
+/// The refusal of a pair whose 2D check needs more work than [`EXTERNAL_CHECK_WORK`]: large gears of a
+/// small module (0.5 or less in the search), nearly always without backlash, their flanks touching
+/// on every position the check visits.
 pub const TOO_LONG_TO_CHECK: &str =
     "this pair takes longer to check than a plugin run may: give it some backlash or use gears with fewer teeth";
 
