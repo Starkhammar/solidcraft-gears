@@ -62,7 +62,8 @@ pub struct FakeHost {
     curves: std::collections::HashMap<&'static str, usize>,
 }
 
-/// A joint of the fake design: its id, name, type and the two ends as the command gave them.
+/// A joint of the fake design: its id, name, type and the ids of the two placements it joins (0:
+/// the root), as `joint.list` gives them.
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct FakeJoint {
@@ -123,6 +124,24 @@ impl FakeHost {
     /// The id of the joint a command names, by name or by id.
     fn joint_id(&self, joint: &Value) -> Option<u64> {
         self.joints.iter().find(|j| *joint == j.name.as_str() || joint.as_u64() == Some(j.id)).map(|j| j.id)
+    }
+
+    /// The id of the placement a command names: 0 for the root, a placement's id, or its name
+    /// (`<component>:1`).
+    fn occurrence_id(&self, occurrence: &Value) -> Option<u64> {
+        if occurrence.as_u64() == Some(0) {
+            return Some(0);
+        }
+        self.parts
+            .iter()
+            .find(|p| *occurrence == format!("{}:1", p.name).as_str() || occurrence.as_u64() == Some(p.occurrence_id))
+            .map(|p| p.occurrence_id)
+    }
+
+    /// Records a refused command and returns its failure.
+    fn refuse(&mut self, command: &str, params: Value, message: String) -> Result<Value, HostError> {
+        self.calls.push((command.to_string(), params));
+        Err(HostError { kind: HostErrorKind::CommandFailed, message: format!("{command}: {message}") })
     }
 
     fn new_curves(&mut self, prefix: &'static str, count: usize) -> Value {
@@ -186,18 +205,25 @@ impl Host for FakeHost {
                 json!({"component": n, "occurrence": n + 1, "grounded": self.components == 1, "name": params["name"], "parent": 0})
             }
             "joint.as_built" => {
+                let (Some(a), Some(b)) = (self.occurrence_id(&params["a"]), self.occurrence_id(&params["b"])) else {
+                    let message = format!("no placement {} or {}", params["a"], params["b"]);
+                    return self.refuse(command, params, message);
+                };
                 self.features += 1;
                 let name = params["name"].as_str().unwrap_or_default().to_string();
                 let kind = params["type"].as_str().unwrap_or_default().to_string();
-                self.joints.push(FakeJoint { id: self.features, name, kind, a: params["a"].clone(), b: params["b"].clone() });
+                self.joints.push(FakeJoint { id: self.features, name, kind, a: json!(a), b: json!(b) });
                 json!({"joint": self.features, "name": params["name"]})
             }
             "joint.gear" => {
                 let (Some(a), Some(b)) = (self.joint_id(&params["a"]), self.joint_id(&params["b"])) else {
-                    let message = format!("joint.gear: no joint {} or {}", params["a"], params["b"]);
-                    self.calls.push((command.to_string(), params));
-                    return Err(HostError { kind: HostErrorKind::CommandFailed, message });
+                    let message = format!("no joint {} or {}", params["a"], params["b"]);
+                    return self.refuse(command, params, message);
                 };
+                if a == b {
+                    let message = format!("joint {} cannot be geared to itself", params["a"]);
+                    return self.refuse(command, params, message);
+                }
                 let mut coupling = json!({"type": "gear", "ra": params["ra"], "rb": params["rb"]});
                 let internal = params["internal"] == true;
                 if internal {
@@ -216,18 +242,23 @@ impl Host for FakeHost {
             "joint.delete" => {
                 // A deleted joint takes its links with it (commands.md).
                 if let Some(index) = params["link"].as_u64() {
+                    if index as usize >= self.motion_links.len() {
+                        return self.refuse(command, params, format!("no link {index}"));
+                    }
                     self.motion_links.remove(index as usize);
                     json!({"deleted_link": index})
                 } else {
-                    let id = self.joint_id(&params["joint"]);
-                    self.joints.retain(|j| Some(j.id) != id);
-                    self.motion_links.retain(|l| Some(l.a) != id && Some(l.b) != id);
+                    let Some(id) = self.joint_id(&params["joint"]) else {
+                        let message = format!("no joint {}", params["joint"]);
+                        return self.refuse(command, params, message);
+                    };
+                    self.joints.retain(|j| j.id != id);
+                    self.motion_links.retain(|l| l.a != id && l.b != id);
                     json!({"deleted": id})
                 }
             }
             "occurrence.move" => {
                 // to_matrix: row-major 3x4; the transform is column-major 4x4 (m[column][row]).
-                // A placement the fake does not hold (no component made) is only recorded.
                 let m: Vec<f64> = params["to_matrix"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
                 assert_eq!(m.len(), 12, "occurrence.move: to_matrix must be a 3x4 matrix: {params}");
                 let t: [[f64; 4]; 4] = std::array::from_fn(|col| {
@@ -236,15 +267,13 @@ impl Host for FakeHost {
                         _ => m[4 * row + col],
                     })
                 });
-                let occurrence = &params["occurrence"];
-                if let Some(part) = self
-                    .parts
-                    .iter_mut()
-                    .find(|p| *occurrence == format!("{}:1", p.name).as_str() || occurrence.as_u64() == Some(p.occurrence_id))
-                {
-                    part.transform = Some(t);
-                }
-                json!({"occurrence": occurrence, "transform": t, "pending": false})
+                let Some(id) = self.occurrence_id(&params["occurrence"]).filter(|id| *id != 0) else {
+                    let message = format!("no placement {}", params["occurrence"]);
+                    return self.refuse(command, params, message);
+                };
+                let part = self.parts.iter_mut().find(|p| p.occurrence_id == id).expect("a placement the fake holds");
+                part.transform = Some(t);
+                json!({"occurrence": id, "transform": t, "pending": false})
             }
             "component.activate" => {
                 let Some(i) = self.parts.iter().position(|p| p.is(&params["component"])) else {
@@ -314,5 +343,65 @@ impl Host for FakeHost {
         }
         self.forms.push((entry.to_string(), params));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed(result: Result<Value, HostError>) -> String {
+        match result {
+            Err(e) if e.kind == HostErrorKind::CommandFailed => e.message,
+            other => panic!("expected a command failure, got {other:?}"),
+        }
+    }
+
+    /// Two components P1 and P2 (placements 3 and 5), each on a revolute joint to the root.
+    fn two_parts() -> FakeHost {
+        let mut host = FakeHost::default();
+        for (name, x) in [("P1", 0.0), ("P2", 40.0)] {
+            host.run("component.create", json!({"name": name, "parent": "root", "activate": true})).unwrap();
+            host.run("component.activate.parent", json!({})).unwrap();
+            let at = json!({"point": [x, 0.0, 0.0], "z": [0.0, 0.0, 1.0]});
+            host.run("joint.as_built", json!({"type": "revolute", "a": 0, "b": format!("{name}:1"), "at": at, "name": format!("{name} Axis")}))
+                .unwrap();
+        }
+        host
+    }
+
+    #[test]
+    fn joint_list_gives_occurrence_ids() {
+        let mut host = two_parts();
+        host.run("joint.as_built", json!({"type": "rigid", "a": "P1:1", "b": 5, "name": "Lock"})).unwrap();
+        let list = host.run("joint.list", json!({})).unwrap();
+        let ends: Vec<(Value, Value)> = list["joints"].as_array().unwrap().iter().map(|j| (j["a"].clone(), j["b"].clone())).collect();
+        assert_eq!(ends, [(json!(0), json!(3)), (json!(0), json!(5)), (json!(3), json!(5))]);
+    }
+
+    #[test]
+    fn unknown_targets_fail_as_solidcraft_does() {
+        let mut host = two_parts();
+        let identity = json!([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        assert!(failed(host.run("occurrence.move", json!({"occurrence": "P9:1", "to_matrix": identity}))).contains("P9:1"));
+        assert!(failed(host.run("occurrence.move", json!({"occurrence": 99, "to_matrix": identity}))).contains("99"));
+        let at = json!({"point": [0.0, 0.0, 0.0], "z": [0.0, 0.0, 1.0]});
+        failed(host.run("joint.as_built", json!({"type": "revolute", "a": 0, "b": "P9:1", "at": at, "name": "X"})));
+        failed(host.run("joint.as_built", json!({"type": "rigid", "a": 77, "b": "P1:1", "name": "X"})));
+        failed(host.run("joint.gear", json!({"a": "P1 Axis", "b": "Nothing", "ra": 20, "rb": 20})));
+        assert!(failed(host.run("joint.gear", json!({"a": "P1 Axis", "b": "P1 Axis", "ra": 20, "rb": 20}))).contains("itself"));
+        failed(host.run("joint.delete", json!({"joint": "Nothing"})));
+        failed(host.run("joint.delete", json!({"link": 0})));
+        // nothing was made or changed by the refused commands
+        assert_eq!(host.joints.len(), 2);
+        assert!(host.motion_links.is_empty());
+        assert!(host.parts.iter().all(|p| p.transform.is_none()));
+        // the known ones work
+        host.run("occurrence.move", json!({"occurrence": 5, "to_matrix": identity})).unwrap();
+        host.run("joint.gear", json!({"a": "P1 Axis", "b": "P2 Axis", "ra": 20, "rb": 20})).unwrap();
+        failed(host.run("joint.delete", json!({"link": 1})));
+        assert_eq!(host.run("joint.delete", json!({"link": 0})).unwrap(), json!({"deleted_link": 0}));
+        host.run("joint.delete", json!({"joint": "P2 Axis"})).unwrap();
+        assert_eq!(host.joints.len(), 1);
     }
 }

@@ -368,16 +368,13 @@ impl Store {
 
     /// Removes and returns the links SolidCraft no longer holds: a `gear` or `crossed` link is
     /// kept while `joints` has a `gear` coupling between the two gears' `joint`s (either way
-    /// round), a `shaft` link while `joints` has gear `b`'s own joint (its `lock`). A link of
+    /// round), a `shaft` link while `joints` has gear `b`'s `lock` (without one it is lost). A link of
     /// another kind, or naming a gear that is not readable here, is kept. Nothing is saved here.
     pub fn check_links(&mut self, joints: &Joints) -> Vec<Link> {
-        let id_of = |gear: &str, own: bool| {
-            let record = self.gears.get(gear)?;
-            Some(joints.ids.get(if own { record.own_joint() } else { &record.joint }).copied())
-        };
+        let id_of = |gear: &str| Some(joints.ids.get(&self.gears.get(gear)?.joint).copied());
         let holds = |link: &Link| -> bool {
             match link.kind.as_str() {
-                kinds::GEAR | kinds::CROSSED => match (id_of(&link.a, false), id_of(&link.b, false)) {
+                kinds::GEAR | kinds::CROSSED => match (id_of(&link.a), id_of(&link.b)) {
                     (Some(Some(a)), Some(Some(b))) => joints
                         .links
                         .iter()
@@ -385,8 +382,9 @@ impl Store {
                     (Some(_), Some(_)) => false,
                     _ => true,
                 },
-                kinds::SHAFT => match (self.gears.contains_key(&link.a), id_of(&link.b, true)) {
-                    (true, Some(id)) => id.is_some(),
+                // Without a `lock` the gear's `joint` is the base gear's shared axis, not its own.
+                kinds::SHAFT => match (self.gears.contains_key(&link.a), self.gears.get(&link.b)) {
+                    (true, Some(b)) => b.lock.as_ref().is_some_and(|lock| joints.ids.contains_key(lock)),
                     _ => true,
                 },
                 _ => true,
@@ -786,10 +784,10 @@ mod tests {
         store.links = vec![link("g1", "g7", kinds::GEAR), link("g7", "g2", kinds::SHAFT)];
         assert!(store.check_links(&Joints::default()).is_empty());
         assert_eq!(store.links.len(), 2);
-        // without a lock, a shaft link is checked against the gear's own joint
+        // a shaft link whose gear has no lock is lost: its joint is the base gear's shared axis
         store.links = vec![link("g1", "g2", kinds::SHAFT), link("g2", "g1", kinds::GEAR)];
         let joints = Joints { ids: BTreeMap::from([("g2 Axis".to_string(), 10)]), links: vec![] };
-        assert_eq!(store.check_links(&joints), [link("g2", "g1", kinds::GEAR)]);
+        assert_eq!(store.check_links(&joints), [link("g1", "g2", kinds::SHAFT), link("g2", "g1", kinds::GEAR)]);
     }
 
     #[test]
