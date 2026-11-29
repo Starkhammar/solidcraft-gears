@@ -339,7 +339,11 @@ mod tests {
         assert!(gap(&picked, &partner, 0.0, 0.0).overlap);
         let e = crate::mesh::check_external(&picked, &partner).unwrap_err();
         assert_eq!(e.field, "teeth");
-        assert_eq!(e.reason, "the teeth of this pair would collide");
+        assert_eq!(
+            e.reason,
+            "the teeth of this pair would collide: the 8-tooth gear has too little profile shift and is undercut; \
+             use automatic profile shift on the 8-tooth gear"
+        );
     }
 
     /// Shoelace area of a closed polygon.

@@ -1,7 +1,7 @@
 //! Mesh rules for a pair of gears on parallel axes, and the specification of a partner gear.
 //! Lengths in mm, angles in radians.
 
-use crate::dims::{cyl_dims, inv, CylDims};
+use crate::dims::{cyl_dims, inv, undercut_free_shift, CylDims};
 use crate::mesh_check::{external_mesh_gap, MESH_SAMPLES};
 use crate::phase::external_phase;
 use crate::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError};
@@ -167,9 +167,36 @@ pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelP
     let partner_rotation = external_phase(picked, partner, 0.0, 0.0);
     let gap = external_mesh_gap(picked, partner, pair.centre_distance, 0.0, partner_rotation, 0.0, MESH_SAMPLES);
     if gap.overlap || gap.min_gap <= 0.0 {
-        return refuse("teeth", "the teeth of this pair would collide");
+        return collision_refusal(picked, partner);
     }
     Ok(pair)
+}
+
+/// The refusal of a pair the 2D guard finds colliding.
+fn collision_refusal<T>(picked: &GearSpec, partner: &GearSpec) -> Result<T, SpecError> {
+    // An undercut pinion is the usual cause: its flank below the base circle is a radial line here,
+    // not the undercut a cutter would leave, and the partner's tips run into it.
+    let undercut = |s: &GearSpec| {
+        let d = cyl_dims(s);
+        d.x < undercut_free_shift(s.addendum, s.teeth, d.alpha_t, helix(s)) - 1e-9
+    };
+    let plain = "the teeth of this pair would collide";
+    let reason = match (undercut(picked), undercut(partner)) {
+        (false, false) => plain.to_string(),
+        (true, true) => format!(
+            "{plain}: both gears ({} and {} teeth) have too little profile shift and are undercut; \
+             use automatic profile shift on both",
+            picked.teeth, partner.teeth
+        ),
+        (one, _) => {
+            let z = if one { picked.teeth } else { partner.teeth };
+            format!(
+                "{plain}: the {z}-tooth gear has too little profile shift and is undercut; \
+                 use automatic profile shift on the {z}-tooth gear"
+            )
+        }
+    };
+    refuse("teeth", reason)
 }
 
 /// What the user asks of a partner gear; the rest comes from the picked gear.
@@ -457,6 +484,46 @@ mod tests {
         assert!(e.reason.contains("contact ratio"), "{}", e.reason);
 
         assert!(check_external(&spur20, &spur(40, ShiftMode::None)).is_ok());
+    }
+
+    #[test]
+    fn a_collision_of_an_undercut_pinion_names_the_remedy() {
+        // An unshifted 7 tooth pinion is undercut (undercut-free shift 0.59): the guard catches it.
+        let pinion = spur(7, ShiftMode::None);
+        for (picked, partner) in [(pinion.clone(), spur(20, ShiftMode::None)), (spur(30, ShiftMode::None), pinion.clone())] {
+            let e = check_external(&picked, &partner).unwrap_err();
+            assert_eq!(e.field, "teeth");
+            assert_eq!(
+                e.reason,
+                "the teeth of this pair would collide: the 7-tooth gear has too little profile shift and is undercut; \
+                 use automatic profile shift on the 7-tooth gear"
+            );
+        }
+        // A manual shift below the undercut-free one is undercut too.
+        let e = check_external(&spur(7, ShiftMode::Manual(0.1)), &spur(20, ShiftMode::None)).unwrap_err();
+        assert!(e.reason.contains("use automatic profile shift on the 7-tooth gear"), "{}", e.reason);
+        let e = check_external(&pinion, &spur(10, ShiftMode::None)).unwrap_err();
+        assert_eq!(e.field, "teeth");
+        assert_eq!(
+            e.reason,
+            "the teeth of this pair would collide: both gears (7 and 10 teeth) have too little profile shift and are \
+             undercut; use automatic profile shift on both"
+        );
+    }
+
+    #[test]
+    fn a_collision_without_undercut_keeps_the_plain_reason() {
+        // No pair of gears without undercut collides after the rules (Appendix B's sweep), so the
+        // wording is checked on the refusal itself.
+        for (picked, partner) in [
+            (spur(20, ShiftMode::None), spur(40, ShiftMode::None)),
+            (spur(10, ShiftMode::Auto), spur(12, ShiftMode::Manual(0.5))),
+            (helical(12, Hand::Right, ShiftMode::Auto), helical(30, Hand::Left, ShiftMode::None)),
+        ] {
+            let e = collision_refusal::<()>(&picked, &partner).unwrap_err();
+            assert_eq!(e.field, "teeth");
+            assert_eq!(e.reason, "the teeth of this pair would collide");
+        }
     }
 
     #[test]
