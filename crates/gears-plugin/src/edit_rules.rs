@@ -87,6 +87,23 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
     let Some(old) = store.gears.get(id).map(|r| &r.spec) else { return Ok(Vec::new()) };
     let mates = store.mates_of(id);
     let refuse = |field: &'static str, reason: String| Err(SpecError { field, reason });
+    // The joint is kept by a rebuild, and a rack slides where every other gear turns.
+    let rack = |s: &GearSpec| s.gear_type == GearType::Rack;
+    if rack(old) != rack(new) {
+        let reason = format!(
+            "a rack slides on a slider joint and every other gear turns on a revolute joint, so gear {id} cannot change \
+             to or from a rack: create a new gear instead"
+        );
+        return refuse("type", reason);
+    }
+    // A ring has no bore, so it is on no shaft.
+    let ring = |s: &GearSpec| s.gear_type == GearType::Ring;
+    let on_shaft = store.gears[id].lock.is_some()
+        || !store.shaft_members(id).is_empty()
+        || store.links.iter().any(|l| l.kind == kinds::SHAFT && (l.a == id || l.b == id));
+    if ring(old) != ring(new) && on_shaft {
+        return refuse("type", format!("gear {id} is on a shaft, and a ring gear cannot be on a shaft, so its type cannot change to or from ring"));
+    }
     let keeps = |field: &'static str| {
         format!(
             "gear {id} meshes with {}, so its {} cannot change; face width, centre features, body style and the other print settings can",

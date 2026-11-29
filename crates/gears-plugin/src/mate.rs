@@ -294,6 +294,17 @@ fn same_shaft(
         return Err(refuse("size_by", "a gear on the same shaft is sized by its teeth and has a face width of its own".into()));
     };
     let spec = &picked.record.spec;
+    // A ring has no bore and a rack slides: neither is on a shaft (the stacked gear would turn
+    // with the ring's axis or slide with the rack).
+    let kind = match spec.gear_type {
+        GearType::Ring => Some("a ring gear"),
+        GearType::Rack => Some("a rack"),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        let reason = format!("gear {} is {kind}, which cannot carry a second gear on its axis: pick a wheel", picked.id);
+        return Err(refuse(target_field(&params.target), reason));
+    }
     let partner = shaft_spec(picked, params, teeth, face_width)?;
     let offset = match params.side {
         Side::Above => spec.face_width + hub_height(spec) + params.gap,
@@ -1169,16 +1180,15 @@ mod tests {
     }
 
     /// Until rings are mated (stage 2b Task 7), a picked ring is refused before any build for
-    /// every relation; nothing reaches a wheel-only calculation. On the same shaft the refusal
-    /// names `ring_rim` (the partner copies the ring's type with no rim), a field mate does not
-    /// show: carried to Task 7/8, which refuses a ring on a shaft on `relation`.
+    /// every relation; nothing reaches a wheel-only calculation. On the same shaft it is refused
+    /// for good, on the pick field: a ring cannot be on a shaft.
     #[test]
     fn a_picked_ring_is_refused_before_building() {
         let ring = json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5});
         let cases = [
             (json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20}), "type"),
             (json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "type"),
-            (json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20, "face_width": 10}), "ring_rim"),
+            (json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20, "face_width": 10}), "gear_id"),
         ];
         for (params, field) in cases {
             let mut host = with_g1(ring.clone());
@@ -1189,22 +1199,50 @@ mod tests {
     }
 
     /// Until racks are mated (stage 2b Task 8), a picked rack is refused before any build for
-    /// every relation, as a picked ring is. On the same shaft the refusal names `rack_height`
-    /// (the partner copies the rack's type with no height), a field mate does not show: carried
-    /// to Task 7/8 with the ring's.
+    /// every relation, as a picked ring is; on the same shaft for good, on the pick field.
     #[test]
     fn a_picked_rack_is_refused_before_building() {
         let rack = json!({"type": "rack", "form": "straight", "teeth": 10});
         let cases = [
             (json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20}), "type"),
             (json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "type"),
-            (json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20, "face_width": 10}), "rack_height"),
+            (json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20, "face_width": 10}), "gear_id"),
         ];
         for (params, field) in cases {
             let mut host = with_g1(rack.clone());
             let e = invalid(execute(&mut host, "mate", &params));
             assert_eq!(e.field, field, "{params}: {e:?}");
             assert!(built_nothing(&host), "{params}");
+        }
+    }
+
+    /// No gear is stacked on a ring's or a rack's axis, whatever type is asked for (a spur on a
+    /// rack's slider would slide with it): the pick is refused before anything is built, on
+    /// `gear_id` or `gear` as it was given. Nor is a ring or rack stacked on a wheel (`type`).
+    #[test]
+    fn nothing_is_stacked_on_a_ring_or_a_rack() {
+        let ring = json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5});
+        let rack = json!({"type": "rack", "form": "straight", "teeth": 10});
+        for g1 in [ring, rack] {
+            for own in [json!({}), json!({"type": "same"}), json!({"type": "spur"}), json!({"type": "helical", "helix_angle": 20, "hand": "right"})] {
+                let mut params = json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20, "face_width": 10});
+                params.as_object_mut().unwrap().extend(own.as_object().unwrap().clone());
+                let mut host = with_g1(g1.clone());
+                let e = invalid(execute(&mut host, "mate", &params));
+                assert_eq!(e.field, "gear_id", "{g1} {own}: {e:?}");
+                assert!(e.reason.contains("cannot carry a second gear on its axis"), "{}", e.reason);
+                assert!(built_nothing(&host), "{g1} {own}");
+                params.as_object_mut().unwrap().remove("gear_id");
+                params["gear"] = json!([{"type": "body", "name": "g1 Gear"}]);
+                assert_eq!(invalid(execute(&mut host, "mate", &params)).field, "gear", "{g1} {own}");
+            }
+        }
+        for own in ["ring", "rack"] {
+            let mut host = with_g1(json!({}));
+            let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "same_shaft", "type": own, "teeth": 20, "face_width": 10})));
+            assert_eq!(e.field, "type", "{own}");
+            assert!(e.reason.contains("cannot be on a shaft"), "{}", e.reason);
+            assert!(built_nothing(&host), "{own}");
         }
     }
 

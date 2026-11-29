@@ -1,0 +1,7 @@
+{
+  "description": "rack-base.sc (g1, a rack on the slider g1 Slide): a rebuild as a spur gear would leave a wheel on the slider, so it is refused on type before anything is deleted or built.",
+  "entry": "create",
+  "params": {"gear_id": "g1", "type": "spur", "bore_type": "none"},
+  "design": "rack-base.sc",
+  "expect": {"error": "invalid_input", "message": "cannot change to or from a rack"}
+}

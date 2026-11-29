@@ -20,8 +20,10 @@ const SPLINE_TOLERANCE: f64 = 0.001;
 /// with this fit (3 spline points instead of 5 at module 2, deviation at most about 0.0008 module,
 /// 0.007 mm at the cap) every ring tried builds, a z60 ring measures within 3e-6 of its
 /// calculated volume as before, and the fit stays far inside the 0.05 mm half backlash
-/// (commands.md, Ring gears).
-fn ring_spline_tolerance(module: f64) -> f64 {
+/// (commands.md, Ring gears). The fitted flanks lie slightly outside the exact outline the mesh
+/// mathematics uses, so `create` warns of a ring whose backlash is below four times this
+/// (`ring_fit`, [`crate::entries::warnings_reply`]).
+pub(crate) fn ring_spline_tolerance(module: f64) -> f64 {
     (0.0015 * module).clamp(SPLINE_TOLERANCE, 0.0075)
 }
 
@@ -196,27 +198,28 @@ fn build_rack(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame) -> 
 
 /// Runs `command`, which makes the gear's solid (its extrude, sweep or mirror). SolidCraft's
 /// kernel has refused valid large gears (rings near 400 teeth before their flank fit was
-/// loosened, commands.md) and may refuse others, so a refusal is reported in the user's words: what could not be built, that the run changed
-/// nothing (a failed command discards it), and what to try, then SolidCraft's own message.
+/// loosened, commands.md) and may refuse others, so a refusal is reported in the user's words:
+/// whose solid could not be built (whatever the cause), that the run changed nothing (a failed
+/// command discards it), what may help a large gear, then SolidCraft's own message.
 fn solid(host: &mut dyn Host, id: &str, spec: &GearSpec, command: &str, params: Value) -> Result<Value, HostError> {
     host.run(command, params).map_err(|e| match e.kind {
         HostErrorKind::CommandFailed => {
             let (z, m) = (spec.teeth, spec.module);
             let tip = || format!("tip diameter {} mm", mm(2.0 * cyl_dims(spec).tip_r));
             let (what, size) = match spec.gear_type {
-                GearType::Spur => ("spur gear this large", tip()),
-                GearType::Helical => ("helical gear this large", tip()),
-                GearType::Herringbone => ("herringbone gear this large", tip()),
-                GearType::DoubleHelical => ("double helical gear this large", tip()),
-                GearType::Ring => ("ring gear this large", format!("outside diameter {} mm", mm(2.0 * ring_outer_radius(spec)))),
-                GearType::Rack => ("rack this long", format!("length {} mm", mm(rack_length(spec)))),
+                GearType::Spur => ("spur gear", tip()),
+                GearType::Helical => ("helical gear", tip()),
+                GearType::Herringbone => ("herringbone gear", tip()),
+                GearType::DoubleHelical => ("double helical gear", tip()),
+                GearType::Ring => ("ring gear", format!("outside diameter {} mm", mm(2.0 * ring_outer_radius(spec)))),
+                GearType::Rack => ("rack", format!("length {} mm", mm(rack_length(spec)))),
             };
-            let what = format!("a {what} ({z} teeth, module {m}, {size})");
             HostError {
                 kind: HostErrorKind::CommandFailed,
                 message: format!(
-                    "gear {id}: SolidCraft could not build {what}, so nothing was changed: try a slightly different tooth count or a \
-                     smaller module. SolidCraft said: {}",
+                    "gear {id}: SolidCraft could not build the solid of this {what} ({z} teeth, module {m}, {size}), so nothing was \
+                     changed. If it is a large gear, a slightly different tooth count or a smaller module may build. SolidCraft \
+                     said: {}",
                     e.message
                 ),
             }
@@ -905,20 +908,20 @@ mod tests {
         use gear_math::spec::Form;
         let big_ring = GearSpec { teeth: 400, ..ring(400, Form::Straight) };
         let cases = [
-            (big_ring.clone(), "solid.extrude", "SolidCraft could not build a ring gear this large (400 teeth, module 2, outside diameter 815 mm)"),
-            (ring(60, Form::Helical), "solid.sweep", "SolidCraft could not build a ring gear this large (60 teeth, module 2, outside diameter 142.7 mm)"),
-            (ring(60, Form::Herringbone), "solid.mirror", "SolidCraft could not build a ring gear this large (60 teeth, module 2, outside diameter 142.7 mm)"),
-            (rack(serde_json::json!({"form": "straight", "teeth": 10})), "solid.extrude", "SolidCraft could not build a rack this long (10 teeth, module 2, length 62.83 mm)"),
-            (rack(serde_json::json!({"form": "helical", "hand": "left", "teeth": 10})), "solid.sweep", "SolidCraft could not build a rack this long (10 teeth, module 2, length 66.86 mm)"),
-            (GearSpec::default(), "solid.extrude", "SolidCraft could not build a spur gear this large (20 teeth, module 2, tip diameter 44 mm)"),
-            (of_type(GearType::Helical), "solid.sweep", "SolidCraft could not build a helical gear this large (20 teeth, module 2, tip diameter 46.57 mm)"),
+            (big_ring.clone(), "solid.extrude", "SolidCraft could not build the solid of this ring gear (400 teeth, module 2, outside diameter 815 mm)"),
+            (ring(60, Form::Helical), "solid.sweep", "SolidCraft could not build the solid of this ring gear (60 teeth, module 2, outside diameter 142.7 mm)"),
+            (ring(60, Form::Herringbone), "solid.mirror", "SolidCraft could not build the solid of this ring gear (60 teeth, module 2, outside diameter 142.7 mm)"),
+            (rack(serde_json::json!({"form": "straight", "teeth": 10})), "solid.extrude", "SolidCraft could not build the solid of this rack (10 teeth, module 2, length 62.83 mm)"),
+            (rack(serde_json::json!({"form": "helical", "hand": "left", "teeth": 10})), "solid.sweep", "SolidCraft could not build the solid of this rack (10 teeth, module 2, length 66.86 mm)"),
+            (GearSpec::default(), "solid.extrude", "SolidCraft could not build the solid of this spur gear (20 teeth, module 2, tip diameter 44 mm)"),
+            (of_type(GearType::Helical), "solid.sweep", "SolidCraft could not build the solid of this helical gear (20 teeth, module 2, tip diameter 46.57 mm)"),
         ];
         for (spec, command, says) in cases {
             let mut host = KernelRefuses(FakeHost::default(), command);
             let e = build_teeth(&mut host, "g1", &spec, &origin_z(), false).unwrap_err();
             assert_eq!(e.kind, HostErrorKind::CommandFailed);
             let expected = format!(
-                "gear g1: {says}, so nothing was changed: try a slightly different tooth count or a smaller module. \
+                "gear g1: {says}, so nothing was changed. If it is a large gear, a slightly different tooth count or a smaller module may build. \
                  SolidCraft said: {command}: SMLib's check refuses the result: Face Loop has bad orientation"
             );
             assert_eq!(e.message, expected);

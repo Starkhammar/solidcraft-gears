@@ -6,7 +6,7 @@ use crate::build::assembly::{
 };
 use crate::edit_rules::{check_edit, gear_frames};
 use crate::build::centre::build_centre;
-use crate::build::teeth::build_teeth;
+use crate::build::teeth::{build_teeth, ring_spline_tolerance};
 use crate::frame::Frame;
 use crate::host::{Host, HostError};
 use crate::params::{parse_create, read_target, to_params, Placement, Target};
@@ -168,9 +168,25 @@ pub(crate) fn dims_reply(dims: &CylDims) -> Value {
     })
 }
 
-/// The warnings `spec` raises, followed by `notes`, as a reply gives them.
+/// The warnings `spec` raises, then for a ring whose backlash is below four times its flank fit
+/// ([`ring_spline_tolerance`]) `ring_fit`, followed by `notes`, as a reply gives them.
 pub(crate) fn warnings_reply(spec: &GearSpec, dims: &CylDims, notes: Vec<Value>) -> Vec<Value> {
-    warnings(spec, dims).into_iter().map(|w| json!({"code": w.code, "message": w.message})).chain(notes).collect()
+    let mut reply: Vec<Value> = warnings(spec, dims).into_iter().map(|w| json!({"code": w.code, "message": w.message})).collect();
+    let fit = ring_spline_tolerance(spec.module);
+    if spec.gear_type == GearType::Ring && spec.print.backlash < 4.0 * fit {
+        // to 0.0001 mm, without trailing zeros
+        let mm = |v: f64| format!("{v:.4}").trim_end_matches('0').trim_end_matches('.').to_string();
+        let message = format!(
+            "the ring's tooth flanks are built within {} mm of their exact shape, slightly fuller, so with a backlash of {} mm \
+             a pinion may bind: use a backlash of at least {} mm",
+            mm(fit),
+            mm(spec.print.backlash),
+            mm(4.0 * fit)
+        );
+        reply.push(json!({"code": "ring_fit", "message": message}));
+    }
+    reply.extend(notes);
+    reply
 }
 
 const PLACEMENT_IGNORED: &str =
@@ -526,6 +542,90 @@ pub(crate) mod tests {
         let record = &Store::load(&mut host).unwrap().gears["g1"];
         assert_eq!((record.component.as_str(), record.occurrence.as_str(), record.joint.as_str()), ("Rack m2 z14", "Rack m2 z14:1", "g1 Slide"));
         assert_eq!(record.placement, Placement { origin: [0.0; 3], axis: Axis::Z });
+    }
+
+    fn refused_type(host: &mut FakeHost, params: Value) -> String {
+        host.calls.clear();
+        match execute(host, "create", &params) {
+            Err(EntryError::Invalid(e)) => {
+                assert_eq!(e.field, "type", "{params}: {e:?}");
+                assert!(host.calls.iter().all(|(c, _)| c != "timeline.delete" && !c.starts_with("sketch.") && c != "storage.set"), "{params}");
+                e.reason
+            }
+            other => panic!("{params}: {other:?}"),
+        }
+    }
+
+    /// A rack slides on a slider, every other gear turns on a revolute joint: a rebuild may not
+    /// cross between them (the joint would be of the wrong kind), linked or not, and is refused
+    /// before anything is deleted or built.
+    #[test]
+    fn a_rebuild_keeps_the_joint_kind() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        let reason = refused_type(&mut host, json!({"gear_id": "g1", "type": "rack", "form": "straight", "teeth": 10}));
+        assert!(reason.contains("a rack slides") && reason.contains("create a new gear"), "{reason}");
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "rack", "form": "straight", "teeth": 10})).unwrap();
+        for other in [json!({"gear_id": "g1", "type": "spur"}), json!({"gear_id": "g1", "type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5})] {
+            refused_type(&mut host, other);
+        }
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5})).unwrap();
+        refused_type(&mut host, json!({"gear_id": "g1", "type": "rack", "form": "straight", "teeth": 10}));
+        // within a kind a type may change: spur to ring and back, rack straight to helical
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "create", &json!({"gear_id": "g1", "type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5})).unwrap();
+        execute(&mut host, "create", &json!({"gear_id": "g1", "type": "spur"})).unwrap();
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "rack", "form": "straight", "teeth": 10})).unwrap();
+        execute(&mut host, "create", &json!({"gear_id": "g1", "type": "rack", "form": "helical", "teeth": 10})).unwrap();
+    }
+
+    /// A ring cannot be on a shaft: neither a gear stacked on another's shaft nor the base gear
+    /// of a shaft may become a ring (nor stop being one, which a ring on a shaft never is).
+    #[test]
+    fn a_gear_on_a_shaft_does_not_become_a_ring() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 18, "face_width": 10})).unwrap();
+        let ring = |id: &str| json!({"gear_id": id, "type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5});
+        for id in ["g1", "g2"] {
+            let reason = refused_type(&mut host, ring(id));
+            assert!(reason.contains("cannot be on a shaft"), "{id}: {reason}");
+        }
+        // a wheel type change on the shaft is still free
+        execute(&mut host, "create", &json!({"gear_id": "g2", "type": "helical", "teeth": 18})).unwrap();
+    }
+
+    /// A ring's flanks are fitted within 0.0015 module (0.001 to 0.0075 mm), slightly fatter than
+    /// the outline the mesh mathematics uses: below four times that backlash, the reply warns.
+    #[test]
+    fn a_ring_warns_when_its_backlash_is_near_its_flank_fit() {
+        let warnings = |params: Value| execute(&mut FakeHost::default(), "create", &params).unwrap()["warnings"].clone();
+        let ring = |extra: Value| {
+            let mut p = json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p
+        };
+        let w = warnings(ring(json!({"module": 20, "teeth": 40, "ring_rim": 20, "backlash": 0.02})));
+        let w = w.as_array().unwrap();
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(w[0]["code"], "ring_fit");
+        let message = w[0]["message"].as_str().unwrap();
+        assert!(message.contains("0.0075 mm") && message.contains("0.03 mm") && message.contains("bind"), "{message}");
+        assert_eq!(warnings(ring(json!({}))), json!([]));
+        // 4 x 0.003 = 0.012 at module 2: 0.011 warns, 0.012 does not
+        assert_eq!(warnings(ring(json!({"backlash": 0.011})))[0]["code"], "ring_fit");
+        assert_eq!(warnings(ring(json!({"backlash": 0.012}))), json!([]));
+        // a wheel at the same backlash does not
+        assert_eq!(warnings(json!({"module": 20, "teeth": 20, "backlash": 0.02, "bore_type": "none"})), json!([]));
+        // a rebuild warns too
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &ring(json!({}))).unwrap();
+        let reply = execute(&mut host, "create", &ring(json!({"gear_id": "g1", "backlash": 0.005}))).unwrap();
+        assert_eq!(reply["warnings"][0]["code"], "ring_fit");
     }
 
     /// `list` gives a rack where it stands (its frame's z is its width direction, as a gear's

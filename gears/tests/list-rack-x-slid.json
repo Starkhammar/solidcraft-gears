@@ -1,0 +1,14 @@
+{
+  "description": "rack-x-slid.sc: rack-on-x's rack (axis X at pos_x 5: length along +Y, tips towards +Z, width along +X) with its slider g1 Slide driven to 7 on a real run. A positive slider value moves a rack along its frame's x, here +Y: the body's bbox is rack-on-x's moved 7 along Y (y 0 .. 62.831853 becomes 7 .. 69.831853; x and z unchanged), and list gives origin_now (5, 7, 0) with axis_now +X (the width direction).",
+  "entry": "list",
+  "design": "rack-x-slid.sc",
+  "params": {},
+  "expect": {
+    "reply": {"result": {"gears": [{"gear": "g1", "joint": "g1 Slide", "axis_now": [1, 0, 0], "origin_now": [5, 7, 0]}]}},
+    "model": {
+      "body_count": 1,
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [5, 7, -10], "max": [15, 69.831853, 2]}}]
+    },
+    "tolerance": 0.0001
+  }
+}

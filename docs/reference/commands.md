@@ -392,7 +392,14 @@ scripts outside the repository, and `plugin.run` of the built plugin).
   fail at these sizes, the 3-point ones never did. So `build_teeth` fits a ring's flanks to
   0.0015 module, at least 0.001 and at most 0.0075 mm (`ring_spline_tolerance`; wheels keep
   0.001, which never failed): the deviation stays under 0.0008 module (0.007 mm at the cap),
-  far inside the 0.05 mm each side of a ring's backlash. Case `ring-m2-400-teeth` pins it. Should
+  far inside the 0.05 mm each side of a ring's backlash. Case `ring-m2-400-teeth` pins it. The fitted
+  flanks are not on the exact outline the mesh mathematics (`internal_mesh_gap`) checks: they
+  come out very slightly fuller, so at a very small backlash and a large module a ring's solid can
+  meet its pinion by a few microns where the mathematics says clear. `create` (and a rebuild)
+  therefore warns `ring_fit` when a ring's backlash is below four times its fit tolerance (module
+  2: 0.012 mm, the default 0.1 is far above; module 20, cap 0.0075 mm: 0.03 mm), naming the
+  tolerance and the backlash to use. The fit is not tightened: the tight fit is what the kernel
+  refuses. Should
   the kernel still refuse a ring (or any gear), the failure is reported in the user's words
   (Racks, "A solid the kernel refuses").
 - **Hand, pinned** (`just ring-hand-check`, run by `just test`; scripts in `gears/tests/hand/`):
@@ -464,11 +471,27 @@ the repository and `plugin.run` of the built plugin; V-R1 and V-R4 of the plan's
   a rack as overlapping nothing (its radii are infinite: as a cylinder it would overlap every
   gear), so a rack neither raises nor receives `overlaps_gear` warnings.
 - **A solid the kernel refuses** (the extrude, sweep or mirror that makes any gear's solid) is
-  reported as `gear <id>: SolidCraft could not build a ring gear this large (<z> teeth, module
-  <m>, outside diameter <d> mm), so nothing was changed: try a slightly different tooth count or a
-  smaller module. SolidCraft said: <its message>` (a rack: `a rack this long (... length <L> mm)`;
-  a wheel: `a spur gear this large (... tip diameter <d> mm)`). A failed command discards the
-  whole run (plugin-runtime.md), so nothing was changed.
+  reported as `gear <id>: SolidCraft could not build the solid of this ring gear (<z> teeth, module
+  <m>, outside diameter <d> mm), so nothing was changed. If it is a large gear, a slightly
+  different tooth count or a smaller module may build. SolidCraft said: <its message>` (a rack:
+  `this rack (... length <L> mm)`; a wheel: `this spur gear (... tip diameter <d> mm)`). The
+  wording does not say the size is the cause: the same command also fails for other reasons. A
+  failed command discards the whole run (plugin-runtime.md), so nothing was changed.
+- **A rack keeps its slider, a wheel or ring its revolute.** A rebuild keeps the gear's joint, so
+  `create` with `gear_id` refuses a type change to or from a rack (field `type`: "a rack slides
+  on a slider joint and every other gear turns on a revolute joint, ... create a new gear
+  instead"), linked or not, before anything is deleted (cases `edit-spur-to-rack`,
+  `edit-rack-to-spur`). A gear on a shaft (locked, the base of a shaft, or with a shaft link)
+  may not change to or from a ring (field `type`).
+- **Nothing on a ring's or a rack's axis.** `mate` with `relation: "same_shaft"` refuses a picked
+  ring or rack before anything is built, on `gear` or `gear_id` ("... cannot carry a second gear
+  on its axis: pick a wheel"), whatever `type` is asked for (a spur stacked on a rack's slider
+  would slide with it), and refuses `type: "ring"` or `"rack"` for the stacked gear (field `type`).
+- **The slider on a non-default axis, on a real run** (case `list-rack-x-slid`, design
+  `rack-x-slid.sc`: a rack on axis X at pos_x 5, `joint.drive g1 Slide 7`): the body's bbox is
+  x 5..15, y 7..69.831853, z -10..2, rack-on-x's moved +7 along Y, its frame's x; `list` gives
+  `origin_now` (5, 7, 0), `axis_now` (1, 0, 0). Axis Y off the origin: case `rack-on-y` (length
+  along +Z, tips towards +X).
 
 ## Mating (stage 2a)
 

@@ -36,6 +36,7 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `ring-base.sc` | `ring-base.json`: `create` of a straight ring gear, module 2, 60 teeth, rim 5 (g1, `Ring m2 z60`, at the origin; no centre features: a ring has none) | an empty design |
 | `rack-base.sc` | `rack-base.json`: `create` of a straight rack, module 2, 10 teeth, height 12 (g1, `Rack m2 z10`, along +x from the origin, teeth towards +y, on the slider `g1 Slide` along +x) | an empty design |
 | `rack-moved.sc` | `rack-moved.json`: `joint.drive` of `g1 Slide` to 7 (the rack's placement then has the translation (7, 0, 0): a positive slider value moves it +x) | `rack-base.sc` |
+| `rack-x-slid.sc` | `rack-x-slid.json`: `create` of a straight rack, module 2, 10 teeth, height 12, on `axis: "X"` at `pos_x: 5` (length along +Y), then `joint.drive` of `g1 Slide` to 7 (the rack moves +Y) | an empty design |
 
 ## Stage 1 fixtures (not remade)
 

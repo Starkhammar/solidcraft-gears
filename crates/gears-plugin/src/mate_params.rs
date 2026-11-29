@@ -125,6 +125,9 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     let root_fillet = r.boolean("root_fillet", true)?;
 
     let refuse = |field, reason: &str| SpecError { field, reason: reason.into() };
+    if relation == "same_shaft" && matches!(gear_type, "ring" | "rack") {
+        return Err(refuse("type", "a ring gear or a rack cannot be on a shaft: choose a wheel type for the gear on the same shaft"));
+    }
     // Stage 2b: replaced by the ring and rack rows of Task 7.
     if matches!(gear_type, "ring" | "rack") {
         return Err(refuse("type", "ring gears and racks are mated from stage 2b Task 7 on"));

@@ -1,0 +1,7 @@
+{
+  "description": "spur-base.sc (g1, an unlinked spur on the revolute g1 Axis): a rebuild as a rack would keep that revolute joint, and a rack slides, so it is refused on type before anything is deleted or built.",
+  "entry": "create",
+  "params": {"gear_id": "g1", "type": "rack", "form": "straight", "teeth": 10, "rack_height": 12},
+  "design": "spur-base.sc",
+  "expect": {"error": "invalid_input", "message": "a rack slides on a slider joint"}
+}

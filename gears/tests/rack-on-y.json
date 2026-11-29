@@ -1,0 +1,14 @@
+{
+  "description": "rack-teeth's rack with axis Y at (3, 4, -5). The frame for axis Y has x = +Z (the rack's length and the slider's travel), y = +X (towards the tips), z = +Y (the width). So the bbox is x 3 - 10 .. 3 + 2 (back to tips), y 4..14 (width), z -5 .. -5 + 62.831853 (length), and the centre of mass (3 - 4.910435, 4 + 5, -5 + 31.415927). The slider runs along +Z through (3, 4, -5).",
+  "entry": "create",
+  "params": {"type": "rack", "form": "straight", "teeth": 10, "rack_height": 12, "axis": "Y", "pos_x": 3, "pos_y": 4, "pos_z": -5},
+  "expect": {
+    "reply": {"result": {"component": "Rack m2 z10", "joint": "g1 Slide"}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 6185.499},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [-7, 4, -5], "max": [5, 14, 57.831853]}, "center_of_mass": [-1.910435, 9, 26.415927]}]
+    },
+    "tolerance": 0.0001
+  }
+}

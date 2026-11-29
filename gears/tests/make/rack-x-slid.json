@@ -1,0 +1,4 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "rack", "form": "straight", "teeth": 10, "rack_height": 12, "axis": "X", "pos_x": 5}}},
+  {"command": "joint.drive", "params": {"joint": "g1 Slide", "value": 7}}
+]}
