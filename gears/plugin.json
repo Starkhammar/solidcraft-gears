@@ -14,7 +14,7 @@
       "sketch.circle.center", "sketch.polygon.circumscribed", "sketch.pattern.circular", "sketch.move", "sketch.finish",
       "solid.extrude", "solid.sweep", "solid.mirror", "solid.revolve", "solid.cylinder",
       "component.create", "component.activate", "component.activate.parent", "component.rename", "occurrence.ground", "occurrence.move",
-      "joint.as_built", "joint.gear", "joint.list",
+      "joint.as_built", "joint.gear", "joint.rack_pinion", "joint.list",
       "timeline.delete", "component.list",
       "storage.get", "storage.set", "view.fit"
     ],
@@ -86,6 +86,8 @@
         "own_face_width": {"type": "boolean", "title": "Own face width", "default": false, "x-solidcraft-visible-when": {"not": {"field": "relation", "eq": "same_shaft"}}},
         "face_width": {"type": "number", "title": "Face width", "default": 10, "unit": "mm", "x-solidcraft-visible-when": {"any": [{"field": "relation", "eq": "same_shaft"}, {"field": "own_face_width", "eq": true}]}},
         "ring_rim": {"type": "number", "title": "Rim thickness", "description": "Ring material outside the tooth roots", "default": 5, "unit": "mm", "x-solidcraft-visible-when": {"field": "type", "eq": "ring"}},
+        "rack_height": {"type": "number", "title": "Height", "description": "From the tooth tips to the back", "default": 12, "unit": "mm", "x-solidcraft-visible-when": {"field": "type", "eq": "rack"}},
+        "rack_offset": {"type": "number", "title": "Offset along the rack", "description": "Where the pinion stands along a picked rack, from its middle; only for a picked rack", "default": 0, "unit": "mm", "x-solidcraft-visible-when": {"all": [{"not": {"field": "relation", "in": ["crossed", "same_shaft"]}}, {"not": {"field": "type", "in": ["ring", "rack"]}}]}},
         "module": {"type": "number", "title": "Module", "default": 2, "minimum": 0.3, "maximum": 20, "unit": "mm", "x-solidcraft-visible-when": {"field": "relation", "eq": "same_shaft"}, "x-solidcraft-section": "Teeth"},
         "pressure_angle": {"type": "number", "title": "Pressure angle", "default": 20, "minimum": 14.5, "maximum": 30, "unit": "deg", "x-solidcraft-visible-when": {"field": "relation", "eq": "same_shaft"}},
         "profile_shift_mode": {"type": "string", "title": "Profile shift", "default": "auto", "oneOf": [{"const": "none", "title": "None"}, {"const": "auto", "title": "Auto"}, {"const": "manual", "title": "Manual"}], "x-solidcraft-visible-when": {"field": "relation", "eq": "same_shaft"}},

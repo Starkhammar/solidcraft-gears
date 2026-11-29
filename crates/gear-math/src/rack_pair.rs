@@ -848,4 +848,50 @@ mod tests {
             assert!(e.reason.ends_with("use a rack of at least 6 teeth"), "m{m}: {}", e.reason);
         }
     }
+
+    /// The collision verdict `check_rack` accepts a pair by holds wherever `mate` then places it
+    /// (stage 2b carry item): the pinion picked (turned psi, the rack at theta) or the rack picked
+    /// (the pinion at a foot along it, n at theta), for marginal pairs on either side of the line:
+    /// unshifted pinions near the undercut limit, zero backlash, a shifted small pinion. Turns
+    /// that are not multiples of half a pitch.
+    #[test]
+    fn a_marginal_rack_pair_gets_one_verdict_wherever_it_is_placed() {
+        let no_backlash = |s: GearSpec| {
+            let mut s = s;
+            s.print.backlash = 0.0;
+            s
+        };
+        let pairs = [
+            (spur(14, ShiftMode::None), straight_rack(10)),
+            (spur(13, ShiftMode::None), straight_rack(10)),
+            (spur(12, ShiftMode::None), straight_rack(10)),
+            (spur(11, ShiftMode::None), straight_rack(10)),
+            (spur(10, ShiftMode::Auto), straight_rack(10)),
+            (no_backlash(spur(20, ShiftMode::None)), no_backlash(straight_rack(20))),
+            (no_backlash(spur(14, ShiftMode::None)), no_backlash(straight_rack(20))),
+            (no_backlash(helical(20, Hand::Right, ShiftMode::None)), no_backlash(left_rack(20))),
+            (helical(12, Hand::Right, ShiftMode::None), left_rack(12)),
+        ];
+        let r = |d: f64| d.to_radians();
+        let mut verdicts = Vec::new();
+        for (pinion, rack) in &pairs {
+            let accepted = !teeth_collide(pinion, rack);
+            verdicts.push(accepted);
+            let p = rack_pitch(rack);
+            for (psi, theta, foot) in [(0.0, 0.0, 0.3), (11.0, 37.0, 1.7), (-7.5, 200.0, -2.9), (3.3, 123.4, 4.4), (91.3, 290.0, 0.0)] {
+                let what = format!("z{} {:?} on z{} at psi {psi} theta {theta}", pinion.teeth, pinion.shift, rack.teeth);
+                let collides = |rotation: f64, shift: f64| {
+                    rack_interferes(pinion, &rack_beyond_reach(pinion, rack, shift), rotation, r(theta), shift, MESH_SAMPLES, true)
+                };
+                // the pinion picked
+                let shift = rack_shift(pinion, r(psi), r(theta));
+                assert_eq!(collides(r(psi), shift), !accepted, "pinion picked, {what}");
+                // the rack picked: the pinion over the rack's middle plus `foot` (mm)
+                let x = rack_space_x(rack, rack.teeth / 2) + foot + psi / 360.0 * p;
+                let phi = pinion_on_rack_phase(rack, pinion, x, r(theta));
+                assert_eq!(collides(phi, rack_shift(pinion, phi, r(theta))), !accepted, "rack picked, {what}");
+            }
+        }
+        assert!(verdicts.contains(&true) && verdicts.contains(&false), "{verdicts:?}");
+    }
 }

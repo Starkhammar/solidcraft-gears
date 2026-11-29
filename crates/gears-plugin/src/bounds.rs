@@ -279,6 +279,10 @@ mod tests {
         // a disc 24 beyond the lower section's end (x 62.83 + 24) reaches the left rack's top teeth
         let beyond = at(62.831853 + 22.0 + 2.0, -5.0);
         assert!(shapes_overlap(&at(0.0, 0.0), &left, &beyond, &spur) && !shapes_overlap(&at(0.0, 0.0), &z10, &beyond, &spur));
+        // a disc reaching only between the right rack's end (66.86) and the left rack's (70.50)
+        let between = at(70.503964 + 22.0 - 1.5, -5.0);
+        assert!(shapes_overlap(&at(0.0, 0.0), &left, &between, &spur) && !shapes_overlap(&at(0.0, 0.0), &right, &between, &spur));
+        assert!(!shapes_overlap(&between, &spur, &at(0.0, 0.0), &right) && shapes_overlap(&between, &spur, &at(0.0, 0.0), &left));
         let before = at(-22.0 - 2.0, -5.0);
         assert!(shapes_overlap(&at(0.0, 0.0), &right, &before, &spur) && !shapes_overlap(&at(0.0, 0.0), &left, &before, &spur));
         // and its bounding sphere is of the whole box

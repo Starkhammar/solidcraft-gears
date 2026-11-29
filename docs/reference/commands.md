@@ -600,6 +600,131 @@ the repository and `plugin.run` of the built plugin; V-R1 and V-R4 of the plan's
   `origin_now` (5, 7, 0), `axis_now` (1, 0, 0). Axis Y off the origin: case `rack-on-y` (length
   along +Z, tips towards +X).
 
+### Mating racks and pinions (stage 2b Task 8)
+
+**`joint.rack_pinion`, verified again** (2026-11-29, `run --results`, components P and Q on
+revolute joints `p Axis` at the origin and `q Axis` at (50, 0, 0) about +Z, R on the slider `r
+Slide` at (20, 0, 0) along +Y; scratch script outside the repository):
+
+| Call | Reply |
+|---|---|
+| `{a: "p Axis", b: "r Slide", radius: 20}` | `{"link": 0, "ratio": 0.3490658503988659, "dof", "errors": [], "conflicts": [], "fixed": [0]}` (mm per degree, r π/180) |
+| `joint.list` then | link `{"a": 10, "b": 11, "coupling": {"radius": 20.0, "type": "rack_pinion"}, "ia": 0, "ib": 0, "offset": 0.0, "ratio": 0.349066, "unit": "mm"}` |
+| `joint.drive p Axis 10` | `R:1`'s transform translation (0, 3.490659, 0): a positive pinion turn moves the slider along its +z |
+| `{a: "r Slide", b: "q Axis", radius: 20}` | `ratio` 2.864788975654116 (degrees per mm, 180/(π r)); `joint.list` `unit: "deg"`; `joint.drive r Slide 5` turned `q Axis` to +14.3239448783 |
+| `{a: "p Axis", b: "q Axis", radius: 20}` | refused: "invalid parameters for `joint.rack_pinion`: couple a joint that turns (revolute) with one that slides (slider)" |
+| `{a: "p Axis", b: "Nothing", radius: 20}` | refused: "... no joint `Nothing`" |
+| `{a: "r Slide", b: "r Slide", radius: 20}` | refused: "... couple two different joints" |
+| `{a: "p Axis", b: "r Slide"}` (no radius) | refused: "... `radius` must be a length (mm or an expression) or a round face ({circle: [x, y, z]})" |
+
+The fake host answers and refuses the same way (`fake_rack_pinion_is_as_strict_as_solidcraft`).
+The plugin reads only the reply's `link`, and from `joint.list` each link's `a`, `b` and
+`coupling.type`.
+
+**Placement, a picked pinion** (`plan_rack`). Let n be the unit direction at the position angle θ
+from the pinion's centre (in its stationary reference) and z its axis. A positive revolute value
+turns the pinion counter-clockwise seen from +z ("Tooth 0 and the joint's sign"), so the point of
+its pitch circle at n moves along d = z × n. The rack's frame is placed with x = d, y = −n, z = z:
+d × (−n) = −(z × n) × n = z, so it is right-handed. Then:
+
+- its teeth (its +y) face the pinion and its reference line (y = 0) lies the pitch line distance
+  h = r1 + x1 m_n from the pinion's centre: the origin has h n;
+- its slider runs along its x = d (`finish_rack`), so a positive slider value moves the rack the
+  way the pinion's pitch point moves for a positive turn; `joint.rack_pinion {a: <pinion axis>, b:
+  <id> Slide, radius: r1}` moves it r1 per radian, the pitch line's speed (the reference pitch
+  radius, not h: the rack's travel per tooth is its pitch π m_t = 2π r1 / z1, Decision 13);
+- its mid-width is the pinion's mid-plane (the helical phase is worked out there): (w1 − w_rack)/2
+  along z;
+- its middle space k* = ⌊z_rack/2⌋ lies at mid-width at k* p + shear/2 along it (`rack_space_x`;
+  a left-hand rack's sections move +x going up); it must stand `rack_shift(pinion, ψ, θ)` = e0
+  along d from the pitch point (the space facing the pinion's tooth on the line of centres, the
+  pinion turned ψ, within half a pitch): the origin has (e0 − k* p − shear/2) d.
+
+So origin = picked origin + h n + (e0 − k* p − shear/2) d + ((w1 − w_rack)/2) z, the frame gear-math's
+2D check uses (`rack_mesh_gap`: the rack's x along d, its y along −n, its middle space at h n +
+shift d). The rack is built along its stored frame's x and turned onto that frame by
+`occurrence.move` before the slider is made (V3, V4). The reply gives `pitch_line_distance`,
+`travel_per_turn`, `contact_ratio` and `rack_shift` (e0, mm) instead of `phase`.
+
+**Placement, a picked rack** (`plan_pinion_on_rack`). R is the rack's frame where it now stands
+(its slider's travel included, `component.list`). The pinion stands over the rack's middle plus
+`rack_offset`: x_F = L/2 + rack_offset along R.x, its centre C = R.point(x_F, h, w_rack/2) (h above
+the reference line, at the rack's mid-width), its axis R.z, its origin C − (w_pinion/2) R.z. Seen
+from it the rack lies at n = −R.y, so d = R.z × (−R.y) = R.x: a positive pinion turn moves its
+pitch point along the rack's +x, the way a positive slider value moves the rack, and
+`joint.rack_pinion {a: <id> Slide, b: <pinion axis>, radius: r1}` turns the pinion 180/(π r1)
+degrees per mm. Its face is turned by `pinion_on_rack_phase(rack, pinion, x_F, n_angle)` (n_angle
+= n's angle in the rack's stationary reference), which puts a pinion tooth facing the rack space
+nearest the foot; the reply gives it as `phase` (deg) with `rack_offset`. The angle is not used.
+
+**Which offsets a pinion may take.** gear-math's `rack_holds_pinion(pinion, rack, shift)` (the
+path of contact, the larger of (ha − x1) m_n / tan α_t and the pinion's side, stays over the
+rack's teeth through one pitch of the rack's travel along +x, in every section) judges the
+placement with shift = `rack_space_x(k*)` − x_F. Plan Decision 8's bound L/2 − p/2 (±28.27 mm for a
+z20 pinion on a z10 rack) would let the contact run off the rack's end, so the plugin uses this
+rule instead (stage 2b carry item): a z20 pinion (reach 5.494955 mm) on a straight z10 rack may
+stand from −(4p − 5.494955) = −19.637786 (the end the travel brings nearer) to 5p − 5.494955 =
+25.920972 (the end ahead). An offset outside is refused on `rack_offset`, naming the range
+rounded inwards ("the pinion must stand over the rack, its contact on the teeth through one tooth
+of travel: rack_offset from -19.63 to 25.92 mm", case `mate-pinion-off-rack`).
+
+**Refusals** (before anything is built; each names a field the dialog shows): `size_by` ratio for
+a rack partner or a picked rack on `ratio` ("a rack has no turning ratio: give its tooth count");
+`angle` other than 0 with a picked rack on `angle`; `rack_offset` other than 0 with a picked gear
+that is not a rack on `rack_offset` (`parse_mate` reads `rack_offset` as 0 where the dialog hides
+it: crossed axes, the same shaft, type ring or rack); a herringbone or double helical pinion, a
+rack, ring or wrong-family pinion for a picked rack on `type`; crossed axes on `relation`. A rack
+made for a picked pinion copies its tooth values, so a value its teeth cannot take (spaces that
+close at the root at pressure angle 30 with dedendum 2) and a collision or contact ratio that the
+pinion's shape alone decides are refused on the pick field (`gear`/`gear_id`: "gear g1 cannot
+mesh with a rack: the teeth of the pinion and rack would collide: ... use automatic profile shift
+on it"), as is a picked rack too short for the pinion ("gear g1 cannot carry this pinion: the rack
+is too short ...: use a rack of at least 6 teeth").
+
+**Links.** The link kind is `rack`. `Store::check_links` keeps it while a `rack_pinion` coupling
+joins the two gears' joints (the pinion's axis, the rack's slider), either way round.
+`untracked_links` counts `gear` and `rack_pinion` couplings; `joint_owner` also knows `<id> Slide`;
+an edit of a gear whose axis has an untracked rack and pinion link is refused as for a gear link
+("... has a rack and pinion link to g2 Slide (gear g2) that Gears does not track ...").
+
+**On real solids** (`just mesh-check`, scripts `gears/tests/mesh/rack*.json`, dialog defaults
+unless stated: backlash 0.1, a pinion's 5 mm bore and root fillet; a study of one pitch of the
+driven member in 18 steps, 19 samples, `motion.interference {budget_s: 600}`). Every pair the
+plugin made, from either end, is `clear: true`; the link's sign is what the teeth need: the
+`rack` pair relinked with `reverse: true` is in phase at rest yet collides as soon as it moves.
+
+| Script | Pair | Result |
+|---|---|---|
+| `rack` | spur z20 + rack z10 at angle 0 (study `g1 Axis` 0 → 18) | clear |
+| `rack-helical` | helical R z20 driven to 7 deg + rack (left) z12 at angle 200, rack_shift −3.009234 (−7 deg would give −1.523362) (study 7 → 25) | clear |
+| `rack-shifted` | spur z10 Auto (x 0.415111) + rack z10, pitch line distance 10.830222 (study 0 → 36) | clear |
+| `rack-picked` | rack z10 slid to 5 + spur z20 at rack_offset 3, phase 9.405633 (study `g1 Slide` 5 → 11.283185) | clear |
+| `rack-helical-wide` | helical rack R z12 (10 wide) + pinion L z20 16 wide at rack_offset 2, mid-planes aligned (study `g1 Slide` 0 → 6.686426) | clear |
+| `rack-end` | rack z10 + spur z20 at rack_offset −19.6, near the end the travel brings nearer (limit −19.637786) (study `g1 Slide` 0 → 6.283185) | clear |
+| `control/rack-half-pitch` | `rack`, link deleted, g2 Slide driven 3.141593 (half a pitch), linked again | collides at all 19 samples, 236.24 mm³, depth 2.133 mm |
+| `control/rack-reversed-link` | `rack`, relinked `joint.rack_pinion {..., reverse: true}` | collides at steps 1-8 and 10-17 (in phase at 0, 9 and 18), 225.67 mm³, depth 2.100 mm |
+| `control/rack-wrong-hand` | helical R z20 + a right-hand rack z10 at (−29.792429, −21.283555) (its mid-width space under the tooth), linked radius 21.283555 | collides at all 19 samples, depth 1.875 mm, `volume_mm3: null` |
+
+The same probe with the picked rack (`rack-picked` relinked reversed) collides likewise (226.24
+mm³, depth 2.111). No pair built as the mathematics says collided.
+
+**The cost of the check, through the plugin** (`plugin test` of the cases in a scratch copy of
+the package with a lower `fuel` or `deadline_ms`, as for rings). `check_rack` costs 1.6 to 4 ms
+natively for ordinary pairs (m2 z20 + z10 1.6 ms, m1 z300 + z200 2.3 ms, m1 z400 + z200 3.9 ms);
+with backlash 0 every position is refined: m2 z20 + z10 27 ms, m1 z400 + z200 157 ms (release,
+scratch timing program).
+
+| Case | Passes with | Runs out at |
+|---|---|---|
+| `mate-rack-400-backlash-0` (m1 z400 backlash 0 + rack z200, accepted) | fuel 1e10; deadline 1000 ms | fuel 5e9; deadline 400 ms |
+| `mate-rack-turned-backlash-0` (m2 z20 backlash 0, turned 30 deg, + rack z10) | fuel 1.25e9; deadline 200 ms | |
+| `mate-rack-on-300` (m1 z300 + rack z200) | fuel 1.25e9; deadline 200 ms | |
+
+So the costliest rack mate takes 0.4 to 1 s of guest compute and needs between 5e9 and 1e10
+fuel, inside the plugin's 2e10 and `deadline_ms` 5000 with a margin of 2 or more. Wall time
+(`plugin test`, mostly SolidCraft building): `mate-rack-400-backlash-0` 22 to 39 s,
+`mate-rack-on-300` 10 to 18 s, the small rack cases 0.1 to 1.6 s.
+
 ## Mating (stage 2a)
 
 Verified for the stage 2a plan (its Appendix A, V1-V17, `solidcraft-cli` 0.51.2, `run --results`

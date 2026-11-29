@@ -1,0 +1,22 @@
+{
+  "description": "herringbone-base.sc: a herringbone gear has no rack partner in this version (only spur and helical gears mesh with a rack): refused on type before anything is built.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "rack",
+    "teeth": 10,
+    "rack_height": 12
+  },
+  "design": "herringbone-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "only spur and helical"
+  }
+}

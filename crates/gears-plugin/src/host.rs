@@ -51,8 +51,8 @@ pub struct FakeHost {
     /// (`component.list`), and which one is active (none: the root).
     pub parts: Vec<FakeComponent>,
     pub active: Option<usize>,
-    /// The design's joints (`joint.as_built`) and the motion links between them (`joint.gear`),
-    /// as `joint.list` gives them.
+    /// The design's joints (`joint.as_built`) and the motion links between them (`joint.gear`,
+    /// `joint.rack_pinion`), as `joint.list` gives them.
     pub joints: Vec<FakeJoint>,
     pub motion_links: Vec<FakeLink>,
     components: u64,
@@ -81,8 +81,11 @@ pub struct FakeLink {
     pub a: u64,
     pub b: u64,
     pub coupling: Value,
-    /// b's turn per a's, as `joint.gear` replied.
+    /// b's motion per a's, as `joint.gear` or `joint.rack_pinion` replied.
     pub ratio: f64,
+    /// The unit of b's motion, which `joint.list` gives for a rack and pinion link only: `mm`
+    /// when the pinion drives the slider, `deg` when the slider drives the pinion.
+    pub unit: Option<&'static str>,
 }
 
 /// A component of the fake design.
@@ -246,14 +249,52 @@ impl Host for FakeHost {
                 }
                 let ratio = params["ra"].as_f64().unwrap_or(0.0) / params["rb"].as_f64().unwrap_or(1.0);
                 let ratio = if internal { ratio } else { -ratio };
-                self.motion_links.push(FakeLink { a, b, coupling, ratio });
+                self.motion_links.push(FakeLink { a, b, coupling, ratio, unit: None });
+                json!({"link": self.motion_links.len() - 1, "ratio": ratio})
+            }
+            "joint.rack_pinion" => {
+                // As SolidCraft refuses (commands.md, "Racks").
+                let kind = |joint: &Value| self.joints.iter().find(|j| *joint == j.name.as_str() || joint.as_u64() == Some(j.id));
+                let (ja, jb) = match (kind(&params["a"]), kind(&params["b"])) {
+                    (Some(a), Some(b)) => (a.clone(), b.clone()),
+                    (None, _) => return self.refuse(command, params.clone(), format!("invalid parameters: no joint `{}`", params["a"].as_str().unwrap_or_default())),
+                    (_, None) => return self.refuse(command, params.clone(), format!("invalid parameters: no joint `{}`", params["b"].as_str().unwrap_or_default())),
+                };
+                if ja.id == jb.id {
+                    return self.refuse(command, params, "invalid parameters: couple two different joints".into());
+                }
+                let pinion_first = match (ja.kind.as_str(), jb.kind.as_str()) {
+                    ("revolute", "slider") => true,
+                    ("slider", "revolute") => false,
+                    _ => {
+                        let message = "invalid parameters: couple a joint that turns (revolute) with one that slides (slider)".into();
+                        return self.refuse(command, params, message);
+                    }
+                };
+                let Some(radius) = params["radius"].as_f64() else {
+                    let message = "invalid parameters: `radius` must be a length (mm or an expression) or a round face ({circle: [x, y, z]})".into();
+                    return self.refuse(command, params, message);
+                };
+                let per_degree = radius * std::f64::consts::PI / 180.0;
+                let (ratio, unit) = if pinion_first { (per_degree, "mm") } else { (1.0 / per_degree, "deg") };
+                let coupling = json!({"type": "rack_pinion", "radius": radius});
+                self.motion_links.push(FakeLink { a: ja.id, b: jb.id, coupling, ratio, unit: Some(unit) });
                 json!({"link": self.motion_links.len() - 1, "ratio": ratio})
             }
             "joint.list" => {
                 let joints: Vec<Value> =
                     self.joints.iter().map(|j| json!({"id": j.id, "name": j.name, "type": j.kind, "a": j.a, "b": j.b})).collect();
-                let links: Vec<Value> =
-                    self.motion_links.iter().map(|l| json!({"a": l.a, "b": l.b, "coupling": l.coupling, "ratio": l.ratio})).collect();
+                let links: Vec<Value> = self
+                    .motion_links
+                    .iter()
+                    .map(|l| {
+                        let mut link = json!({"a": l.a, "b": l.b, "coupling": l.coupling, "ratio": l.ratio});
+                        if let Some(unit) = l.unit {
+                            link["unit"] = json!(unit);
+                        }
+                        link
+                    })
+                    .collect();
                 json!({"joints": joints, "links": links})
             }
             "joint.delete" => {
@@ -436,5 +477,40 @@ mod tests {
         assert_eq!(host.run("joint.delete", json!({"link": 0})).unwrap(), json!({"deleted_link": 0}));
         host.run("joint.delete", json!({"joint": "P2 Axis"})).unwrap();
         assert_eq!(host.joints.len(), 1);
+    }
+
+    /// `joint.rack_pinion` couples one revolute and one slider, either way round, and is refused
+    /// as SolidCraft refuses it otherwise (2026-11-29, commands.md "Racks"): pinion first, its
+    /// ratio is r pi / 180 mm per degree; slider first, 180 / (pi r) degrees per mm; `joint.list`
+    /// gives the link with the unit of b.
+    #[test]
+    fn fake_rack_pinion_is_as_strict_as_solidcraft() {
+        let mut host = two_parts();
+        host.run("component.create", json!({"name": "R", "parent": "root", "activate": true})).unwrap();
+        host.run("component.activate.parent", json!({})).unwrap();
+        let at = json!({"point": [20.0, 0.0, 0.0], "z": [0.0, 1.0, 0.0]});
+        host.run("joint.as_built", json!({"type": "slider", "a": 0, "b": "R:1", "at": at, "name": "R Slide"})).unwrap();
+        let refused = |host: &mut FakeHost, params: Value| failed(host.run("joint.rack_pinion", params));
+        assert!(refused(&mut host, json!({"a": "P1 Axis", "b": "P2 Axis", "radius": 20})).contains("couple a joint that turns (revolute) with one that slides (slider)"));
+        assert!(refused(&mut host, json!({"a": "P1 Axis", "b": "Nothing", "radius": 20})).contains("no joint `Nothing`"));
+        assert!(refused(&mut host, json!({"a": "R Slide", "b": "R Slide", "radius": 20})).contains("couple two different joints"));
+        assert!(refused(&mut host, json!({"a": "P1 Axis", "b": "R Slide"})).contains("`radius` must be a length"));
+        assert!(host.motion_links.is_empty());
+
+        let reply = host.run("joint.rack_pinion", json!({"a": "P1 Axis", "b": "R Slide", "radius": 20})).unwrap();
+        assert_eq!(reply["link"], 0);
+        assert!((reply["ratio"].as_f64().unwrap() - 0.349066).abs() < 1e-6, "{reply}");
+        let reply = host.run("joint.rack_pinion", json!({"a": "R Slide", "b": "P2 Axis", "radius": 20.0})).unwrap();
+        assert_eq!(reply["link"], 1);
+        assert!((reply["ratio"].as_f64().unwrap() - 2.864789).abs() < 1e-6, "{reply}");
+        let list = host.run("joint.list", json!({})).unwrap();
+        let links = list["links"].as_array().unwrap();
+        let (p1, p2, r) = (host.joints[0].id, host.joints[1].id, host.joints[2].id);
+        assert_eq!((&links[0]["a"], &links[0]["b"], &links[0]["coupling"], &links[0]["unit"]), (&json!(p1), &json!(r), &json!({"type": "rack_pinion", "radius": 20.0}), &json!("mm")));
+        assert_eq!((&links[1]["a"], &links[1]["b"], &links[1]["unit"]), (&json!(r), &json!(p2), &json!("deg")));
+        // a gear link is listed as before
+        host.run("joint.gear", json!({"a": "P1 Axis", "b": "P2 Axis", "ra": 20, "rb": 20})).unwrap();
+        let list = host.run("joint.list", json!({})).unwrap();
+        assert!(list["links"][2].get("unit").is_none(), "{list}");
     }
 }

@@ -57,6 +57,9 @@ pub mod kinds {
     pub const SHAFT: &str = "shaft";
     /// A pinion meshing inside a ring gear (either one `a`): a `joint.gear` link with `internal: true`.
     pub const INTERNAL: &str = "internal";
+    /// A pinion meshing with a rack (either one `a`): a `joint.rack_pinion` link between the
+    /// pinion's axis and the rack's slider.
+    pub const RACK: &str = "rack";
 }
 
 /// The design's joints and motion links as `joint.list` gives them: joint ids by name, and each
@@ -69,15 +72,30 @@ pub struct Joints {
     pub ratios: Vec<Option<f64>>,
 }
 
-/// A SolidCraft gear link between the joints of two Gears gears that no stored link explains
-/// (left behind when a gear was deleted by hand): its two joints and the gears they belong to,
-/// in the link's order, and its ratio.
+/// A SolidCraft gear or rack and pinion link between the joints of two Gears gears that no stored
+/// link explains (left behind when a gear was deleted by hand): its two joints and the gears they
+/// belong to, in the link's order, its ratio and its coupling type (`gear` or `rack_pinion`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Untracked {
     pub joints: [String; 2],
     pub gears: [String; 2],
     pub ratio: Option<f64>,
+    pub coupling: String,
 }
+
+/// The coupling type of SolidCraft's link for a stored link of `kind`: `rack_pinion` for a rack
+/// link, `gear` for the other meshing kinds (none for a shaft link or a kind this version does
+/// not know).
+fn coupling_of(kind: &str) -> Option<&'static str> {
+    match kind {
+        kinds::GEAR | kinds::CROSSED | kinds::INTERNAL => Some("gear"),
+        kinds::RACK => Some("rack_pinion"),
+        _ => None,
+    }
+}
+
+/// The couplings SolidCraft holds that drive one gear from another: those `mate` makes.
+const MESH_COUPLINGS: [&str; 2] = ["gear", "rack_pinion"];
 
 /// Reads the design's joints and links (`joint.list {}`); an entry missing a key is left out.
 pub fn read_joints(host: &mut dyn Host) -> Result<Joints, HostError> {
@@ -403,8 +421,9 @@ impl Store {
 
     /// Removes and returns the links SolidCraft no longer holds: a `gear`, `crossed` or `internal`
     /// link is kept while `joints` has a `gear` coupling between the two gears' `joint`s (either way
-    /// round), a `shaft` link while `joints` has gear `b`'s `lock` (without one it is lost). A link of
-    /// another kind, or naming a gear that is not readable here, is kept. Nothing is saved here.
+    /// round), a `rack` link while it has a `rack_pinion` coupling between them, a `shaft` link
+    /// while `joints` has gear `b`'s `lock` (without one it is lost). A link of another kind, or
+    /// naming a gear that is not readable here, is kept. Nothing is saved here.
     ///
     /// Also records in `lost_locks` the readable gears whose `lock` is not among `joints`, and in
     /// `untracked` the gear links ([`Store::untracked_links`]) no kept link explains.
@@ -417,17 +436,17 @@ impl Store {
             .collect();
         let id_of = |gear: &str| Some(joints.ids.get(&self.gears.get(gear)?.joint).copied());
         let holds = |link: &Link| -> bool {
-            match link.kind.as_str() {
-                kinds::GEAR | kinds::CROSSED | kinds::INTERNAL => match (id_of(&link.a), id_of(&link.b)) {
+            match (link.kind.as_str(), coupling_of(&link.kind)) {
+                (_, Some(wanted)) => match (id_of(&link.a), id_of(&link.b)) {
                     (Some(Some(a)), Some(Some(b))) => joints
                         .links
                         .iter()
-                        .any(|(x, y, coupling)| coupling == "gear" && ((*x, *y) == (a, b) || (*x, *y) == (b, a))),
+                        .any(|(x, y, coupling)| coupling == wanted && ((*x, *y) == (a, b) || (*x, *y) == (b, a))),
                     (Some(_), Some(_)) => false,
                     _ => true,
                 },
                 // Without a `lock` the gear's `joint` is the base gear's shared axis, not its own.
-                kinds::SHAFT => match (self.gears.contains_key(&link.a), self.gears.get(&link.b)) {
+                (kinds::SHAFT, _) => match (self.gears.contains_key(&link.a), self.gears.get(&link.b)) {
                     (true, Some(b)) => b.lock.as_ref().is_some_and(|lock| joints.ids.contains_key(lock)),
                     _ => true,
                 },
@@ -449,8 +468,9 @@ impl Store {
     }
 
     /// The gear joint `name` belongs to: the gear that owns it as its axis joint (a record naming
-    /// it without a `lock`) or as its `lock`, readable or not; else, for a name `<id> Axis` or `<id>
-    /// Shaft`, a gear the design had and lost (an id below `next_id` that no record holds).
+    /// it without a `lock`; a rack's is its slider) or as its `lock`, readable or not; else, for a
+    /// name `<id> Axis`, `<id> Shaft` or `<id> Slide`, a gear the design had and lost (an id below
+    /// `next_id` that no record holds).
     fn joint_owner(&self, name: &str) -> Option<String> {
         let readable = self.gears.iter().find(|(_, r)| (r.lock.is_none() && r.joint == name) || r.lock.as_deref() == Some(name));
         let unreadable = || {
@@ -459,15 +479,16 @@ impl Store {
         if let Some(id) = readable.map(|(id, _)| id).or_else(|| unreadable().map(|(id, _)| id)) {
             return Some(id.clone());
         }
-        let id = name.strip_suffix(" Axis").or_else(|| name.strip_suffix(" Shaft"))?;
+        let id = [" Axis", " Shaft", " Slide"].iter().find_map(|suffix| name.strip_suffix(suffix))?;
         let n: u32 = id.strip_prefix('g').filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))?.parse().ok()?;
         let lost = n >= 1 && n < self.next_id && !self.gears.contains_key(id) && !self.unreadable.contains_key(id);
         lost.then(|| id.to_string())
     }
 
-    /// The `gear` couplings in `joints` between two joints that belong to Gears gears
-    /// ([`Store::joint_owner`]) that no stored link of a meshing kind (any but `shaft`) explains:
-    /// a link explains the coupling between its two gears' axis joints, either way round.
+    /// The `gear` and `rack_pinion` couplings in `joints` between two joints that belong to Gears
+    /// gears ([`Store::joint_owner`]) that no stored link of a meshing kind (any but `shaft`)
+    /// explains: a link explains the coupling between its two gears' axis joints (a rack's
+    /// slider), either way round.
     pub fn untracked_links(&self, joints: &Joints) -> Vec<Untracked> {
         let names: BTreeMap<u64, &str> = joints.ids.iter().map(|(name, id)| (*id, name.as_str())).collect();
         let explained: Vec<(&str, &str)> = self
@@ -480,14 +501,15 @@ impl Store {
             .links
             .iter()
             .enumerate()
-            .filter(|(_, (_, _, coupling))| coupling == "gear")
-            .filter_map(|(i, (a, b, _))| {
+            .filter(|(_, (_, _, coupling))| MESH_COUPLINGS.contains(&coupling.as_str()))
+            .filter_map(|(i, (a, b, coupling))| {
                 let (a, b) = (*names.get(a)?, *names.get(b)?);
                 if explained.iter().any(|pair| *pair == (a, b) || *pair == (b, a)) {
                     return None;
                 }
                 let gears = [self.joint_owner(a)?, self.joint_owner(b)?];
-                Some(Untracked { joints: [a.to_string(), b.to_string()], gears, ratio: joints.ratios.get(i).copied().flatten() })
+                let ratio = joints.ratios.get(i).copied().flatten();
+                Some(Untracked { joints: [a.to_string(), b.to_string()], gears, ratio, coupling: coupling.clone() })
             })
             .collect()
     }
@@ -949,8 +971,8 @@ mod tests {
         let gear = link("g1", "g2", kinds::GEAR);
         let crossed = link("g2", "g1", kinds::CROSSED);
         let shaft = link("g1", "g2", kinds::SHAFT);
-        let rack = link("g1", "g2", "rack");
-        store.links = vec![gear.clone(), crossed.clone(), shaft.clone(), rack.clone()];
+        let worm = link("g1", "g2", "worm");
+        store.links = vec![gear.clone(), crossed.clone(), shaft.clone(), worm.clone()];
 
         // a gear link either way round keeps both gear and crossed links
         let joints = Joints { ids: ids.clone(), links: vec![(10, 5, "gear".into())], ..Joints::default() };
@@ -960,13 +982,13 @@ mod tests {
         // a coupling of another type does not count; the shaft link stays while g2 Shaft is there
         let joints = Joints { ids: ids.clone(), links: vec![(5, 10, "rack_pinion".into())], ..Joints::default() };
         assert_eq!(store.check_links(&joints), [gear.clone(), crossed.clone()]);
-        assert_eq!(store.links, [shaft.clone(), rack.clone()]);
+        assert_eq!(store.links, [shaft.clone(), worm.clone()]);
 
         // g2 Shaft gone: the shaft link goes; an unknown kind is kept
         let mut without_shaft = ids.clone();
         without_shaft.remove("g2 Shaft");
         assert_eq!(store.check_links(&Joints { ids: without_shaft, ..Joints::default() }), [shaft]);
-        assert_eq!(store.links, [rack]);
+        assert_eq!(store.links, [worm]);
     }
 
     /// A pinion and its ring are linked by an internal `gear` coupling: the link holds while one
@@ -986,6 +1008,40 @@ mod tests {
         let joints = Joints { ids: ids.clone(), links: vec![(5, 10, "rack_pinion".into())], ..Joints::default() };
         assert_eq!(store.check_links(&joints), [internal]);
         assert!(store.links.is_empty());
+    }
+
+    /// A pinion and its rack are linked by a `rack_pinion` coupling between the pinion's axis and
+    /// the rack's slider: the link holds while one joins them, either way round, and is lost
+    /// without it (a `gear` coupling does not count). A `rack_pinion` coupling between a gear's axis
+    /// and a lost gear's slider is untracked, with its coupling type.
+    #[test]
+    fn rack_links_and_untracked_rack_couplings() {
+        let mut store = two_gears();
+        store.gears.get_mut("g2").unwrap().joint = "g2 Slide".into();
+        let rack = link("g1", "g2", kinds::RACK);
+        store.links = vec![rack.clone()];
+        let ids = BTreeMap::from([("g1 Axis".to_string(), 5), ("g2 Slide".to_string(), 10)]);
+        for coupling in [(5, 10), (10, 5)] {
+            let joints = Joints { ids: ids.clone(), links: vec![(coupling.0, coupling.1, "rack_pinion".into())], ratios: vec![Some(0.349066)] };
+            assert!(store.check_links(&joints).is_empty(), "{coupling:?}");
+            assert_eq!(store.links, std::slice::from_ref(&rack));
+            assert!(store.untracked.is_empty(), "{:?}", store.untracked);
+        }
+        let joints = Joints { ids: ids.clone(), links: vec![(5, 10, "gear".into())], ..Joints::default() };
+        assert_eq!(store.check_links(&joints), [rack]);
+        assert!(store.links.is_empty());
+
+        // g2 deleted by hand (its record gone, id below next_id): its slider still drives
+        store.gears.remove("g2");
+        let joints = Joints { ids, links: vec![(5, 10, "rack_pinion".into())], ratios: vec![Some(0.349066)] };
+        store.check_links(&joints);
+        let untracked = Untracked {
+            joints: ["g1 Axis".into(), "g2 Slide".into()],
+            gears: ["g1".into(), "g2".into()],
+            ratio: Some(0.349066),
+            coupling: "rack_pinion".into(),
+        };
+        assert_eq!(store.untracked, [untracked]);
     }
 
     #[test]
@@ -1029,13 +1085,14 @@ mod tests {
             ("Mine".to_string(), 20),
             ("g9 Axis".to_string(), 25),
         ]);
-        let links = vec![(5, 15, "gear".into()), (15, 20, "gear".into()), (25, 15, "gear".into()), (8, 5, "gear".into()), (5, 15, "rack_pinion".into())];
+        let links = vec![(5, 15, "gear".into()), (15, 20, "gear".into()), (25, 15, "gear".into()), (8, 5, "gear".into()), (5, 15, "screw".into())];
         let joints = Joints { ids, links, ratios: vec![Some(-0.45), None, None, Some(-1.0), None] };
         store.check_links(&joints);
         let untracked = |a: &str, b: &str, ga: &str, gb: &str, ratio| Untracked {
             joints: [a.into(), b.into()],
             gears: [ga.into(), gb.into()],
             ratio,
+            coupling: "gear".into(),
         };
         assert_eq!(store.untracked, [untracked("g1 Axis", "g3 Axis", "g1", "g3", Some(-0.45)), untracked("g2 Axis", "g1 Axis", "g2", "g1", Some(-1.0))]);
         // a stored link explains its joints' link, either way round, of any kind but shaft

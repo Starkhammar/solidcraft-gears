@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "rack", "teeth": 10, "rack_height": 12}}}
+]}

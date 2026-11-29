@@ -62,6 +62,11 @@ pub struct MateParams {
     pub root_fillet: bool,
     /// The rim of a ring partner (type ring), mm.
     pub ring_rim: f64,
+    /// The height of a rack partner (type rack), from its tooth tips to its back, mm.
+    pub rack_height: f64,
+    /// Where a pinion for a picked rack stands along it, from its middle, mm: 0 when the dialog
+    /// hides the field (crossed axes, the same shaft, a ring or rack partner).
+    pub rack_offset: f64,
 }
 
 impl MateParams {
@@ -126,6 +131,8 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     let tooth_chamfer = r.number("tooth_chamfer", 0.0)?;
     let root_fillet = r.boolean("root_fillet", true)?;
     let ring_rim = r.number("ring_rim", 5.0)?;
+    let rack_height = r.number("rack_height", 12.0)?;
+    let rack_offset = r.number("rack_offset", 0.0)?;
 
     let refuse = |field, reason: &str| SpecError { field, reason: reason.into() };
     if relation == "same_shaft" && matches!(gear_type, "ring" | "rack") {
@@ -134,15 +141,17 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     if relation == "crossed" && matches!(gear_type, "ring" | "rack") {
         return Err(refuse("relation", "a ring gear or a rack meshes only on a parallel axis"));
     }
-    // Stage 2b: replaced by the rack rows of Task 8.
-    if gear_type == "rack" {
-        return Err(refuse("type", "racks are mated from stage 2b Task 8 on"));
-    }
     if !gap.is_finite() || gap < 0.0 {
         return Err(refuse("gap", "gap must be 0 or more"));
     }
     if !angle_deg.is_finite() {
         return Err(refuse("angle", "angle must be a number"));
+    }
+    // `rack_offset` is shown (and counts) only beside a picked gear with a wheel partner.
+    let offset_shown = relation == "meshes" && !matches!(gear_type, "ring" | "rack");
+    let rack_offset = if offset_shown { rack_offset } else { 0.0 };
+    if !rack_offset.is_finite() {
+        return Err(refuse("rack_offset", "rack_offset must be a number"));
     }
     let same_shaft = relation == "same_shaft";
     // `ratio` is shown (and counts) only when it sizes the partner.
@@ -164,6 +173,7 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
             "herringbone" => Some(GearType::Herringbone),
             "double_helical" => Some(GearType::DoubleHelical),
             "ring" => Some(GearType::Ring),
+            "rack" => Some(GearType::Rack),
             _ => None,
         },
         size: if by_ratio { Size::Ratio(ratio) } else { Size::Teeth(teeth) },
@@ -192,6 +202,8 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
         tooth_chamfer,
         root_fillet,
         ring_rim,
+        rack_height,
+        rack_offset,
     })
 }
 
@@ -326,8 +338,8 @@ mod tests {
                 assert_eq!(field.get(attribute), theirs.get(attribute), "mate's {key} {attribute} differs from create's");
             }
         }
-        // ring_rim (stage 2b Task 7)
-        assert_eq!(shared, 32);
+        // ring_rim (stage 2b Task 7), rack_height (Task 8)
+        assert_eq!(shared, 33);
         // The deliberate option lists are create's with "same" first.
         for key in ["type", "bore_type"] {
             let options = mate[key]["oneOf"].as_array().unwrap();
@@ -337,10 +349,10 @@ mod tests {
         }
     }
 
-    /// A ring partner is read with its rim (5 mm by default); until racks can be mated (stage 2b
-    /// Task 8), a rack partner is refused.
+    /// A ring partner is read with its rim (5 mm by default), a rack partner with its height (12
+    /// mm by default).
     #[test]
-    fn a_ring_partner_is_read_and_a_rack_partner_refused_for_now() {
+    fn ring_and_rack_partners_are_read_with_their_sizes() {
         let p = parse(json!({"gear_id": "g1", "relation": "meshes", "type": "ring"})).unwrap();
         assert_eq!((p.gear_type, p.ring_rim), (Some(GearType::Ring), 5.0));
         let p = parse(json!({"gear_id": "g1", "relation": "meshes", "type": "ring", "ring_rim": 8})).unwrap();
@@ -348,8 +360,27 @@ mod tests {
         // the rim is read (and type-checked) whatever the type, as every key is
         assert_eq!(parse(json!({"gear_id": "g1", "ring_rim": 7})).unwrap().ring_rim, 7.0);
         assert_eq!(parse(json!({"gear_id": "g1", "ring_rim": "thick"})).unwrap_err().field, "ring_rim");
-        let e = parse(json!({"gear_id": "g1", "relation": "meshes", "type": "rack"})).unwrap_err();
-        assert_eq!((e.field, e.reason.as_str()), ("type", "racks are mated from stage 2b Task 8 on"));
+        let p = parse(json!({"gear_id": "g1", "relation": "meshes", "type": "rack"})).unwrap();
+        assert_eq!((p.gear_type, p.rack_height, p.rack_offset), (Some(GearType::Rack), 12.0, 0.0));
+        let p = parse(json!({"gear_id": "g1", "relation": "meshes", "type": "rack", "rack_height": 15})).unwrap();
+        assert_eq!(p.rack_height, 15.0);
+        assert_eq!(parse(json!({"gear_id": "g1", "rack_height": "tall"})).unwrap_err().field, "rack_height");
+    }
+
+    /// `rack_offset` is shown beside a picked gear with a wheel partner only, so it counts only
+    /// then; its type is still read first, as every key's is.
+    #[test]
+    fn rack_offset_counts_only_where_it_is_shown() {
+        let offset = |v: Value| parse(v).unwrap().rack_offset;
+        assert_eq!(offset(json!({"gear_id": "g1", "relation": "meshes", "type": "same", "rack_offset": 3})), 3.0);
+        assert_eq!(offset(json!({"gear_id": "g1", "rack_offset": -2.5})), -2.5);
+        assert_eq!(offset(json!({"gear_id": "g1", "relation": "meshes", "type": "spur", "rack_offset": 3})), 3.0);
+        for hidden in [json!({"relation": "crossed"}), json!({"relation": "same_shaft"}), json!({"type": "ring"}), json!({"type": "rack"})] {
+            let mut p = json!({"gear_id": "g1", "rack_offset": 3});
+            p.as_object_mut().unwrap().extend(hidden.as_object().unwrap().clone());
+            assert_eq!(offset(p), 0.0, "{hidden}");
+        }
+        assert_eq!(parse(json!({"gear_id": "g1", "rack_offset": "far"})).unwrap_err().field, "rack_offset");
     }
 
     /// A ring gear or a rack meshes only on a parallel axis: crossed axes refuse either type on

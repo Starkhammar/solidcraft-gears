@@ -1,0 +1,6 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "spur", "teeth": 10, "profile_shift_mode": "auto", "bore_type": "none"}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "rack", "teeth": 10, "rack_height": 12}}},
+  {"command": "motion.study", "params": {"name": "pitch", "steps": 18, "keys": [{"joint": "g1 Axis", "points": [[0, 0.0], [18, 36.0]]}]}},
+  {"command": "motion.interference", "params": {"study": "pitch", "budget_s": 600}}
+]}

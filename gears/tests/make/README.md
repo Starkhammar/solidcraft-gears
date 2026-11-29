@@ -44,6 +44,8 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `spur-386-pa25-base.sc` | `spur-386-pa25-base.json`: `create` of a spur gear, module 1, 386 teeth, pressure angle 25, no bore (g1, `Spur m1 z386`) | an empty design |
 | `helical-398-short-base.sc` | `helical-398-short-base.json`: `create` of a helical gear, module 1, 398 teeth, pressure angle 25, helix 20 right, addendum 0.5, dedendum 0.75, no bore (g1, `Helical m1 z398`) | an empty design |
 | `spur-400-base.sc` | `spur-400-base.json`: `create` of a spur gear, module 1, 400 teeth, no bore (g1, `Spur m1 z400`) | an empty design |
+| `spur-400-backlash-0-base.sc` | `spur-400-backlash-0-base.json`: the same with backlash 0 (a rack mated to it takes backlash 0: the costliest rack check) | an empty design |
+| `rack-pair.sc` | `rack-pair.json`: `mate` of g1 with a straight rack of 10 teeth, height 12 (g2, `Rack m2 z10 (g2)`, its frame at (20, −31.415927, 0) turned +90 degrees about Z: along +y beside g1, teeth towards it, on the slider `g2 Slide` along +y, linked to `g1 Axis` by a rack and pinion coupling of radius 20; link kind `rack`) | `spur-base.sc` |
 
 ## Stage 1 fixtures (not remade)
 

@@ -1,14 +1,15 @@
 //! Mate Gear: builds a partner gear for a picked one, in its own component. A partner that
-//! meshes gets its own revolute joint, is placed in mesh and its joint is linked to the picked
-//! gear's with SolidCraft's gear joint; a gear on the same shaft is locked to the picked gear by a
-//! rigid joint and turns on the picked gear's axis joint.
+//! meshes gets its own revolute joint (a rack its slider), is placed in mesh and its joint is
+//! linked to the picked gear's with SolidCraft's gear joint (a rack and pinion joint for a rack);
+//! a gear on the same shaft is locked to the picked gear by a rigid joint and turns on the picked
+//! gear's axis joint.
 
 use crate::bounds::shapes_overlap;
-use crate::build::assembly::{begin_component, component_frame_from, finish_locked, finish_partner, link_gears};
+use crate::build::assembly::{begin_component, component_frame_from, finish_locked, finish_partner, finish_rack, link_gears, link_rack};
 use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
 use crate::entries::{reply_dims, unique_component_name, unknown_gear_id, unreadable_gear, warnings_reply, EntryError};
-use crate::frame::{cross, reference_frame, rotation_in, Axis, Frame};
+use crate::frame::{cross, dot, reference_frame, rotation_in, Axis, Frame};
 use crate::host::Host;
 use crate::mate_params::{parse_mate, MateParams, Relation, Side, Size};
 use crate::params::{to_params, Placement, Target};
@@ -18,6 +19,8 @@ use gear_math::dims::cyl_dims;
 use gear_math::internal::{internal_geometry, internal_phase, pinion_for_ring, pinion_phase_in_ring, ring_partner, InternalPair};
 use gear_math::mesh::{mesh_partner, parallel_geometry, teeth_for_ratio};
 use gear_math::phase::external_phase;
+use gear_math::rack::{rack_length, rack_pitch, rack_shear, rack_space_x};
+use gear_math::rack_pair::{pinion_for_rack, pinion_on_rack_phase, rack_geometry, rack_holds_pinion, rack_partner, rack_shift, RackPair};
 use gear_math::spec::{Form, GearSpec, GearType, Hand, Print, SpecError};
 use serde_json::{json, Value};
 
@@ -36,15 +39,17 @@ fn refuse(field: &'static str, reason: String) -> EntryError {
     EntryError::Invalid(SpecError { field, reason })
 }
 
-/// A partner worked out for one relation: its spec, where it stands, its phase (radians), the
-/// relation as the reply names it, the link kind, and the relation's own numbers for the reply.
+/// A partner worked out for one relation: its spec, where it stands, its phase (radians; none
+/// for a rack, whose placement is given by `rack_shift`), the relation as the reply names it, the
+/// link kind, the relation's own numbers for the reply, and its joint.
 struct Planned {
     partner: GearSpec,
     placed: Frame,
-    phase: f64,
+    phase: Option<f64>,
     relation: &'static str,
     kind: &'static str,
     numbers: Vec<(&'static str, Value)>,
+    joining: Joining,
 }
 
 /// Mate Gear. Every refusal comes before any build command.
@@ -66,6 +71,17 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         return Err(refuse("relation", "a ring gear or a rack meshes only on a parallel axis".into()));
     }
 
+    let picked_rack = spec.gear_type == GearType::Rack;
+    if params.rack_offset != 0.0 && !picked_rack {
+        return Err(refuse("rack_offset", "rack_offset is used only when the picked gear is a rack".into()));
+    }
+    // A rack and its pinion are sized by the rack's tooth count or the pinion's (a picked ring
+    // with type rack is refused on its type below).
+    let rack_row = picked_rack || (params.gear_type == Some(GearType::Rack) && spec.gear_type != GearType::Ring);
+    if rack_row && matches!(params.size, Size::Ratio(_)) {
+        return Err(refuse("ratio", "a rack has no turning ratio: give its tooth count".into()));
+    }
+
     let teeth = match params.size {
         Size::Teeth(z) => z,
         Size::Ratio(r) => teeth_for_ratio(spec.teeth, r).map_err(EntryError::Invalid)?,
@@ -73,14 +89,22 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let plan = match (params.relation, &spec.gear_type, &params.gear_type) {
         (Relation::Crossed, _, _) => plan_crossed(&picked, &params, teeth)?,
         (_, GearType::Ring, _) => plan_pinion_in_ring(&picked, &params, teeth)?,
+        (_, GearType::Rack, _) => plan_pinion_on_rack(&picked, &params, teeth)?,
         (_, _, Some(GearType::Ring)) => plan_ring(&picked, &params, teeth)?,
+        (_, _, Some(GearType::Rack)) => plan_rack(&picked, &params, teeth)?,
         _ => plan_meshes(&picked, &params, teeth)?,
     };
-    let Planned { partner, placed, phase, relation, kind, numbers } = plan;
+    let Planned { partner, placed, phase, relation, kind, numbers, joining } = plan;
 
     let axis = picked.record.placement.axis;
-    let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, Joining::Own, preview)?;
-    link_gears(host, &picked.record.joint, &record.joint, spec.teeth, partner.teeth, kind == kinds::INTERNAL)?;
+    let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, joining, preview)?;
+    if kind == kinds::RACK {
+        // The picked gear drives: a pinion its rack, a rack its pinion; the radius is the pinion's.
+        let pinion = if picked_rack { &partner } else { spec };
+        link_rack(host, &picked.record.joint, &record.joint, cyl_dims(pinion).pitch_r)?;
+    } else {
+        link_gears(host, &picked.record.joint, &record.joint, spec.teeth, partner.teeth, kind == kinds::INTERNAL)?;
+    }
 
     let dims = cyl_dims(&partner);
     let notes = overlap_warnings(&store, &list, &id, &partner, &placed, &[picked.id.as_str()]);
@@ -92,11 +116,13 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         "joint": record.joint,
         "relation": relation,
         "link": {"a": link.a, "b": link.b, "kind": link.kind},
-        "phase": phase.to_degrees(),
         "partner": to_params(&partner, &record.placement, None),
         "dims": reply_dims(&partner),
         "warnings": warnings_reply(&partner, &dims, notes),
     });
+    if let Some(phase) = phase {
+        reply["phase"] = json!(phase.to_degrees());
+    }
     for (key, value) in numbers {
         reply[key] = value;
     }
@@ -199,7 +225,7 @@ fn plan_meshes(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plann
         ("working_pressure_angle", json!(pair.working_pressure_angle.to_degrees())),
         ("contact_ratio", json!(pair.contact_ratio)),
     ];
-    Ok(Planned { partner, placed, phase, relation: "meshes", kind: kinds::GEAR, numbers })
+    Ok(Planned { partner, placed, phase: Some(phase), relation: "meshes", kind: kinds::GEAR, numbers, joining: Joining::Own })
 }
 
 /// A refusal of a ring row put on a field the dialog shows: the backlash, which both gears of a
@@ -227,7 +253,7 @@ fn internal_planned(picked: &Picked, partner: GearSpec, pair: &InternalPair, ang
         ("working_pressure_angle", json!(pair.working_pressure_angle.to_degrees())),
         ("contact_ratio", json!(pair.contact_ratio)),
     ];
-    Planned { partner, placed, phase, relation: "meshes", kind: kinds::INTERNAL, numbers }
+    Planned { partner, placed, phase: Some(phase), relation: "meshes", kind: kinds::INTERNAL, numbers, joining: Joining::Own }
 }
 
 /// Meshes with, a ring gear around the picked pinion: its centre at the position angle from the
@@ -255,6 +281,133 @@ fn plan_pinion_in_ring(picked: &Picked, params: &MateParams, teeth: u32) -> Resu
     let angle = params.angle_deg.to_radians();
     let phase = pinion_phase_in_ring(ring, &pinion, picked.rotation, angle);
     Ok(internal_planned(picked, pinion, &pair, angle, phase))
+}
+
+/// A refusal of a rack row put on a field the dialog shows. A rack made for a picked pinion takes
+/// its tooth values, and the pinion's own shape alone decides a collision or a contact ratio
+/// under 1: neither changes with the rack's tooth count, so both name the field the gear was
+/// picked by, as does a picked rack too short for the pinion. Everything else as
+/// [`on_shown_field`] puts it.
+fn on_rack_field(e: SpecError, params: &MateParams, picked: &Picked) -> SpecError {
+    let id = &picked.id;
+    let picked_rack = picked.record.spec.gear_type == GearType::Rack;
+    let reason = match e.field {
+        "module" | "pressure_angle" | "addendum" | "dedendum" | "backlash" | "helix_angle" | "hand" if !picked_rack => {
+            format!("gear {id}'s {} does not suit a rack ({}): change it with Edit Gear", e.field.replace('_', " "), e.reason)
+        }
+        "teeth" if !picked_rack && (e.reason.starts_with("the teeth of the pinion and rack") || e.reason.starts_with("this pair would mesh")) => {
+            format!("gear {id} cannot mesh with a rack: {}", e.reason)
+        }
+        "teeth" if picked_rack && e.reason.starts_with("the rack is too short") => format!("gear {id} cannot carry this pinion: {}", e.reason),
+        _ => return on_shown_field(e, params, id, &picked.record.spec),
+    };
+    SpecError { field: target_field(&params.target), reason }
+}
+
+/// The reply's numbers of a rack pair.
+fn rack_numbers(pair: &RackPair) -> Vec<(&'static str, Value)> {
+    vec![
+        ("pitch_line_distance", json!(pair.pitch_line_distance)),
+        ("travel_per_turn", json!(pair.travel_per_turn)),
+        ("contact_ratio", json!(pair.contact_ratio)),
+    ]
+}
+
+/// Meshes with, a rack beside the picked pinion, on a slider of its own. With n the direction at
+/// the position angle θ from the pinion's centre (in its reference) and z its axis, a positive
+/// pinion turn moves the pitch point along d = z × n; the rack's frame is placed with its x along
+/// d (its length, the slider's travel), its y along -n (its teeth towards the pinion) and its z
+/// along the pinion's axis, which is right-handed (d × -n = z). Its reference line lies the pitch
+/// line distance h from the pinion's centre, its mid-width in the pinion's mid-plane, and its
+/// middle space k* = floor(z/2), at k* p + shear/2 along it at mid-width, `rack_shift` e0 along d
+/// from the pitch point (the space facing the pinion's tooth on the line of centres): the origin
+/// is the picked origin + h n + (e0 - k* p - shear/2) d + ((w1 - w_rack)/2) z. The slider then
+/// moves the rack +d as the pinion turns positively, r1 per radian (`joint.rack_pinion`, the
+/// pinion first: docs/reference/commands.md, "Mating racks and pinions").
+fn plan_rack(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
+    let spec = &picked.record.spec;
+    let shown = |e| EntryError::Invalid(on_rack_field(e, params, picked));
+    let rack = rack_partner(spec, &params.request(spec, teeth), params.rack_height).map_err(shown)?;
+    let pair = rack_geometry(spec, &rack);
+    let angle = params.angle_deg.to_radians();
+    let (reference, current) = (&picked.reference, &picked.current);
+    let n = in_plane(reference, angle);
+    let d = cross(current.z, n);
+    let shift = rack_shift(spec, picked.rotation, angle);
+    let along = shift - (rack.teeth / 2) as f64 * rack_pitch(&rack) - rack_shear(&rack) / 2.0;
+    let rise = (spec.face_width - rack.face_width) / 2.0;
+    let origin = std::array::from_fn(|i| current.origin[i] + pair.pitch_line_distance * n[i] + along * d[i] + rise * current.z[i]);
+    let placed = Frame { origin, x: d, y: n.map(|c| -c), z: current.z };
+    let mut numbers = rack_numbers(&pair);
+    numbers.push(("rack_shift", json!(shift)));
+    Ok(Planned { partner: rack, placed, phase: None, relation: "meshes", kind: kinds::RACK, numbers, joining: Joining::Slide })
+}
+
+/// The `rack_offset`s at which `pinion` stands over `rack` ([`rack_holds_pinion`]: its contact
+/// on the teeth through one pitch of the rack's travel along its +x), rounded inwards to 0.01 mm.
+/// The pinion over the rack's middle plus `offset` has the rack's middle space at shift
+/// `rack_space_x(k*) - (L/2 + offset)` from its pitch point; the shifts that hold form one range
+/// round shift 0 (`check_rack` holds the pinion at any shift within half a pitch), whose ends are
+/// found by bisection from there.
+fn rack_offset_range(rack: &GearSpec, pinion: &GearSpec) -> (f64, f64) {
+    let middle = rack_space_x(rack, rack.teeth / 2) - rack_length(rack) / 2.0;
+    let holds = |offset: f64| rack_holds_pinion(pinion, rack, middle - offset);
+    let far = rack_length(rack) + rack_pitch(rack);
+    let edge = |outside: f64| {
+        // offset `middle` puts the middle space at the pitch point: shift 0
+        let (mut inside, mut outside) = (middle, middle + outside);
+        for _ in 0..80 {
+            let m = (inside + outside) / 2.0;
+            if holds(m) {
+                inside = m;
+            } else {
+                outside = m;
+            }
+        }
+        inside
+    };
+    ((edge(-far) * 100.0).ceil() / 100.0, (edge(far) * 100.0).floor() / 100.0)
+}
+
+/// Meshes with, a pinion beside the picked rack, on its own revolute joint. It stands over the
+/// rack's middle plus `rack_offset` (x_F = L/2 + rack_offset along the rack where it now stands,
+/// its slider's travel included), its centre C the pitch line distance h above the rack's
+/// reference line at the rack's mid-width, its axis the rack's z: the origin is C - (w_pinion/2)
+/// z. Seen from it the rack lies at n = -y_rack, so the pitch point moves along z × n = +x_rack as
+/// it turns positively, as the rack does when its slider does: `joint.rack_pinion`, the slider
+/// first. Its face is turned by `pinion_on_rack_phase` so that a tooth faces the space nearest
+/// the foot, measured in the rack's reference. The angle is not used (the pinion is placed along
+/// the rack), and an offset that would leave the pinion's contact off the rack's teeth during one
+/// pitch of travel is refused, naming the offsets that hold.
+fn plan_pinion_on_rack(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
+    let rack = &picked.record.spec;
+    if params.angle_deg != 0.0 {
+        return Err(refuse("angle", "a pinion on a rack is placed along it by rack_offset; leave angle at 0".into()));
+    }
+    let shown = |e| EntryError::Invalid(on_rack_field(e, params, picked));
+    let pinion = pinion_for_rack(rack, &params.request(rack, teeth)).map_err(shown)?;
+    let foot = rack_length(rack) / 2.0 + params.rack_offset;
+    let middle = rack_space_x(rack, rack.teeth / 2);
+    if !rack_holds_pinion(&pinion, rack, middle - foot) {
+        let (low, high) = rack_offset_range(rack, &pinion);
+        let reason = format!(
+            "the pinion must stand over the rack, its contact on the teeth through one tooth of travel: rack_offset from {low:.2} to {high:.2} mm"
+        );
+        return Err(refuse("rack_offset", reason));
+    }
+    let pair = rack_geometry(&pinion, rack);
+    let (reference, current) = (&picked.reference, &picked.current);
+    let centre = current.point([foot, pair.pitch_line_distance, rack.face_width / 2.0]);
+    let z = current.z;
+    let origin = std::array::from_fn(|i| centre[i] - pinion.face_width / 2.0 * z[i]);
+    let n = current.y.map(|c| -c);
+    let n_angle = dot(n, reference.y).atan2(dot(n, reference.x));
+    let phase = pinion_on_rack_phase(rack, &pinion, foot, n_angle);
+    let x = in_plane(reference, phase);
+    let placed = Frame { origin, x, y: cross(z, x), z };
+    let mut numbers = rack_numbers(&pair);
+    numbers.push(("rack_offset", json!(params.rack_offset)));
+    Ok(Planned { partner: pinion, placed, phase: Some(phase), relation: "meshes", kind: kinds::RACK, numbers, joining: Joining::Own })
 }
 
 /// Meshes with, on crossed axes: a helical partner whose axis is the picked axis turned by the
@@ -294,7 +447,7 @@ fn plan_crossed(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plan
         ("centre_distance", json!(pair.centre_distance)),
         ("ratio", json!(pair.ratio)),
     ];
-    Ok(Planned { partner, placed, phase, relation: "crossed", kind: kinds::CROSSED, numbers })
+    Ok(Planned { partner, placed, phase: Some(phase), relation: "crossed", kind: kinds::CROSSED, numbers, joining: Joining::Own })
 }
 
 /// The specification of a gear on the picked gear's shaft: free (the two do not mesh). Type
@@ -471,12 +624,13 @@ fn target_field(target: &Target) -> &'static str {
     }
 }
 
-/// How a new gear is held: on a revolute joint of its own, or locked by a rigid joint to the
+/// How a new gear is held: on a revolute joint of its own, locked by a rigid joint to the
 /// placement `base` (an id, or a name for a record saved without one) of a gear turning on
-/// `shared`.
+/// `shared`, or (a rack) on a slider of its own along its length ([`finish_rack`]).
 pub(crate) enum Joining {
     Own,
     Locked { base: Value, shared: String },
+    Slide,
 }
 
 /// Builds `spec` as a new gear in its own component: a new id and unique component name, the
@@ -501,6 +655,7 @@ pub(crate) fn build_partner(
     let (joint, lock) = match joining {
         Joining::Own => (finish_partner(host, &id, &occurrence, &built, placed)?, None),
         Joining::Locked { base, shared } => (shared, Some(finish_locked(host, &id, &occurrence, &built, placed, base)?)),
+        Joining::Slide => (finish_rack(host, &id, &occurrence, &built, placed)?, None),
     };
     let record = GearRecord {
         spec: spec.clone(),
@@ -1203,14 +1358,12 @@ mod tests {
         assert_eq!(reply["warnings"], json!([]));
     }
 
-    /// Until racks are mated (stage 2b Task 8), a picked rack is refused before any build for
-    /// every relation; on crossed axes (stage 2b Task 7) and on the same shaft for good, on the
-    /// relation and on the pick field.
+    /// A picked rack is refused on crossed axes (on the relation) and on the same shaft (on the
+    /// pick field) before any build.
     #[test]
-    fn a_picked_rack_is_refused_before_building() {
+    fn a_picked_rack_is_refused_off_a_parallel_axis() {
         let rack = json!({"type": "rack", "form": "straight", "teeth": 10});
         let cases = [
-            (json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20}), "type"),
             (json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "relation"),
             (json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20, "face_width": 10}), "gear_id"),
         ];
@@ -1548,5 +1701,292 @@ mod tests {
         assert_eq!(e.field, "teeth", "{}", e.reason);
         assert_eq!(e.reason, "the ring is larger than 2000 mm across (with gear g1's module): choose another tooth count");
         assert!(built_nothing(&host));
+    }
+
+    /// The pinion's pitch radius in a `joint.rack_pinion` call.
+    fn rack_pinion_calls(host: &FakeHost) -> Vec<(String, String, f64)> {
+        find(host, "joint.rack_pinion")
+            .into_iter()
+            .map(|p| (p["a"].as_str().unwrap().to_string(), p["b"].as_str().unwrap().to_string(), p["radius"].as_f64().unwrap()))
+            .collect()
+    }
+
+    fn approx(v: &Value, expected: f64, tol: f64) -> bool {
+        v.as_f64().is_some_and(|x| (x - expected).abs() < tol)
+    }
+
+    /// A rack beside the default pinion (z20, pitch radius 20) at angle 0: n = +X, d = z × n =
+    /// +Y. Its frame is placed with x along d, y along -n (its teeth towards the pinion) and z the
+    /// pinion's axis, its reference line 20 from the pinion's centre, its middle space (5 of 10, at
+    /// 5p = 31.415927 along it) at the pitch point (rack_shift 0): origin (20, -31.415927, 0). It is
+    /// built along +X there and turned +90 degrees about Z; its slider runs along +Y, and
+    /// `joint.rack_pinion` takes the pinion first with its pitch radius (a positive pinion turn moves
+    /// the slider +d).
+    #[test]
+    fn rack_beside_a_pinion() {
+        let mut host = with_g1(json!({}));
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "rack", "teeth": 10});
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        assert_eq!(find(&host, "component.create")[0]["name"], "Rack m2 z10 (g2)");
+        let origin = [20.0, -31.415927, 0.0];
+        assert!(close_to(&profile(&host, "g2")["plane"]["origin"], &origin, 1e-6), "{}", profile(&host, "g2"));
+        let built = Frame::new([20.0, -10.0 * std::f64::consts::PI, 0.0], Axis::Z);
+        let expected = placement_matrix(&built, &built.turned(std::f64::consts::FRAC_PI_2));
+        assert!(close_to(&find(&host, "occurrence.move")[0]["to_matrix"], &expected, 1e-9), "{:?}", find(&host, "occurrence.move"));
+        let slider = find(&host, "joint.as_built")[0];
+        assert_eq!((&slider["type"], &slider["name"]), (&json!("slider"), &json!("g2 Slide")));
+        assert!(close_to(&slider["at"]["point"], &origin, 1e-6) && close_to(&slider["at"]["z"], &[0.0, 1.0, 0.0], 1e-12), "{slider}");
+        let links = rack_pinion_calls(&host);
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!((links[0].0.as_str(), links[0].1.as_str()), ("g1 Axis", "g2 Slide"));
+        assert!((links[0].2 - 20.0).abs() < 1e-12, "{links:?}");
+        assert!(find(&host, "joint.gear").is_empty());
+
+        assert!(approx(&reply["travel_per_turn"], 125.663706, 1e-6) && approx(&reply["pitch_line_distance"], 20.0, 1e-9), "{reply}");
+        assert!(approx(&reply["rack_shift"], 0.0, 1e-9) && approx(&reply["contact_ratio"], 1.7688, 1e-4), "{reply}");
+        assert!(reply.get("phase").is_none() && reply.get("centre_distance").is_none(), "{reply}");
+        assert_eq!((&reply["relation"], &reply["link"]), (&json!("meshes"), &json!({"a": "g1", "b": "g2", "kind": "rack"})));
+        assert_eq!((&reply["joint"], &reply["partner"]["type"], &reply["partner"]["form"]), (&json!("g2 Slide"), &json!("rack"), &json!("straight")));
+        assert_eq!((&reply["partner"]["teeth"], &reply["partner"]["rack_height"]), (&json!(10), &json!(12.0)));
+        assert!(approx(&reply["dims"]["length"], 62.831853, 1e-6), "{reply}");
+        assert_eq!(reply["warnings"], json!([]));
+        let store = Store::load(&mut host).unwrap();
+        assert_eq!(store.links, [Link { a: "g1".into(), b: "g2".into(), kind: "rack".into() }]);
+        let g2 = &store.gears["g2"];
+        assert_eq!((g2.spec.gear_type.clone(), g2.joint.as_str(), g2.placement.axis), (GearType::Rack, "g2 Slide", Axis::Z));
+        assert!((0..3).all(|i| (g2.placement.origin[i] - origin[i]).abs() < 1e-6), "{:?}", g2.placement);
+        // the rack link holds while SolidCraft's rack and pinion coupling does
+        let joints = crate::store::read_joints(&mut host).unwrap();
+        assert!(store.clone().check_links(&joints).is_empty());
+        assert!(store.clone().untracked_links(&joints).is_empty());
+    }
+
+    /// A helical pinion (right hand, pitch radius 21.283555) gets a left-hand rack: its sections
+    /// lean +x going up by the shear 3.639702 over its 10 mm, so its mid-width spaces lie at k p +
+    /// 1.819851; its middle space goes to rack_shift 1.819851 (r1 times the pinion's mid-plane
+    /// twist), so its origin is that less 5 p = 33.432131 and half the shear along d = +Y.
+    #[test]
+    fn helical_rack_takes_the_opposite_hand() {
+        let mut host = with_g1(json!({"type": "helical", "bore_type": "none"}));
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "rack", "teeth": 10});
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        assert!(close_to(&profile(&host, "g2")["plane"]["origin"], &[21.283555, -33.432131, 0.0], 1e-6), "{}", profile(&host, "g2"));
+        let start = host.calls.iter().position(|(c, p)| c == "sketch.create" && p["name"] == "g2 Path").expect("a g2 Path sketch");
+        let path = host.calls[start..].iter().find(|(c, _)| c == "sketch.line").map(|(_, p)| p).unwrap();
+        assert!(close_to(&path["points"][0], &[0.0, 0.0], 1e-12) && close_to(&path["points"][1], &[3.639702, 10.0], 1e-6), "{path}");
+        assert!(approx(&reply["rack_shift"], 1.819851, 1e-6), "{reply}");
+        assert!(approx(&reply["pitch_line_distance"], 21.283555, 1e-6), "{reply}");
+        assert_eq!((&reply["partner"]["form"], &reply["partner"]["hand"]), (&json!("helical"), &json!("left")));
+        let g2 = &Store::load(&mut host).unwrap().gears["g2"];
+        assert_eq!((g2.spec.form.clone(), g2.spec.hand.clone()), (Form::Helical, Hand::Left));
+        assert!((rack_pinion_calls(&host)[0].2 - 21.283555).abs() < 1e-6);
+    }
+
+    /// The rack follows the pinion's turn ψ (rack_shift r1 (ψ - θ), within half a pitch) at any
+    /// position angle θ: at θ = 30, n = (cos 30, sin 30), d = (-sin 30, cos 30), the origin 20 n +
+    /// (e0 - 5p) d. ψ = +5 gives e0 = 20 (-25 deg) + p = -2.443461, ψ = -5 gives 20 (-35 deg) + 2p =
+    /// 0.349066; a turn the other way would swap them (5 degrees is not a multiple of the 9 degree
+    /// half pitch, so the two differ).
+    #[test]
+    fn a_rack_follows_the_pinion_s_turn() {
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "rack", "teeth": 10, "angle": 30});
+        for (psi, shift, origin) in [(5.0f64, -2.443461, [34.250202, -19.323090]), (-5.0, 0.349066, [32.853938, -16.904691])] {
+            let mut host = with_g1(json!({}));
+            let (s, c) = psi.to_radians().sin_cos();
+            host.parts[0].transform = Some([[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+            let reply = execute(&mut host, "mate", &params).unwrap();
+            assert!(approx(&reply["rack_shift"], shift, 1e-6), "pinion at {psi}: {reply}");
+            let plane = &profile(&host, "g2")["plane"];
+            assert!(close_to(&plane["origin"], &[origin[0], origin[1], 0.0], 1e-6), "pinion at {psi}: {plane}");
+            // placed with x = d, y = -n
+            let (st, ct) = 30f64.to_radians().sin_cos();
+            let o = [origin[0], origin[1], 0.0];
+            let placed = Frame { origin: o, x: [-st, ct, 0.0], y: [-ct, -st, 0.0], z: [0.0, 0.0, 1.0] };
+            let expected = placement_matrix(&Frame::new(o, Axis::Z), &placed);
+            assert!(close_to(&find(&host, "occurrence.move")[0]["to_matrix"], &expected, 1e-5), "{:?}", find(&host, "occurrence.move"));
+        }
+    }
+
+    /// The helical pair of the mesh script `rack-helical`: a right-hand z20 pinion (r1 21.283555,
+    /// pitch 6.686426, mid-plane twist 1.819851 / r1) turned ψ, a 12-tooth rack at θ = 200: rack_shift
+    /// r1 (ψ + τ1 - θ) within half a pitch, -3.009234 for ψ = +7 and -1.523362 for ψ = -7.
+    #[test]
+    fn a_helical_rack_follows_the_pinion_s_turn() {
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "rack", "teeth": 12, "angle": 200});
+        for (psi, shift) in [(7.0f64, -3.009234), (-7.0, -1.523362)] {
+            let mut host = with_g1(json!({"type": "helical", "helix_angle": 20, "hand": "right"}));
+            let (s, c) = psi.to_radians().sin_cos();
+            host.parts[0].transform = Some([[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+            let reply = execute(&mut host, "mate", &params).unwrap();
+            assert!(approx(&reply["rack_shift"], shift, 1e-6), "pinion at {psi}: {reply}");
+            assert_eq!(reply["partner"]["hand"], "left");
+        }
+    }
+
+    /// A rack of its own width on a 10 mm pinion has its mid-width in the pinion's mid-plane: a 16
+    /// mm rack starts 3 mm below the pinion's lower face.
+    #[test]
+    fn a_rack_of_its_own_width_aligns_mid_planes() {
+        let mut host = with_g1(json!({"type": "helical", "bore_type": "none"}));
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "rack", "teeth": 10, "own_face_width": true, "face_width": 16});
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        // the shear over 16 mm is 5.823524: the middle space at 5p + 2.911762 along the rack
+        let p = 6.686426;
+        let along = 1.819851 - 5.0 * p - 16.0 * 20f64.to_radians().tan() / 2.0;
+        assert!(close_to(&profile(&host, "g2")["plane"]["origin"], &[21.283555, along, -3.0], 1e-5), "{}", profile(&host, "g2"));
+        assert!(approx(&reply["rack_shift"], 1.819851, 1e-6), "{reply}");
+        assert_eq!(reply["partner"]["face_width"], 16.0);
+    }
+
+    /// A pinion for a rack its slider has moved 7 mm (its placement translated (7, 0, 0)): over
+    /// the rack's middle plus `rack_offset` 1, x_F = 31.415927 + 1 along the rack from its origin
+    /// (wherever the rack now stands), its centre the pitch line distance 20 above the rack's
+    /// reference line, its mid-plane the rack's. n = -y_rack = -Y (n_angle -90 degrees); the space
+    /// nearest the foot is the middle one, 1 mm behind it, so the pinion turns by -90 - 1/20 rad,
+    /// which is 15.135211 in an 18 degree pitch. Moved -7 instead, it stands 14 mm further back
+    /// with the same phase: the phase depends only on where along the rack it stands.
+    #[test]
+    fn pinion_on_a_moved_rack() {
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 20, "rack_offset": 1});
+        for (moved, x) in [(7.0, 39.415927), (-7.0, 25.415927)] {
+            let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 10}));
+            host.parts[0].transform = Some([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [moved, 0.0, 0.0, 1.0]]);
+            let reply = execute(&mut host, "mate", &params).unwrap();
+            assert_eq!(find(&host, "component.create")[0]["name"], "Spur m2 z20 (g2)");
+            assert!(close_to(&profile(&host, "g2")["plane"]["origin"], &[x, 20.0, 0.0], 1e-6), "{}", profile(&host, "g2"));
+            assert!(approx(&reply["phase"], 15.135211, 1e-5), "{reply}");
+            let built = Frame::new([x, 20.0, 0.0], Axis::Z);
+            let expected = placement_matrix(&built, &built.turned(reply["phase"].as_f64().unwrap().to_radians()));
+            assert!(close_to(&find(&host, "occurrence.move")[0]["to_matrix"], &expected, 1e-5), "{:?}", find(&host, "occurrence.move"));
+            let joint = find(&host, "joint.as_built")[0];
+            assert_eq!((&joint["type"], &joint["name"]), (&json!("revolute"), &json!("g2 Axis")));
+            let links = rack_pinion_calls(&host);
+            assert_eq!((links[0].0.as_str(), links[0].1.as_str()), ("g1 Slide", "g2 Axis"));
+            assert!((links[0].2 - 20.0).abs() < 1e-12, "{links:?}");
+            assert!(approx(&reply["rack_offset"], 1.0, 1e-12) && approx(&reply["pitch_line_distance"], 20.0, 1e-9), "{reply}");
+            assert!(approx(&reply["travel_per_turn"], 125.663706, 1e-6) && reply.get("rack_shift").is_none(), "{reply}");
+            assert_eq!(reply["link"], json!({"a": "g1", "b": "g2", "kind": "rack"}));
+            // the rack has no bore, so a pinion with `bore_type` same has none
+            assert_eq!((&reply["partner"]["type"], &reply["partner"]["bore_type"]), (&json!("spur"), &json!("none")));
+            let store = Store::load(&mut host).unwrap();
+            let joints = crate::store::read_joints(&mut host).unwrap();
+            assert!(store.clone().check_links(&joints).is_empty());
+        }
+    }
+
+    /// The pinion picked on a rack picked by its body, at the default offset 0, over a right-hand
+    /// helical rack: a left-hand pinion.
+    #[test]
+    fn a_helical_pinion_for_a_picked_rack() {
+        let mut host = with_g1(json!({"type": "rack", "form": "helical", "hand": "right", "teeth": 12}));
+        let params = json!({"gear": [{"type": "body", "name": "g1 Gear"}], "relation": "meshes", "size_by": "teeth", "teeth": 20});
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        assert_eq!((&reply["partner"]["type"], &reply["partner"]["hand"]), (&json!("helical"), &json!("left")));
+        // over the middle of a 12-tooth rack (6 p = 40.118557), 21.283555 above its reference line
+        assert!(close_to(&profile(&host, "g2")["plane"]["origin"], &[40.118557, 21.283555, 0.0], 1e-6), "{}", profile(&host, "g2"));
+        assert_eq!(rack_pinion_calls(&host)[0].0, "g1 Slide");
+    }
+
+    /// A pinion stands only where the rack keeps its contact on the teeth through one tooth of
+    /// travel (the rack moving +x): a z20 pinion's contact runs 5.494955 either way of the pitch
+    /// point, so on a 10-tooth rack (5 pitches either side of its middle) rack_offset may reach
+    /// 5p - 5.494955 = 25.920972 towards the rack's end ahead, and -(4p - 5.494955) = -19.637786
+    /// towards the end the travel brings nearer.
+    #[test]
+    fn a_pinion_stands_only_where_the_rack_holds_it() {
+        let offset = |x: f64| json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 20, "rack_offset": x});
+        for x in [25.92, -19.63, 0.0, 3.0] {
+            let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 10}));
+            execute(&mut host, "mate", &offset(x)).unwrap();
+        }
+        for x in [25.93, -19.64, 30.0, -40.0] {
+            let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 10}));
+            let e = invalid(execute(&mut host, "mate", &offset(x)));
+            assert_eq!(e.field, "rack_offset", "{x}: {}", e.reason);
+            assert_eq!(
+                e.reason,
+                "the pinion must stand over the rack, its contact on the teeth through one tooth of travel: rack_offset from -19.63 to 25.92 mm",
+                "{x}"
+            );
+            assert!(built_nothing(&host), "{x}");
+        }
+    }
+
+    /// The offsets an off-rack refusal names hold, and 0.01 mm beyond either does not, for odd
+    /// and even racks, straight and helical of either hand (whose middle space at mid-width lies
+    /// half a shear, and for an odd rack also half a pitch, from the rack's middle).
+    #[test]
+    fn the_offsets_an_off_rack_refusal_names_hold() {
+        let racks = [
+            json!({"type": "rack", "form": "straight", "teeth": 11}),
+            json!({"type": "rack", "form": "helical", "helix_angle": 30, "hand": "right", "teeth": 9}),
+            json!({"type": "rack", "form": "helical", "helix_angle": 30, "hand": "left", "teeth": 12, "face_width": 20}),
+        ];
+        let at = |x: f64| json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 20, "rack_offset": x});
+        for rack in racks {
+            let mut host = with_g1(rack.clone());
+            let e = invalid(execute(&mut host, "mate", &at(500.0)));
+            let range = e.reason.rsplit("rack_offset from ").next().unwrap().trim_end_matches(" mm");
+            let (low, high) = range.split_once(" to ").unwrap();
+            let (low, high): (f64, f64) = (low.parse().unwrap(), high.parse().unwrap());
+            assert!(low < 0.0 && high > 0.0, "{rack}: {}", e.reason);
+            for x in [low, high] {
+                assert!(execute(&mut with_g1(rack.clone()), "mate", &at(x)).is_ok(), "{rack}: {x}");
+            }
+            for x in [low - 0.01, high + 0.01] {
+                assert_eq!(invalid(execute(&mut with_g1(rack.clone()), "mate", &at(x))).field, "rack_offset", "{rack}: {x}");
+            }
+        }
+    }
+
+    /// Every refusal of a rack row comes before anything is built and names a field the mate
+    /// dialog shows for those params, or the field the gear was picked by.
+    #[test]
+    fn rack_refusals_name_shown_fields() {
+        let spur = json!({});
+        let rack = json!({"type": "rack", "form": "straight", "teeth": 10});
+        let meshes = |extra: Value| {
+            let mut p = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth"});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p
+        };
+        let cases = [
+            (spur.clone(), meshes(json!({"type": "rack", "size_by": "ratio", "ratio": 0.5})), "ratio", "a rack has no turning ratio: give its tooth count"),
+            (rack.clone(), meshes(json!({"size_by": "ratio", "ratio": 2})), "ratio", "a rack has no turning ratio: give its tooth count"),
+            (rack.clone(), meshes(json!({"teeth": 20, "angle": 30})), "angle", "a pinion on a rack is placed along it by rack_offset; leave angle at 0"),
+            (rack.clone(), meshes(json!({"teeth": 20, "rack_offset": 30})), "rack_offset", "rack_offset from -19.63 to 25.92 mm"),
+            (spur.clone(), meshes(json!({"teeth": 20, "rack_offset": 1})), "rack_offset", "rack_offset is used only when the picked gear is a rack"),
+            (json!({"type": "ring", "form": "straight", "teeth": 60}), meshes(json!({"teeth": 20, "rack_offset": 1})), "rack_offset", "only when the picked gear is a rack"),
+            (json!({"type": "herringbone"}), meshes(json!({"type": "rack", "teeth": 10})), "type", "only spur and helical gears mesh with a rack"),
+            (json!({"type": "double_helical"}), meshes(json!({"type": "rack", "teeth": 10})), "type", "only spur and helical gears mesh with a rack"),
+            (rack.clone(), json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "relation", "only on a parallel axis"),
+            (spur.clone(), json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "type": "rack", "teeth": 10}), "relation", "only on a parallel axis"),
+            (rack.clone(), meshes(json!({"type": "rack", "teeth": 20})), "type", "only spur and helical gears mesh with a rack"),
+            (rack.clone(), meshes(json!({"type": "ring", "teeth": 20})), "type", "only spur and helical gears mesh with a rack"),
+            (rack.clone(), meshes(json!({"type": "helical", "teeth": 20})), "type", "a straight rack meshes only with a spur pinion"),
+            (json!({"type": "ring", "form": "straight", "teeth": 60}), meshes(json!({"type": "rack", "teeth": 10})), "type", "a ring gear meshes with a spur, helical or herringbone pinion"),
+            (spur.clone(), meshes(json!({"type": "rack", "teeth": 3})), "teeth", "a rack has 4 to 200 teeth"),
+            (spur.clone(), meshes(json!({"type": "rack", "teeth": 4})), "teeth", "use a rack of at least 6 teeth"),
+            (spur.clone(), meshes(json!({"type": "rack", "teeth": 10, "rack_height": 5})), "rack_height", "at least 1 mm taller than its teeth"),
+            // a picked pinion's own shape decides a collision, whatever the rack's teeth: an
+            // unshifted 10-tooth pinion is undercut
+            (json!({"teeth": 10, "profile_shift_mode": "none", "bore_type": "none"}), meshes(json!({"type": "rack", "teeth": 10})), "gear_id",
+             "gear g1 cannot mesh with a rack: the teeth of the pinion and rack would collide"),
+            // a picked rack too short for any pinion of that size
+            (json!({"type": "rack", "form": "straight", "teeth": 4}), meshes(json!({"teeth": 20})), "gear_id",
+             "gear g1 cannot carry this pinion: the rack is too short to keep this pinion in mesh through one tooth: use a rack of at least 6 teeth"),
+            // a rack's spaces copied from a pinion at 30 degrees with dedendum 2 close at the root
+            // (2 pi - 3.09 - 8 tan 30 < 0): the picked gear's tooth heights are what to change
+            (json!({"pressure_angle": 30, "dedendum": 2, "bore_type": "none"}), meshes(json!({"type": "rack", "teeth": 10})), "gear_id",
+             "gear g1's dedendum does not suit a rack (the rack's tooth spaces close at the root: use a smaller dedendum): change it with Edit Gear"),
+        ];
+        for (g1, params, field, reason) in cases {
+            let mut host = with_g1(g1.clone());
+            let e = invalid(execute(&mut host, "mate", &params));
+            assert_eq!(e.field, field, "{g1} {params}: {}", e.reason);
+            assert!(e.reason.contains(reason), "{g1} {params}: {}", e.reason);
+            assert!(built_nothing(&host), "{g1} {params}");
+            assert!(field == "gear_id" || shown_in_mate(&params, field), "{field} is not shown for {params}");
+        }
     }
 }

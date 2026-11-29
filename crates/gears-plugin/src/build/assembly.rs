@@ -107,6 +107,17 @@ pub fn link_gears(
         .ok_or_else(|| failed(format!("joint.gear for {a_joint} and {b_joint} replied without a link: {reply}")))
 }
 
+/// Links a pinion's revolute joint and a rack's slider with `joint.rack_pinion`, `a` driving `b`
+/// (either may be the pinion), `radius` the pinion's reference pitch radius: the rack travels
+/// radius × the turn in radians, and a positive pinion turn moves the slider positively (V-R2,
+/// V-R3). `b` keeps its pose. Returns the link's index.
+pub fn link_rack(host: &mut dyn Host, a_joint: &str, b_joint: &str, radius: f64) -> Result<u64, HostError> {
+    let reply = host.run("joint.rack_pinion", json!({"a": a_joint, "b": b_joint, "radius": radius}))?;
+    reply["link"]
+        .as_u64()
+        .ok_or_else(|| failed(format!("joint.rack_pinion for {a_joint} and {b_joint} replied without a link: {reply}")))
+}
+
 fn components(list: &Value) -> impl Iterator<Item = &Value> {
     list["components"].as_array().into_iter().flatten()
 }
@@ -401,6 +412,22 @@ mod tests {
         assert_eq!(host.motion_links[0].a, ids[0]);
         assert_eq!(host.motion_links[0].b, ids[1]);
         assert_eq!(host.motion_links[1].coupling, json!({"type": "gear", "ra": 20, "rb": 40, "internal": true}));
+    }
+
+    /// `link_rack` couples the two joints with `joint.rack_pinion`, `a` driving `b`, and returns
+    /// the link's index.
+    #[test]
+    fn link_rack_couples_a_pinion_and_a_slider() {
+        let mut host = parts(&["P1", "P2"]);
+        let frame = Frame::new([0.0; 3], Axis::Z);
+        finish_component(&mut host, "g1", "P1:1", &frame).unwrap();
+        finish_rack(&mut host, "g2", "P2:1", &frame.moved([20.0, 0.0, 0.0]), &frame.moved([20.0, 0.0, 0.0])).unwrap();
+        host.calls.clear();
+        assert_eq!(link_rack(&mut host, "g1 Axis", "g2 Slide", 20.0).unwrap(), 0);
+        assert_eq!(host.calls, [("joint.rack_pinion".to_string(), json!({"a": "g1 Axis", "b": "g2 Slide", "radius": 20.0}))]);
+        assert_eq!(link_rack(&mut host, "g2 Slide", "g1 Axis", 20.0).unwrap(), 1);
+        assert_eq!(host.motion_links[1].coupling, json!({"type": "rack_pinion", "radius": 20.0}));
+        assert!(link_rack(&mut host, "g1 Axis", "g1 Axis", 20.0).is_err());
     }
 
     #[test]

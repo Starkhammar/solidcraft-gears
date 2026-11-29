@@ -1,0 +1,51 @@
+{
+  "description": "spur-400-backlash-0-base.sc (g1: spur m1 z400, backlash 0, root fillet, no bore). The costliest rack check: the largest pinion on the longest rack with no backlash, so that the flanks touch everywhere and every position of the 2D check is refined (about 157 ms natively; accepted: touching is not colliding). The rack takes the pinion's backlash 0, so its teeth are not thinned: area 628.318531 x 9.75 + 200 x 2.25 x (pi / 2 + 0.25 tan 20) = 6873.9107, volume 68739.107, centroid (314.159265, -5.492371). Pitch line distance 200, origin (200, -314.159265, 0): the rack's centre of mass (205.492371, 0, 5). g1's volume is not asserted (not in the reference numbers). What this case can see and what it cannot: a missing, misplaced or wrongly sized partner shows in the body count, the total volume and the partner's centre of mass and bbox; its numbers and link kind only through the reply. The rack and pinion link is not visible to a case: the placement matrix, the slider and the joint.rack_pinion call are proven by the native tests in mate.rs, and the mesh itself on real solids by the scripts in gears/tests/mesh/rack*.json.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "rack",
+    "teeth": 200,
+    "rack_height": 12
+  },
+  "design": "spur-400-backlash-0-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Rack m1 z200 (g2)",
+        "pitch_line_distance": 200,
+        "rack_shift": 0,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "rack"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "volume_mm3": 68739.107,
+          "center_of_mass": [
+            205.492371,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

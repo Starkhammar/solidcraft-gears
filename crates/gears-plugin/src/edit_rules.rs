@@ -118,8 +118,9 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
     let untracked = store.untracked.iter().find(|u| u.joints.contains(joint));
     let untracked_keeps = |u: &Untracked, field: &str| {
         let other = if u.joints[0] == *joint { 1 } else { 0 };
+        let kind = if u.coupling == "rack_pinion" { "a rack and pinion link" } else { "a gear link" };
         format!(
-            "gear {id}'s axis joint {joint} has a gear link to {} (gear {}) that Gears does not track, so its {} cannot change: \
+            "gear {id}'s axis joint {joint} has {kind} to {} (gear {}) that Gears does not track, so its {} cannot change: \
              delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again",
             u.joints[other],
             u.gears[other],
@@ -494,7 +495,7 @@ mod tests {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({})).unwrap();
         execute(&mut host, "create", &json!({"pos_x": 100})).unwrap();
-        host.document["links"] = json!([{"a": "g1", "b": "g2", "kind": "rack"}]);
+        host.document["links"] = json!([{"a": "g1", "b": "g2", "kind": "worm"}]);
         host.calls.clear();
         let e = refused(edit(&mut host, "g2", json!({"teeth": 21})));
         assert_eq!(e.field, "teeth", "{}", e.reason);
@@ -524,6 +525,27 @@ mod tests {
         // the link deleted: free
         host.motion_links.clear();
         edit(&mut host, "g3", json!({"module": 1.5, "teeth": 41})).unwrap();
+    }
+
+    /// A pinion whose rack was deleted by hand keeps its teeth while SolidCraft's rack and pinion
+    /// coupling still joins its axis to the rack's slider.
+    #[test]
+    fn an_untracked_rack_link_locks_the_teeth() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "rack", "teeth": 10})).unwrap();
+        host.parts[1].bodies.clear();
+        host.calls.clear();
+        let e = refused(edit(&mut host, "g1", json!({"teeth": 21})));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert_eq!(
+            e.reason,
+            "gear g1's axis joint g1 Axis has a rack and pinion link to g2 Slide (gear g2) that Gears does not track, so its teeth \
+             cannot change: delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again"
+        );
+        assert!(built_nothing(&host));
+        host.motion_links.clear();
+        edit(&mut host, "g1", json!({"teeth": 21})).unwrap();
     }
 
     #[test]

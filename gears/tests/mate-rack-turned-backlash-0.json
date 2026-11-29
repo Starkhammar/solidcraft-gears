@@ -1,0 +1,62 @@
+{
+  "description": "turned-d-spur.sc (g1: spur m2 z20, 8 mm D bore, backlash 0, no fillet, its joint driven to 30 degrees). A rack of 10 teeth beside the turned pinion at angle 0: rack_shift r1 (psi - theta) = 20 x 30 deg = 10.471976, brought within half a pitch: 10.471976 - 2 x 6.283185 = -2.094395 (a turn the other way would give +2.094395), so the rack's origin is (20, -2.094395 - 31.415927, 0) = (20, -33.510322, 0). The rack takes the pinion's backlash 0: area 62.831853 x 7.5 + 10 x 4.5 x (pi + 0.5 tan 20) = 620.7999, volume 6207.999, centroid (31.415927, -4.893544): its centre of mass (24.893544, -2.094395, 5), bbox x 18 .. 30, y -33.510322 .. 29.321531. What this case can see and what it cannot: a missing, misplaced or wrongly sized partner shows in the body count, the total volume and the partner's centre of mass and bbox; its numbers and link kind only through the reply. The rack and pinion link is not visible to a case: the placement matrix, the slider and the joint.rack_pinion call are proven by the native tests in mate.rs, and the mesh itself on real solids by the scripts in gears/tests/mesh/rack*.json.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "rack",
+    "teeth": 10,
+    "rack_height": 12
+  },
+  "design": "turned-d-spur.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "pitch_line_distance": 20,
+        "rack_shift": -2.094395,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "rack"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "volume_mm3": 6207.999,
+          "center_of_mass": [
+            24.893544,
+            -2.094395,
+            5
+          ],
+          "bbox": {
+            "min": [
+              18,
+              -33.510322,
+              0
+            ],
+            "max": [
+              30,
+              29.321531,
+              10
+            ]
+          }
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

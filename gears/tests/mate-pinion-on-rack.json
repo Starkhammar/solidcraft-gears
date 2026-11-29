@@ -1,0 +1,62 @@
+{
+  "description": "rack-base.sc (g1: straight rack m2 z10, height 12, along +x from the origin, teeth towards +y). A spur pinion of 20 teeth (type same: the rack's family) over the rack's middle plus rack_offset 1: x_F = 31.415927 + 1 along it, its centre the pitch line distance 20 above the reference line at the rack's mid-width, so its origin (32.415927, 20, 0). The rack lies at n = -y from it; the space nearest the foot is the middle one, 1 mm behind it, so the pinion turns by -90 deg - 1/20 rad, 15.135211 deg in its 18 deg pitch (phase). Its own component on its revolute joint g2 Axis, linked slider first (joint.rack_pinion a: g1 Slide, b: g2 Axis, radius 20). The rack has no bore, so a pinion with bore_type same has none; root_fillet false. Volumes: the rack 6185.499, the pinion 12216.615, so 18402.114; the pinion's centre of mass is its axis at mid-face. What this case can see and what it cannot: a missing, misplaced or wrongly sized partner shows in the body count, the total volume and the partner's centre of mass and bbox; its numbers and link kind only through the reply. The rack and pinion link is not visible to a case: the placement matrix, the slider and the joint.rack_pinion call are proven by the native tests in mate.rs, and the mesh itself on real solids by the scripts in gears/tests/mesh/rack*.json.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "same",
+    "teeth": 20,
+    "rack_offset": 1,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "rack-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Spur m2 z20 (g2)",
+        "joint": "g2 Axis",
+        "pitch_line_distance": 20,
+        "travel_per_turn": 125.663706,
+        "phase": 15.135211,
+        "rack_offset": 1,
+        "partner": {
+          "type": "spur",
+          "bore_type": "none"
+        },
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "rack"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 18402.114
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            32.415927,
+            20,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

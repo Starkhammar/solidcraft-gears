@@ -1,0 +1,56 @@
+{
+  "description": "spur-300-base.sc (g1: spur m1 z300, root fillet, no bore). The longest rack, 200 teeth of module 1 (628.318531 mm), beside a large pinion: pitch line distance 150, its middle space (100) at the pitch point, origin (150, -100 pi, 0) = (150, -314.159265, 0). One sketch.line of 805 points whatever the tooth count. Volumes: g1 10 x 70601.019 = 706010.19; the rack 10 x 6851.4107 = 68514.107, so 774524.297. The rack's centroid (314.159265, -5.509997): its centre of mass (150 + 5.509997, 0, 5). What this case can see and what it cannot: a missing, misplaced or wrongly sized partner shows in the body count, the total volume and the partner's centre of mass and bbox; its numbers and link kind only through the reply. The rack and pinion link is not visible to a case: the placement matrix, the slider and the joint.rack_pinion call are proven by the native tests in mate.rs, and the mesh itself on real solids by the scripts in gears/tests/mesh/rack*.json.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "rack",
+    "teeth": 200,
+    "rack_height": 12
+  },
+  "design": "spur-300-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Rack m1 z200 (g2)",
+        "pitch_line_distance": 150,
+        "rack_shift": 0,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "rack"
+        },
+        "dims": {
+          "length": 628.318531
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 774524.297
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            155.509997,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

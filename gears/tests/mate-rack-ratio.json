@@ -1,0 +1,22 @@
+{
+  "description": "spur-base.sc: a rack has no turning ratio, so a rack partner sized by ratio is refused on ratio (the field the dialog shows then) before anything is built.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "ratio",
+    "type": "rack",
+    "ratio": 0.5,
+    "rack_height": 12
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "no turning ratio"
+  }
+}

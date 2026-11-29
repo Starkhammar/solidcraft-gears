@@ -1,0 +1,54 @@
+{
+  "description": "rack-moved.sc (rack-base.sc with g1 Slide driven to 7: the rack's placement translated (7, 0, 0)). The same pinion as mate-pinion-on-rack stands where the rack now is: x_F is measured along the rack from its origin, which the slider moved, so the pinion's origin is (7 + 32.415927, 20, 0) with the same phase 15.135211 (the phase depends only on where along the rack it stands). Volume 18402.114; the pinion's centre of mass (39.415927, 20, 5). What this case can see and what it cannot: a missing, misplaced or wrongly sized partner shows in the body count, the total volume and the partner's centre of mass and bbox; its numbers and link kind only through the reply. The rack and pinion link is not visible to a case: the placement matrix, the slider and the joint.rack_pinion call are proven by the native tests in mate.rs, and the mesh itself on real solids by the scripts in gears/tests/mesh/rack*.json.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "same",
+    "teeth": 20,
+    "rack_offset": 1,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "rack-moved.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "phase": 15.135211,
+        "rack_offset": 1,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "rack"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 18402.114
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            39.415927,
+            20,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}
