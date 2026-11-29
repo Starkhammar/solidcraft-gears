@@ -39,7 +39,14 @@ pub struct Topic {
 /// Every topic, in the dropdown's order: by group, then as the design lists them.
 pub const TOPICS: &[Topic] = &[
     Topic { id: "start_here", title: "Start here", group: Group::Start, page: start::start_here },
+    Topic { id: "module", title: "Module", group: Group::Teeth, page: teeth::module },
+    Topic { id: "teeth", title: "Teeth", group: Group::Teeth, page: teeth::teeth },
     Topic { id: "pressure_angle", title: "Pressure angle", group: Group::Teeth, page: teeth::pressure_angle },
+    Topic { id: "addendum_dedendum", title: "Addendum and dedendum", group: Group::Teeth, page: teeth::addendum_dedendum },
+    Topic { id: "profile_shift", title: "Profile shift", group: Group::Teeth, page: teeth::profile_shift },
+    Topic { id: "backlash", title: "Backlash", group: Group::Teeth, page: teeth::backlash },
+    Topic { id: "root_fillet", title: "Root fillet", group: Group::Teeth, page: teeth::root_fillet },
+    Topic { id: "tooth_chamfer", title: "Tooth chamfer", group: Group::Teeth, page: teeth::tooth_chamfer },
 ];
 
 pub fn find(id: &str) -> Option<&'static Topic> {
@@ -52,7 +59,12 @@ mod tests {
     use super::super::page::{num, MAX_EXPLANATION_LINES, MAX_LINE_CHARS, TEXT_CHAR_BUDGET};
     use super::super::DEFAULT_TOPIC;
     use super::*;
-    use gear_math::limits::{PRESSURE_ANGLE_MAX, PRESSURE_ANGLE_MIN};
+    use super::super::draw::dialog_default;
+    use gear_math::dims::{cyl_dims, stated_least_ring_backlash, undercut_free_shift};
+    use gear_math::limits::{ADDENDUM_MAX, BACKLASH_MAX, CHAMFER_PER_MODULE, DEDENDUM_MAX, DEDENDUM_OVER_ADDENDUM};
+    use gear_math::limits::{MODULE_MAX, MODULE_MIN, PRESSURE_ANGLE_MAX, PRESSURE_ANGLE_MIN, SHIFT_MAX, SHIFT_MIN};
+    use gear_math::limits::{SMALL_MODULE, TEETH_MAX, TEETH_MIN};
+    use gear_math::spec::GearSpec;
     use serde_json::{json, Value};
 
     fn manifest() -> Value {
@@ -130,22 +142,92 @@ mod tests {
     }
 
     #[test]
-    // later topics add their pairs
-    #[allow(clippy::single_element_loop)]
     fn topic_titles_match_their_fields() {
         let create = &entry("create")["input_schema"]["properties"];
-        for (id, field) in [("pressure_angle", "pressure_angle")] {
+        for (id, field) in [
+            ("module", "module"),
+            ("teeth", "teeth"),
+            ("pressure_angle", "pressure_angle"),
+            ("profile_shift", "profile_shift_mode"),
+            ("backlash", "backlash"),
+            ("root_fillet", "root_fillet"),
+            ("tooth_chamfer", "tooth_chamfer"),
+        ] {
             assert_eq!(find(id).unwrap().title, create[field]["title"], "{id}");
         }
     }
 
     #[test]
     fn quoted_limits_appear_on_their_pages() {
-        let quoted: Vec<(&str, String)> =
-            vec![("pressure_angle", format!("{}° to {}°", num(PRESSURE_ANGLE_MIN), num(PRESSURE_ANGLE_MAX)))];
+        let quoted: Vec<(&str, String)> = vec![
+            ("pressure_angle", format!("{}° to {}°", num(PRESSURE_ANGLE_MIN), num(PRESSURE_ANGLE_MAX))),
+            ("module", format!("{} to {} mm", num(MODULE_MIN), num(MODULE_MAX))),
+            ("module", num(SMALL_MODULE)),
+            ("teeth", format!("{} to {}", TEETH_MIN, TEETH_MAX)),
+            ("teeth", least_undercut_free_teeth().to_string()),
+            ("addendum_dedendum", num(ADDENDUM_MAX)),
+            ("addendum_dedendum", format!("addendum + {}", num(DEDENDUM_OVER_ADDENDUM))),
+            ("addendum_dedendum", num(DEDENDUM_MAX)),
+            ("profile_shift", format!("{} to {}", num(SHIFT_MIN), num(SHIFT_MAX))),
+            ("profile_shift", least_undercut_free_teeth().to_string()),
+            ("backlash", format!("{:.3} mm", stated_least_ring_backlash(2.0))),
+            ("backlash", format!("0 to {} mm", num(BACKLASH_MAX))),
+            ("tooth_chamfer", format!("{} module", num(CHAMFER_PER_MODULE))),
+        ];
         for (id, words) in quoted {
             let text = (find(id).unwrap().page)().explanation.join(" ");
             assert!(text.contains(&words), "{id}: {text:?} does not say {words:?}");
         }
+    }
+
+    /// The fewest teeth a standard spur gear (addendum 1, 20°) has without undercut, unshifted:
+    /// the least z whose undercut-free shift is at most 0. Auto shifts every gear below it.
+    fn least_undercut_free_teeth() -> u32 {
+        (TEETH_MIN..).find(|&z| undercut_free_shift(1.0, z, 20f64.to_radians(), 0.0) <= 0.0).unwrap()
+    }
+
+    #[test]
+    fn least_undercut_free_teeth_follows_the_auto_rule() {
+        // The brief said 17; the rule (x = 1 - z sin²20° / 2) still shifts z17 by 0.0057.
+        assert_eq!(least_undercut_free_teeth(), 18);
+        let auto = |teeth| cyl_dims(&GearSpec { teeth, ..dialog_default() }).x;
+        assert!(auto(17) > 0.0 && auto(18) == 0.0);
+    }
+
+    fn page_of(id: &str) -> Page {
+        (find(id).unwrap().page)()
+    }
+
+    fn lines(page: &Page) -> Vec<&Vec<super::super::page::P>> {
+        page.picture
+            .iter()
+            .filter_map(|i| match i {
+                Item::Line { points, construction: false } => Some(points),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn teeth_pages_compare_what_they_say() {
+        // Module: three whole gears z12, module 2, 3, 4, Auto shift, drawn 1.5 times their size
+        let module = page_of("module");
+        let mut gears: Vec<&Vec<super::super::page::P>> =
+            lines(&module).into_iter().filter(|p| p.len() > 50 && p.first() == p.last()).collect();
+        assert_eq!(gears.len(), 3);
+        gears.sort_by(|a, b| a[0][0].total_cmp(&b[0][0]));
+        for (points, m) in gears.iter().zip([2.0, 3.0, 4.0]) {
+            let tip = 1.5 * cyl_dims(&GearSpec { teeth: 12, module: m, ..dialog_default() }).tip_r;
+            // z12 is symmetric about both axes through its centre
+            let (lo, hi) = points.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| {
+                ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])
+            });
+            let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+            let far = points.iter().map(|p| (p[0] - c[0]).hypot(p[1] - c[1])).fold(0.0, f64::max);
+            assert!((far - tip).abs() < 1e-6, "module {m}: {far} != {tip}");
+        }
+        // Backlash: three pairs of tooth rows
+        let rows = lines(&page_of("backlash")).into_iter().filter(|p| p.len() > 20 && p.first() != p.last()).count();
+        assert_eq!(rows, 6);
     }
 }

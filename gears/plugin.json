@@ -123,7 +123,7 @@
       "name": "manual",
       "effect": "edit",
       "input_schema": {"type": "object", "x-solidcraft-icon": "icons/gear.svg", "properties": {
-        "topic": {"type": "string", "title": "Topic", "default": "start_here", "description": "The page to show in the 3D view while this dialog is open; Cancel closes it.", "oneOf": [{"const": "start_here", "title": "Start here", "description": "Start"}, {"const": "pressure_angle", "title": "Pressure angle", "description": "Teeth"}]}
+        "topic": {"type": "string", "title": "Topic", "default": "start_here", "description": "The page to show in the 3D view while this dialog is open; Cancel closes it.", "oneOf": [{"const": "start_here", "title": "Start here", "description": "Start"}, {"const": "module", "title": "Module", "description": "Teeth"}, {"const": "teeth", "title": "Teeth", "description": "Teeth"}, {"const": "pressure_angle", "title": "Pressure angle", "description": "Teeth"}, {"const": "addendum_dedendum", "title": "Addendum and dedendum", "description": "Teeth"}, {"const": "profile_shift", "title": "Profile shift", "description": "Teeth"}, {"const": "backlash", "title": "Backlash", "description": "Teeth"}, {"const": "root_fillet", "title": "Root fillet", "description": "Teeth"}, {"const": "tooth_chamfer", "title": "Tooth chamfer", "description": "Teeth"}]}
       }}
     }],
     "limits": {"fuel": 20000000000, "memory_mib": 64, "deadline_ms": 5000, "host_calls": 256}
