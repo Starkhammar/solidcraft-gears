@@ -197,7 +197,7 @@ A rebuild never moves, re-links or re-joins a gear or its partners. So a gear li
 
 A gear with several kinds of link follows each rule. A link of a kind this version does not know (from a later version) counts as a mesh. A gear whose axis joint has a SolidCraft gear link that no saved link explains (`untracked_links` in List) keeps its teeth as if it had a mesh mate; the refusal names the link and says to delete it or to mate again. A neighbour on the shaft is never moved: growth into it is refused (`face_width`, or `hub_height` when the hub grew). The gears on a shaft are the gears that turn on the same axis joint, so a gear stacked two up still counts after the gear between was deleted. A link that SolidCraft no longer holds (see "List") no longer locks anything. A gear whose own `<id> Shaft` lock is gone is on no shaft: it is not checked against the gears it was stacked with, and the other gears on the shaft do not count it. A refused profile shift names `profile_shift_mode` unless the new mode is manual.
 
-A change of a meshing gear's tooth profile (root fillet, tooth chamfer) is checked again against each parallel mate and refused if the pair no longer meshes. An edit that makes the gear's bounding cylinder (see "Overlap warnings") reach into a gear that is not one of its mates (a gear it meshes with) and not on its shaft is built and warned `overlaps_gear` (`gear g3 now overlaps gear g1`; for example a gear meshing with a shaft gear, widened into the gear at the other end of the shaft). It is never refused for this. An overlap that was there before the edit, with the old settings, is not reported again.
+A change of a meshing gear's tooth profile (root fillet, tooth chamfer) is checked again against each parallel mate and refused if the pair no longer meshes. The checks of one edit share one work budget, so that no edit can run the plugin out of its time: a gear whose partners together take too long to re-check (large gears of several hundred teeth without backlash, for example a 400-tooth gear of module 1 with backlash 0 and two 400-tooth partners) is refused with nothing changed (`this change cannot be checked: gear g1 has too many large partners (g2 and g3) to re-check within one plugin run ...`). Giving the gears some backlash before mating them makes the check quick. An edit that makes the gear's bounding cylinder (see "Overlap warnings") reach into a gear that is not one of its mates (a gear it meshes with) and not on its shaft is built and warned `overlaps_gear` (`gear g3 now overlaps gear g1`; for example a gear meshing with a shaft gear, widened into the gear at the other end of the shaft). It is never refused for this. An overlap that was there before the edit, with the old settings, is not reported again.
 
 A linked gear or shaft neighbour whose placement cannot be found in the design makes the edit refuse (`the placement of gear g2, linked to gear g1, cannot be found`, on `gear_id`). A gear that is neither linked nor on the shaft is then simply not checked.
 
@@ -309,6 +309,8 @@ A design saved by Gears 0.2.0 opens in Gears 0.1.0, but do not edit it with 0.1.
 
 The four controls in `gears/tests/mesh/control/` take the 45° crossed pair, the right-angle crossed pair, the shaft train and the helical pair, turn the partner half a pitch off its phase, and must collide. They prove the check can tell a wrong phase from a right one: a clear result means the teeth really sit in each other's gaps, not that the check saw nothing.
 
+The native tests take time in a debug build: on the development machine (8 cores) `cargo test -p gear-math` took 1 min 51 s, and 2 min 20 s while the machine was busy with other work (about 770 seconds of processor time; the comparisons of the 2D checks with their brute-force references are most of it, and the longest single test sets the wall time), and `cargo test -p gears-plugin` 9 to 20 s. `just fuel-check`, the last step of `just test`, runs the heaviest pinned cases with two thirds of the manifest's fuel and takes about three minutes more.
+
 Run `just mesh-check` on its own, not alongside `just test` or another SolidCraft run: each study has a time budget (`budget_s`), and a study that runs out of it before its last sample is reported UNFINISHED and fails the check (it is neither a pass nor a collision).
 
 ## Build
@@ -318,7 +320,8 @@ You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `j
 ```
 just build         # compile and make gears/gears.wasm
 just check         # solidcraft-cli plugin check gears
-just test          # cargo test --workspace, the plugin test cases and the 0.1.0-design check
+just test          # cargo test --workspace, the plugin test cases, the 0.1.0-design check, the ring hand check and the fuel check
+just fuel-check    # the heaviest pinned cases with two thirds of the manifest's fuel (the margin a run keeps)
 just mesh-check    # turn a sample of mated pairs through a pitch on real solids (run it alone: about 40 minutes, timed studies)
 just test-designs  # remake the .sc designs the test cases start from
 just zip           # build, then make gears.zip for Install plugin...

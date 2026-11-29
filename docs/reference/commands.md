@@ -476,8 +476,11 @@ about 10 ms natively), `mate-pinion-392-in-400` 64.6 to 74.7 s (the m1 z392 pini
 fillet), `mate-ring` 2.1 to 3.1 s, `mate-ring-helical` 8.9 to 16.1 s, `mate-ring-herringbone`
 23.7 s (one kept union).
 
-About 230 to 260 fuel a unit of work: the limit case needs about 1.2e10 to 1.35e10, so 2e10
-leaves the margin Task 7 had (3.25e9 of 5e9). Guest time, with `fuel` 2e10: every case passes
+Re-measured in math fix round 5 by lowering the fuel until the run runs out: the limit case
+passes with 1.156e10 and runs out at 1.125e10, so an internal unit costs 219 fuel and the
+plugin's 2e10 leaves a margin of 1.73; the accepted `mate-pinion-395-in-400-pa25` (46.7 million,
+the pinion built) passes with 1.133e10 and runs out at 1.109e10, 240 fuel a unit, so a unit's
+cost varies with the pair by a tenth at least ("The fuel of a run", under Racks). Guest time, with `fuel` 2e10: every case passes
 with `deadline_ms` 1000; at 400 the four heaviest ring cases (the limit case, z395 in z400, z391 on
 z386, the z387 refusal) run out and `mate-400-on-400` and `mate-ring-301-names-308` pass. So the
 heaviest run takes 0.4 to 1 s of guest compute, far inside `deadline_ms` 5000, which stays.
@@ -743,60 +746,191 @@ scratch timing program).
 | `mate-rack-turned-backlash-0` (m2 z20 backlash 0, turned 30 deg, + rack z10) | fuel 1.25e9; deadline 200 ms | |
 | `mate-rack-on-300` (m1 z300 + rack z200) | fuel 1.25e9; deadline 200 ms | |
 
-`mate-rack-400-backlash-0` is the costliest module 1 rack mate, not the costliest rack mate:
-that is `mate-rack-m03-400-tall-backlash-0` (spur m0.3 z400 at 14.5 deg, addendum 1.5, dedendum 2,
-backlash 0, + rack z200; 24.3 to 25.0 million units of work, about 1.8 times the module 1 case,
-the worst of the corner search below), which passes with fuel 1e10 and runs out at 5e9: a margin
-of 2 under the plugin's 2e10, and it passes with `deadline_ms` 1000 (out at 400). Wall time
+`mate-rack-400-backlash-0` is the costliest module 1 rack mate of the dialog's standard heights
+(14.1 million units of work; after round 3's cheaper vertex test it fell from 125 to 80 ms
+natively and passes with fuel 5e9 and `deadline_ms` 400, which the table's row predates), not the
+costliest rack mate: that is
+`mate-rack-m03-400-pa25-backlash-0` (spur m0.3 z400 at 25 deg, addendum 1.5, dedendum 1.6, shift
+-0.6, backlash 0, + rack z200; 27.4 million, the worst of the corner search below), which passes
+with fuel 1.033e10 and runs out at 1.016e10: a margin of 1.9 under the plugin's 2e10.
+`mate-rack-m03-400-tall-backlash-0` (spur m0.3 z400 at 14.5 deg, addendum 1.5, dedendum 2,
+backlash 0; 24.3 million, the worst known in round 3) passes with fuel 1e10 and runs out at 5e9,
+and with `deadline_ms` 1000 (out at 400). Wall time
 (`plugin test`, mostly SolidCraft building): `mate-rack-400-backlash-0` 22 to 39 s,
 `mate-rack-on-300` 10 to 18 s, the small rack cases 0.1 to 1.6 s.
 
-**The external and rack checks, bounded** (stage 2b math fix rounds 3 and 4). `check_external`
+**The external and rack checks, bounded** (stage 2b math fix rounds 3 to 5). `check_external`
 and `check_rack` count their work as the internal check does and stop at a limit; a pair that
 needs more is refused on `teeth` ("this pair takes longer to check than a plugin run may: give
 it some backlash or use gears with fewer teeth"; a rack's, which `mate` words by its cause,
-"... or use a pinion with fewer teeth"), never accepted. The rack check stops at the internal
-check's `CHECK_WORK` (52 million); the external check at its own `EXTERNAL_CHECK_WORK` (104
-million), and its count also includes the sorts of its pieces, so that it follows its time
-(509 to 676 thousand units a millisecond natively over heavy pairs of every kind tried). The
-vertex test of the touching rule was made cheaper in round 3 (each vertex once, the gap's sort
-reused, only vertices near the other outline): the costliest rack check of then fell from 366 to
-140 ms natively. All three checks judge a pair at rotation 0 and position angle 0, whatever the
+"... or use a pinion with fewer teeth"), never accepted. The external check stops at
+`EXTERNAL_CHECK_WORK` (104 million; its count also includes the sorts of its pieces, so that it
+follows its time), the internal check at `CHECK_WORK` (52 million), the rack check at
+`RACK_CHECK_WORK` (29.7 million; until round 5 it shared the internal check's 52 million, which
+no input found reaches, but a rack unit costs the most fuel: see "The fuel of a run"). The vertex
+test of the touching rule was made cheaper in round 3 (each vertex once, the gap's sort reused,
+only vertices near the other outline): the costliest rack check of then fell from 366 to 140 ms
+natively. All three checks judge a pair at rotation 0 and position angle 0, whatever the
 placement, so the verdict does not depend on where `mate` puts the partner (the work of a pair
-does vary with the angle: 67.0 million at 0 and 87.4 at 0.3 rad for one external pair).
+does vary with the angle: spur m0.3 z400 at 30 deg without backlash, with its twin, needs 146.6
+million at 0 and 167.0 at 0.3 rad). The work also differs a little with which gear is given
+first (88.3 against 88.9 million for one pair), so an edit re-checks an external pair in the
+order it was mated in, the picked gear (the link's `a`) first.
 
 What the limits refuse, as measured by a search over the corners of the valid ranges (gear-math
-`rack_pair` test `worst_cost_inputs_of_the_three_checks`, run with `--ignored`; valid inputs
-only: modules 0.3, 0.4, 0.5, 0.7, 1, 2, 5 and 20 at the most teeth valid, pressure angles 14.5,
-20, 25 and 30, six tooth heights, spur and helical 20 and 45 degrees, five shifts, backlash 0,
-0.001 and 0.01, fillet on and off; external pairs with the twin and with partners of 300, 200
-and one tooth fewer; racks of 200 teeth; rings of 400 round pinions 5 and 8 teeth smaller at the
-least ring backlash and 0.01 more). Other inputs were not searched.
+`rack_pair` test `worst_cost_inputs_of_the_three_checks`, round 5; run in release with
+`--ignored`, about an hour). What it covered, inputs `validate` accepts only:
 
-| Check | Inputs | Refused for cost | Heaviest accepted |
+- gears: modules 0.3, 0.4, 0.5, 0.7, 1, 2, 5 and 20; pressure angles 14.5, 20, 25 and 30; six
+  tooth heights (1 / 1.25, 1.2 / 1.6, 1.2 / 2, 1.5 / 1.6, 1.5 / 2, 0.3 / 0.4); spur and helical
+  20 and 45 degrees; five shifts (none, automatic, 0.5, 1.0, -0.6); fillet on and off; backlash
+  0, 0.0005, 0.001 and 0.01;
+- tooth counts chosen at each backlash (a gear valid only without backlash is the heaviest
+  kind; round 4 chose them at backlash 0.1 and so missed those): the most valid (400 where the
+  size allows), and for modules up to 0.5 also 395, 390, 380 and 360;
+- external pairs, the larger gear first: the gear of the most teeth with its twin, with one
+  tooth fewer (automatic shift) and with unshifted partners of 300 and 200 teeth and, for
+  modules up to 1, of 395, 390, 380 and 360; a gear of fewer teeth (modules up to 0.5) with its
+  twin and with unshifted partners of each fewer count of that list;
+- racks of 200 teeth (or the most valid) with each of those gears;
+- rings of 400 teeth (or the most valid; for modules up to 0.5 also 390, 380 and 360) round
+  pinions 5 and 8 teeth smaller, at the least ring backlash and at 0.01 more.
+
+Other inputs were not searched; in particular no gear of fewer than 360 teeth as the larger
+gear of an external pair, and no ring of fewer than 360 teeth.
+
+| Check (limit) | Inputs reaching the 2D check | Refused for cost | Heaviest accepted |
 |---|---|---|---|
-| external (`EXTERNAL_CHECK_WORK` 104 million) | 43,362 | 732, every one with a 400-tooth gear: module 0.3 (484 at backlash 0, 1 at 0.001, 1 at 0.01), 0.4 (205, backlash 0), 0.5 (41, backlash 0) | 103.9 million (module 0.3 or 0.5, backlash 0); at module 0.7 98.6, 1 87.1, 2 73.0, 5 60.7, 20 22.6 million |
-| rack (`CHECK_WORK` 52 million) | 11,388 | none | 26.1 million (helical m0.3 z400, backlash 0) |
-| internal (`CHECK_WORK` 52 million) | 9,088 | 145, every one a pinion of 392 or 395 teeth in a 400-tooth ring: module 0.3 (97), 0.4 (30), 0.5 (14), 2 (4) | 51.5 million (m0.4 z395 in z400) |
+| external (104 million) | 161,312 | **4,196**, all at module 0.3, 0.4 or 0.5 with a larger gear of 360 to 400 teeth (every count tried): module 0.3 **2,696** (2,681 at backlash 0: 1,144 with a 400-tooth gear, 625 with 395, 465 with 390, 305 with 380, 142 with 360, their partners down to 200 teeth; 11 at backlash 0.001: helical 20 deg at 14.5 deg, shift 1.0, 380 to 400 teeth; 4 at 0.01: helical twins of 360, 395 and 400 teeth; none at 0.0005), module 0.4 **1,270** (backlash 0: 526, 316, 228, 140 and 60 by the same counts; partners down to 300 teeth), module 0.5 **230** (backlash 0: 99, 56, 41, 24 and 10; partners down to 300 teeth). None at module 0.7 or more | within 0.1 million of the limit at modules 0.3 to 0.5 (so the limit bounds the cost there); 98.6 million at module 0.7, 87.1 at 1, 73.0 at 2, 60.7 at 5, 22.6 at 20, all without backlash |
+| rack (29.7 million) | 39,264 | **none** | 27.4 million (spur m0.3 z400 at 25 deg, 1.5 / 1.6, shift 0.5 or -0.6, backlash 0; 27.2 with 395 teeth, 27.0 with 390); 23.6 at module 0.4, 21.6 at 0.5, 19.3 at 0.7, 17.5 at 1, 15.2 at 2, 13.1 at 5, 6.8 at 20 |
+| internal (52 million) | 24,100 | **509**, with rings of every size tried at modules 0.3 to 0.5 (360, 380, 390 and 400 teeth, pinions 5 and 8 fewer): module 0.3 **371** (341 at the least backlash 0.004, 30 at 0.014), 0.4 **92** (60 and 32), 0.5 **42** (26 and 16); module 2 **4** (helical 45 deg at 30 deg, 0.3 / 0.4, backlash 0.022, pinions of 392 and 395 teeth in a 400-tooth ring). None at module 0.7, 1, 5 or 20 | within 0.05 million of the limit (m0.3 z375 in z380 at 14.5 deg); 28.8 million at module 0.7, 24.2 at 1, 17.6 at 2, 14.5 at 5, 2.5 at 20 |
 
-Measured through the plugin as above (`plugin test` of a scratch copy with a lower `fuel` or
-`deadline_ms`):
+For six accepted external pairs within 3% of the limit the verdict depends on which gear is
+given first (103.55 to 103.92 million with the larger gear first, over the limit the other way
+round): hence the re-check in the mate's own order.
 
-| Case | Work | Passes with | Runs out at |
-|---|---|---|---|
-| `mate-m04-400-too-long-to-check` (spur m0.4 z400 at 25 deg, addendum 1.5, dedendum 1.6, shift 0.5, backlash 0, + z400: refused for cost after spending the limit) | 104 million | fuel 9e9 | fuel 8e9 |
-| `mate-helical-m03-400-hx45-backlash-0` (helical m0.3 z400 at 20 deg, helix 45, 1.5 / 2, backlash 0, + z400: the heaviest accepted external pair found) | 103.8 million | fuel 1e10; deadline 1000 ms | fuel 5e9; deadline 400 ms |
-| `mate-rack-helical-m03-400-backlash-0` (helical m0.3 z400 at 25 deg, helix 20, 1.5 / 1.6, shift -0.6, backlash 0, + rack z200: the costliest rack check found) | 26.1 million | fuel 1e10; deadline 1000 ms | fuel 5e9; deadline 400 ms |
-| `mate-m03-400-backlash-0-too-long-to-check` (spur m0.3 z400 at 30 deg, backlash 0, + z400: refused for cost) | 104 million (the limit) | fuel 1e10; deadline 1000 ms | fuel 8e9 |
-| `mate-rack-m03-400-tall-backlash-0` (spur m0.3 z400 at 14.5 deg, 1.5 / 2, backlash 0, + rack z200) | 24.3 million | fuel 1e10 (round 3) | fuel 5e9 |
+**The fuel of a run** (math fix round 5). Fuel is measured by `plugin test` of a case in a
+scratch copy of the package whose `runtime.limits.fuel` is lowered, bisecting between a value at
+which the case passes and one at which it "used all ... fuel allowed" (a refusal before any
+check needs under 1.7e7). The plugin's fuel stays 2e10.
 
-So an external unit costs 77 to 87 fuel (the refusal at the limit); allowing for the 1.33 spread
-of units' time, the limit costs at most about 1.2e10, a margin of 1.67 or more under the plugin's
-2e10 (2.2 as measured); every case above keeps a margin of 2 or more, and the heaviest runs take
-0.4 to 1 s of guest compute, inside `deadline_ms` 5000. The review's worst external input of
-round 3 (spur m0.3 z400 at 25 deg, addendum 1.5, dedendum 2, automatic shift) cannot be built
-as a design: `create` of it fails in `sketch.spline.fit_tolerance` ("a curve needs at least 2
-distinct points").
+| Run | Work | Passes with | Runs out at | Fuel a unit |
+|---|---|---|---|---|
+| `mate-m04-400-too-long-to-check` (external, refused after spending the limit; the calibration pair) | 104 million | 8.19e9 | 8.13e9 | 78 |
+| `mate-helical-m03-400-hx45-backlash-0` (external, accepted; the partner built) | 103.8 million | 8.52e9 | 8.28e9 | 81, build included |
+| `edit-too-many-large-partners` (three external re-checks; refused when the run's budget is spent) | 104 million | 9.22e9 | 8.98e9 | 87 |
+| an edit accepted with one such partner (scratch design: the first two commands of `spur-m05-400-three-heavy.json`), g1 rebuilt | 89.1 million | 7.90e9 | 7.70e9 | 87, rebuild included |
+| `mate-ring-too-close-to-check` (internal, refused after spending the limit) | 52 million | 1.156e10 | 1.125e10 | 219 |
+| `mate-pinion-395-in-400-pa25` (internal, accepted; the pinion built) | 46.7 million | 1.133e10 | 1.109e10 | 240, build included |
+| `mate-rack-m03-400-pa25-backlash-0` (rack, accepted; the rack built) | 27.4 million | 1.033e10 | 1.016e10 | 374, build included |
+| scratch: helical m0.3 z400 at 25 deg, helix 20, 1.5 / 1.6, shift -0.6, backlash 0, with a 4-tooth rack (the full 2D check, then refused as too short; nothing built) | 26.1 million | 9.69e9 | 9.53e9 | 367 |
+| scratch: `create` of a spur gear m0.5 z400 (what a rebuild costs: the outline's points; SolidCraft's own building is not the plugin's fuel) | no check | 2.4e7 | | |
+
+A unit's time varies with the pair. Natively, on one thread (`rack_pair` test
+`probe_external_units_against_time`, the best of three runs each; 301 pairs that spend over a
+quarter of the limit, a sample of the search's 400-tooth gears of modules 0.3 to 2 at backlash 0
+and 0.0005), external units run at 413 to 775 thousand a millisecond, the calibration pair's at
+577: a unit costs up to 1.40 times the calibration pair's time (a pair that needs 75.5 million),
+and among the 29 pairs of the sample that spend over nine tenths of the limit up to 1.12 times,
+which is what the fuel of `edit-too-many-large-partners` shows (87 against 78). Were a pair at
+the limit 1.40 times dearer than the calibration pair, the external limit would cost 1.14e10.
+
+One work budget for a whole run. `mate` makes one pair check; an edit re-checks every link of
+the edited gear (root fillet, tooth chamfer, face width, a rack's tooth count), so three large
+partners cost three checks: before round 5 the edit of case `edit-too-many-large-partners` (g1
+with three 300-tooth partners, each pair 89.1 million with g1's fillet off) used all 2e10 fuel
+and the run was stopped by SolidCraft instead of answering. Now every check of a run draws on
+one budget (gear-math `mesh_check::RunWork`, `RUN_WORK`; the `_within` forms of the three
+checks), counted so that it bounds fuel: an external unit weighs 1, an internal unit 2, a rack
+unit 3.5 (integers 2, 4 and 7 of a budget of 208 million half units), and the budget is one
+external check's limit, 104 million external units, which is also the internal check's limit
+(52 million) and the rack check's (29.7 million) at their weights. So the checks of a run cost at
+most what one check at its limit may: 1.14e10 fuel for external units at the dearest seen by
+time, 1.16e10 for internal units as measured at the limit (1.25e10 at the 240 a unit of the
+m1 z395 pair), 1.11e10 for rack units, and no more for any mixture. A check may
+spend its own limit or what is left of the budget, whichever is less; one that the budget stops
+is refused for cost, never accepted, and the edit is refused on the edited field with nothing
+changed: "this change cannot be checked: gear g1 has too many large partners (g2, g3 and g4) to
+re-check within one plugin run, so nothing was changed (each pair as it stands was accepted when
+it was mated); leave the root fillet as it was". A pair that alone passes its check's limit keeps
+the wording of Task 9 ("... are too large a pair to re-check within a plugin run ..."). `mate`'s
+one check is the whole run's, so its refusals are unchanged. The rebuild that follows an accepted
+edit adds little (under 3e7 fuel for a 400-tooth spur gear), so the checks are the cost of a run:
+the dearest run measured, the internal limit case, needs 1.156e10, a margin of 1.73 under the
+plugin's 2e10; a run of internal checks at 240 fuel a unit would keep 1.6. By native time (a
+scratch probe, one thread, the best of three runs: 244 internal pairs that need over 13 million,
+every seventh of the search's gears of modules 0.3 to 2 at the least ring backlash, in rings of
+400 and 360 teeth) no sampled pair takes longer than the two internal runs measured in fuel (198
+ms at most, against 239 and 249 ms), though a unit's time spreads from 111 to 352 thousand a
+millisecond: the pairs with the dearest units need few of them.
+
+What the budget refuses: an edit of a gear whose re-checks together need more than 104 million
+external units. Without backlash that is soon reached (spur m1 z400 at 20 deg, backlash 0: 78.2
+million with a 400-tooth partner, 64.0 with 200, 47.3 with 100, 32.4 with 40 teeth; with the
+fillet off 66.1, 52.7, 39.6 and 26.6), so such a gear with two 400-tooth partners, or with four
+40-tooth ones, can no longer change its root fillet, chamfer or face width; with the default
+backlash 0.1 the same pairs need 3.0, 2.5, 1.8 and 1.3 million. A rack with two of the costliest pinions
+(27.4 million rack units each) is refused the same way; one is re-checked.
+
+`just fuel-check` (part of `just test`) pins the margin: it runs the pinned worst-cost cases
+(`mate-ring-too-close-to-check`, `mate-pinion-395-in-400-pa25`, `mate-ring-387-gives-up-naming`,
+`mate-m04-400-too-long-to-check`, `mate-rack-m03-400-pa25-backlash-0`,
+`edit-too-many-large-partners`) in a copy of the package whose fuel is the manifest's times
+2 / 3 (1.33e10), and fails if one runs out. The other pinned cost cases
+(`mate-helical-m03-400-hx45-backlash-0`, `mate-ring-391-on-386-pa25`,
+`mate-rack-helical-m03-400-backlash-0`, `mate-rack-m03-400-tall-backlash-0`,
+`mate-m03-400-backlash-0-too-long-to-check`) were run at that fuel once in round 5 and pass; they
+are left out of the recipe for their seven minutes of building. Guest time, at
+fuel 2e10: every case passes `deadline_ms` 1000 and the heaviest run out at 400 (rounds 3 and
+4), so the heaviest runs take 0.4 to 1 s of guest compute, inside `deadline_ms` 5000.
+
+Tooth spaces that close above the root circle (Task 8's fix rounds; the record that round 4's
+rewrite of this section had dropped, restored in round 5). The gear named here is not one that
+"cannot be built", as rounds 3 and 4 wrote elsewhere: since Task 8's fix round 1 `validate`
+refuses it before anything is built (on `dedendum` at backlash 0, on `teeth` at backlash 0.1).
+The review's worst external input (spur m0.3 z400 at 25 deg, addendum 1.5,
+dedendum 2, automatic shift) could not be built: `create` of it failed in
+`sketch.spline.fit_tolerance` ("a curve needs at least 2 distinct points"). The cause (Task 8 fix
+round 1, M7): its flanks start at the root circle (r 59.4, above the base circle 54.378467),
+where each tooth is already as wide as the angular pitch, so the tooth spaces close above the
+root circle and the root fillet fitted into them (`fitted_fillet` shrinks it until its root point
+is not past the middle of the space) shrinks to a point, 41 equal points. Without the fillet the
+outline's flanks cross. A sweep of 12012 valid corners (modules 0.3 to 20, 6 to 400 teeth,
+14.5 to 30 degrees, six height pairs, four shifts, backlash 0 and 0.1, fillet on and off) found
+574 such fillet splines of length 0 and 574 crossing outlines without a fillet, at every module
+(the condition is in angles): from dedendum 1.99 at 22.5 degrees (400 teeth), 1.75 to 1.9 at 25
+(400 to 100 teeth), 1.4 to 1.55 at 30 (400 to 50 teeth), with addendum 1 and no shift; and 8 flank
+splines shorter than 0.001 mm (module 0.3 and 0.5, 10 teeth, heights 0.3 / 0.4, shift −0.6: the tip
+circle 0.0005 to 0.0008 mm outside the base circle). `GearSpec::validate` now refuses the first on
+`dedendum` ("the tooth spaces close above the root circle at this tooth count and pressure angle:
+use a smaller dedendum", case `create-spaces-close-at-root`) and the second on `addendum` (the tip
+circle must lie at least `outline::MIN_SPLINE_CHORD`, 0.001 mm, outside the base or root circle),
+and `every_spline_of_a_valid_gear_can_be_fitted` checks every spline of the sweep. Arcs are not
+fitted and build down to at least 0.0004 mm (the root arc of `spur-m03-400-tall-backlash-0-base`).
+
+Task 8 fix round 2: just inside that boundary the fitted fillet shrinks continuously towards a
+point, so a band of accepted dedenda (up to 0.0067 module wide; the review counted 59,452 of 71.5
+million typed values) kept a fillet spline under 0.001 mm (m0.3 z30 at 30 degrees, 1 / 1.84,
+backlash 0: chord 4.1e-5 mm). Such a fillet is now left out (`outline::fillet_fits`): the outline
+is the one the gear gets with the fillet switched off, and the reply warns `fillet_left_out` ("the
+root fillet does not fit at this dedendum and was left out: use a smaller dedendum to have one";
+case `create-fillet-left-out`, 630.521 mm³ against 630.478 calculated from the no-fillet outline).
+Rings and racks fit no fillet. `every_spline_of_a_valid_gear_can_be_fitted` also bisects the
+dedendum to the closing boundary for modules 0.3, 1 and 5, 30 to 400 teeth, 22.5 to 30 degrees,
+backlash 0 and 0.1, and checks the gears 1e-6 to 1e-2 module inside it; its corner sweep starts at
+4 teeth. No gear of standard heights (1 / 1.25) loses its fillet (15,693 valid gears at 20 and 25
+degrees, modules 0.5 to 5, 4 to 400 teeth), so no mesh script's gear changes.
+
+**The least root circle** (fix round 2). Module 0.3, 4 teeth, 14.5 degrees, addendum 0.35,
+dedendum 2 has a root radius of about 1e-16 and was accepted. On real solids (`plugin.run` of
+`create`, `inspect.measure`): root radius 3e-6 (dedendum 1.99999) gave 4 bodies of 1.71 mm³ in
+all; 0.0003 (1.999) failed to extrude without a fillet ("SMLib extrude: ... Face has Coincident
+Edges"); 0.001 (1.996667), 0.0015, 0.002, 0.003, 0.01, 0.05 and 0.1 each built one body (6.854 to
+7.066 mm³), with and without a fillet. So `validate` asks for a root radius of at least
+`MIN_SPLINE_CHORD` (0.001 mm), refused on `dedendum` ("the root circle would pass the centre: use
+a smaller dedendum or more teeth"). A tip circle less than 0.001 mm outside the base circle is now
+refused as "the tooth flank between the base circle and the tip circle would be under 0.001 mm,
+too short to draw" (a tip inside the base circle keeps its own message).
 
 ## Mating (stage 2a)
 
