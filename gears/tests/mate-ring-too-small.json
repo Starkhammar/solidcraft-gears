@@ -1,0 +1,21 @@
+{
+  "description": "spur-base.sc: a 28-tooth ring around the 20-tooth pinion is refused before anything is built: the outlines interfere (Appendix B: z27 and z28 refused, z29 the smallest ring that fits, least gap 0.0084 mm), and the refusal names that ring.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 28
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "at least 29 teeth"
+  }
+}

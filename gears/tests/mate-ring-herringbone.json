@@ -1,0 +1,57 @@
+{
+  "description": "herringbone-base.sc (g1: herringbone R z20 beta 20, kept: one body). A herringbone ring of 60 teeth (half sweep and mirror, kept as one body: about 20 s for its union) at 42.567111 on +x. Volumes as mate-ring-helical: a herringbone has the helical section at every height, so 13896.745 + 31324.944 = 45221.689 in two bodies.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 60,
+    "ring_rim": 5
+  },
+  "design": "herringbone-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Herringbone ring m2 z60 β20 (g2)",
+        "centre_distance": 42.567111,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "internal"
+        },
+        "partner": {
+          "type": "ring",
+          "form": "herringbone",
+          "hand": "right"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 45221.689
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            42.567111,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "description": "spur-300-base.sc: a 304-tooth ring around the 300-tooth pinion (m1, fillet) is refused: the outlines interfere. The refusal names the smallest ring, 308 (Appendix B), found by a search that checks 305, 306, 307 (each refused at an early sample) and 308 (every sample): the heaviest refusal that still names its ring, within the work bound gear_math::internal::REFUSAL_WORK and the fuel.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 304
+  },
+  "design": "spur-300-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "at least 308 teeth"
+  }
+}

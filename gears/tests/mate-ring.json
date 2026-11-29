@@ -1,0 +1,59 @@
+{
+  "description": "spur-base.sc (g1: default spur z20, no bore, no fillet). A ring gear of 60 teeth around it (type ring, rim 5): the internal pair's centre distance m (z2 - z1) / 2 = 40 on +x (angle 0), phase 0 (internal_phase: pi + (20/60)(-pi) = 120 deg, a whole number of 6 deg ring pitches), its own component and revolute joint, linked by joint.gear with internal: true (ratio 3 = 60/20, link kind internal). Volumes: g1 10 x 1221.6615 = 12216.615; the ring 10 x (pi 67.5^2 - its virtual outline 11357.4818) = 29563.997 (built 29564.081 with its flanks fitted to 0.003 mm), so 41780.612; the ring's centre of mass is its axis at mid-face. Scripts send the controlling fields (relation, size_by, type): SolidCraft drops a field whose controller is absent.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 60,
+    "ring_rim": 5
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Ring m2 z60 (g2)",
+        "joint": "g2 Axis",
+        "relation": "meshes",
+        "centre_distance": 40,
+        "ratio": 3,
+        "phase": 0,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "internal"
+        },
+        "dims": {
+          "outside_diameter": 135
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 41780.612
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            40,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

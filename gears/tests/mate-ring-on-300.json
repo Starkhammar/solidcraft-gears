@@ -1,0 +1,56 @@
+{
+  "description": "spur-300-base.sc (g1: spur m1 z300, root fillet, no bore). The largest ring, 400 teeth (module 1, rim 5: outside diameter 412.5), around a large pinion: at (400 - 300) / 2 = 50 on +x. The 2D check runs once on the accepted pair (Task 7 timing in commands.md). Volumes: g1 10 x 70601.019 = 706010.19; the ring 78592.798 (built 78601.117, 1.06e-4 of it: the outline at that size, as case ring-400-teeth), so 784602.988.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 400,
+    "ring_rim": 5
+  },
+  "design": "spur-300-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Ring m1 z400 (g2)",
+        "centre_distance": 50,
+        "ratio": 1.333333,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "internal"
+        },
+        "dims": {
+          "outside_diameter": 412.5
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 784602.988
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            50,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

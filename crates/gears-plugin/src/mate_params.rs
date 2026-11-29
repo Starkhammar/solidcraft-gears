@@ -60,6 +60,8 @@ pub struct MateParams {
     pub bore_oversize: f64,
     pub tooth_chamfer: f64,
     pub root_fillet: bool,
+    /// The rim of a ring partner (type ring), mm.
+    pub ring_rim: f64,
 }
 
 impl MateParams {
@@ -123,14 +125,18 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     let bore_oversize = r.number("bore_oversize", 0.2)?;
     let tooth_chamfer = r.number("tooth_chamfer", 0.0)?;
     let root_fillet = r.boolean("root_fillet", true)?;
+    let ring_rim = r.number("ring_rim", 5.0)?;
 
     let refuse = |field, reason: &str| SpecError { field, reason: reason.into() };
     if relation == "same_shaft" && matches!(gear_type, "ring" | "rack") {
         return Err(refuse("type", "a ring gear or a rack cannot be on a shaft: choose a wheel type for the gear on the same shaft"));
     }
-    // Stage 2b: replaced by the ring and rack rows of Task 7.
-    if matches!(gear_type, "ring" | "rack") {
-        return Err(refuse("type", "ring gears and racks are mated from stage 2b Task 7 on"));
+    if relation == "crossed" && matches!(gear_type, "ring" | "rack") {
+        return Err(refuse("relation", "a ring gear or a rack meshes only on a parallel axis"));
+    }
+    // Stage 2b: replaced by the rack rows of Task 8.
+    if gear_type == "rack" {
+        return Err(refuse("type", "racks are mated from stage 2b Task 8 on"));
     }
     if !gap.is_finite() || gap < 0.0 {
         return Err(refuse("gap", "gap must be 0 or more"));
@@ -157,6 +163,7 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
             "helical" => Some(GearType::Helical),
             "herringbone" => Some(GearType::Herringbone),
             "double_helical" => Some(GearType::DoubleHelical),
+            "ring" => Some(GearType::Ring),
             _ => None,
         },
         size: if by_ratio { Size::Ratio(ratio) } else { Size::Teeth(teeth) },
@@ -184,6 +191,7 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
         bore_oversize,
         tooth_chamfer,
         root_fillet,
+        ring_rim,
     })
 }
 
@@ -318,7 +326,8 @@ mod tests {
                 assert_eq!(field.get(attribute), theirs.get(attribute), "mate's {key} {attribute} differs from create's");
             }
         }
-        assert_eq!(shared, 31);
+        // ring_rim (stage 2b Task 7)
+        assert_eq!(shared, 32);
         // The deliberate option lists are create's with "same" first.
         for key in ["type", "bore_type"] {
             let options = mate[key]["oneOf"].as_array().unwrap();
@@ -328,12 +337,29 @@ mod tests {
         }
     }
 
-    /// Until rings and racks can be mated (stage 2b Task 7), a ring or rack partner is refused.
+    /// A ring partner is read with its rim (5 mm by default); until racks can be mated (stage 2b
+    /// Task 8), a rack partner is refused.
     #[test]
-    fn a_ring_or_rack_partner_is_refused_for_now() {
+    fn a_ring_partner_is_read_and_a_rack_partner_refused_for_now() {
+        let p = parse(json!({"gear_id": "g1", "relation": "meshes", "type": "ring"})).unwrap();
+        assert_eq!((p.gear_type, p.ring_rim), (Some(GearType::Ring), 5.0));
+        let p = parse(json!({"gear_id": "g1", "relation": "meshes", "type": "ring", "ring_rim": 8})).unwrap();
+        assert_eq!(p.ring_rim, 8.0);
+        // the rim is read (and type-checked) whatever the type, as every key is
+        assert_eq!(parse(json!({"gear_id": "g1", "ring_rim": 7})).unwrap().ring_rim, 7.0);
+        assert_eq!(parse(json!({"gear_id": "g1", "ring_rim": "thick"})).unwrap_err().field, "ring_rim");
+        let e = parse(json!({"gear_id": "g1", "relation": "meshes", "type": "rack"})).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("type", "racks are mated from stage 2b Task 8 on"));
+    }
+
+    /// A ring gear or a rack meshes only on a parallel axis: crossed axes refuse either type on
+    /// the relation; the same shaft refuses it on the type (as before).
+    #[test]
+    fn a_ring_or_rack_partner_meshes_only_on_a_parallel_axis() {
         for t in ["ring", "rack"] {
-            let e = parse(json!({"gear_id": "g1", "type": t})).unwrap_err();
-            assert_eq!((e.field, e.reason.as_str()), ("type", "ring gears and racks are mated from stage 2b Task 7 on"));
+            let e = parse(json!({"gear_id": "g1", "relation": "crossed", "type": t})).unwrap_err();
+            assert_eq!((e.field, e.reason.as_str()), ("relation", "a ring gear or a rack meshes only on a parallel axis"), "{t}");
+            assert_eq!(parse(json!({"gear_id": "g1", "relation": "same_shaft", "type": t})).unwrap_err().field, "type", "{t}");
         }
     }
 

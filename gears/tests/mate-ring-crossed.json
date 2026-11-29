@@ -1,0 +1,21 @@
+{
+  "description": "spur-base.sc: a ring gear meshes only on a parallel axis: crossed axes with type ring are refused on the relation, before anything is built.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "crossed",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 60
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "only on a parallel axis"
+  }
+}

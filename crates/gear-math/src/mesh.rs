@@ -104,6 +104,10 @@ fn type_refusal<T>(picked: &GearType) -> Result<T, SpecError> {
     refuse("type", format!("a {name} gear meshes on a parallel axis only with another {name} gear"))
 }
 
+fn ring_or_rack_refusal<T>() -> Result<T, SpecError> {
+    refuse("type", "a ring gear meshes only with a pinion inside it and a rack only with a pinion beside it")
+}
+
 fn face_width_refusal<T>() -> Result<T, SpecError> {
     refuse("face_width", "a double helical partner has the picked gear's face width and groove")
 }
@@ -113,7 +117,7 @@ fn face_width_refusal<T>() -> Result<T, SpecError> {
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelPair, SpecError> {
     if [picked, partner].iter().any(|s| matches!(s.gear_type, GearType::Ring | GearType::Rack)) {
-        return refuse("type", "a ring gear meshes only with a pinion inside it and a rack only with a pinion beside it");
+        return ring_or_rack_refusal();
     }
     if picked.gear_type != partner.gear_type {
         return type_refusal(&picked.gear_type);
@@ -224,6 +228,10 @@ pub struct PartnerRequest {
 
 /// The specification of a gear that meshes externally with `picked` on a parallel axis.
 pub fn mesh_partner(picked: &GearSpec, req: &PartnerRequest) -> Result<GearSpec, SpecError> {
+    // The type rule speaks before any ring or rack rule of a partner made in a ring's or a rack's image.
+    if matches!(picked.gear_type, GearType::Ring | GearType::Rack) {
+        return ring_or_rack_refusal();
+    }
     let gear_type = req.gear_type.clone().unwrap_or_else(|| picked.gear_type.clone());
     if gear_type != picked.gear_type {
         return type_refusal(&picked.gear_type);
@@ -232,7 +240,8 @@ pub fn mesh_partner(picked: &GearSpec, req: &PartnerRequest) -> Result<GearSpec,
     if gear_type == GearType::DoubleHelical && (face_width - picked.face_width).abs() > SAME {
         return face_width_refusal();
     }
-    let hand = match (&gear_type, &picked.hand) {
+    let family = GearSpec { gear_type: gear_type.clone(), ..picked.clone() }.family();
+    let hand = match (&family, &picked.hand) {
         (GearType::Spur, _) => Hand::Right,
         (_, Hand::Right) => Hand::Left,
         (_, Hand::Left) => Hand::Right,
@@ -754,6 +763,23 @@ mod tests {
         for (picked, partner) in [(&spur, &ring), (&ring, &spur), (&spur, &rack), (&rack, &spur), (&ring, &ring), (&rack, &rack)] {
             let e = check_external(picked, partner).unwrap_err();
             assert_eq!((e.field, e.reason.as_str()), ("type", reason), "{:?} + {:?}", picked.gear_type, partner.gear_type);
+        }
+    }
+
+    /// A picked ring or rack is refused by the type rule before its partner is validated, so no
+    /// ring or rack rule (here a rim, a height or a tooth count a ring or rack cannot have)
+    /// speaks first, whatever type is asked for.
+    #[test]
+    fn mesh_partner_refuses_a_picked_ring_or_rack_by_its_type() {
+        let reason = "a ring gear meshes only with a pinion inside it and a rack only with a pinion beside it";
+        let ring = GearSpec { gear_type: GearType::Ring, teeth: 60, ring_rim: 5.0, ..spur(20, ShiftMode::None) };
+        let rack = GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, ..spur(20, ShiftMode::None) };
+        for picked in [ring, rack] {
+            for (teeth, gear_type) in [(4, None), (500, None), (30, Some(GearType::Spur)), (30, None)] {
+                let req = PartnerRequest { gear_type: gear_type.clone(), ..request(teeth, picked.centre.clone()) };
+                let e = mesh_partner(&picked, &req).unwrap_err();
+                assert_eq!((e.field, e.reason.as_str()), ("type", reason), "{:?} z{teeth} {gear_type:?}", picked.gear_type);
+            }
         }
     }
 }

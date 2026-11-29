@@ -1,0 +1,61 @@
+{
+  "description": "ring-base.sc (g1: straight ring m2 z60, rim 5). A 20-tooth pinion inside it (type same: a straight ring's pinion is a spur gear), no bore, no fillet: at 40 on +x, phase 0 (pinion_phase_in_ring: (60/20)(-0) = 0), linked ring first by joint.gear with internal: true (ra 60, rb 20), link kind internal, ratio 20/60. Volumes as mate-ring: 29563.997 + 12216.615 = 41780.612; the pinion's centre of mass its axis at mid-face.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "same",
+    "teeth": 20,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "ring-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Spur m2 z20 (g2)",
+        "relation": "meshes",
+        "centre_distance": 40,
+        "ratio": 0.333333,
+        "phase": 0,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "internal"
+        },
+        "partner": {
+          "type": "spur",
+          "teeth": 20,
+          "bore_type": "none"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 41780.612
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            40,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

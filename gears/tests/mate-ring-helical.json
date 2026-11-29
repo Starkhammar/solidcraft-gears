@@ -1,0 +1,61 @@
+{
+  "description": "helical-base.sc (g1: helical R z20 beta 20, no bore, no fillet). A helical ring of 60 teeth, the SAME hand (right: a ring meshes with a pinion of its own hand), at the working centre distance (z2 - z1) m_t / 2 = 40 / cos 20 = 42.567111 on +x. Volumes: g1 10 x 1389.6745 = 13896.745; the ring 10 x (pi 71.350666^2 - 12861.0949) = 31324.944 (built 31325.139), so 45221.689; the ring's centre of mass on its axis at mid-face.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 60,
+    "ring_rim": 5
+  },
+  "design": "helical-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Ring m2 z60 β20 (g2)",
+        "relation": "meshes",
+        "centre_distance": 42.567111,
+        "ratio": 3,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "internal"
+        },
+        "partner": {
+          "type": "ring",
+          "form": "helical",
+          "hand": "right",
+          "helix_angle": 20,
+          "teeth": 60
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 45221.689
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            42.567111,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

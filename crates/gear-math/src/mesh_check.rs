@@ -6,6 +6,7 @@ use crate::outline::{tooth_segments, Seg};
 use crate::phase::mid_twist;
 use crate::rack::{rack_points, rack_shear, rack_space_x};
 use crate::spec::{GearSpec, GearType};
+use std::cell::Cell;
 use std::f64::consts::PI;
 use std::ops::Range;
 
@@ -138,6 +139,12 @@ pub fn polyline_gap(
 
 /// Smallest distance between two sets of pieces, and whether any of them cross.
 fn pieces_gap(sa: &[Piece], sb: &[Piece]) -> (f64, bool) {
+    let (gap, crossed, _) = pieces_gap_counted(sa, sb);
+    (gap, crossed)
+}
+
+/// [`pieces_gap`], and how many pairs of pieces it compared (its work beyond sorting).
+fn pieces_gap_counted(sa: &[Piece], sb: &[Piece]) -> (f64, bool, usize) {
     // Sorted by the low end of their boxes along the axis on which they spread more, the pieces of
     // `sb` near a piece of `sa` form a short run: those before it end too early, those after it
     // start too late to be within the best gap so far.
@@ -154,6 +161,7 @@ fn pieces_gap(sa: &[Piece], sb: &[Piece]) -> (f64, bool) {
     let longest = sb.iter().map(|t| t.max[ax] - t.min[ax]).fold(0.0, f64::max);
     let mut best = f64::INFINITY;
     let mut crossed = false;
+    let mut compared = 0;
     // The first piece of `sorted_b` that does not end before the current piece of `sa` starts,
     // less the best gap; it only moves on, as the pieces of `sa` start later and the best shrinks.
     let mut first = 0;
@@ -165,6 +173,7 @@ fn pieces_gap(sa: &[Piece], sb: &[Piece]) -> (f64, bool) {
             if t.min[ax] - s.max[ax] > best {
                 break;
             }
+            compared += 1;
             // Boxes further apart than the best gap so far can neither be nearer nor cross.
             let apart_x = (t.min[0] - s.max[0]).max(s.min[0] - t.max[0]);
             let apart_y = (t.min[1] - s.max[1]).max(s.min[1] - t.max[1]);
@@ -182,7 +191,7 @@ fn pieces_gap(sa: &[Piece], sb: &[Piece]) -> (f64, bool) {
             best = best.min(point_to_segment(t.to, s.from, s.to, best));
         }
     }
-    (best, crossed)
+    (best, crossed, compared)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -253,7 +262,41 @@ pub fn internal_mesh_gap(
     samples: usize,
 ) -> MeshGap {
     let how = Sampling { samples, refine_below: None, periodic: true, stop_at_interference: false };
-    internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, how)
+    internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, how, &Work::unlimited())
+}
+
+/// The work checks may do, counted in outline points made, segments looked at and placed and
+/// pairs of segments compared: one count for several checks (a search), which give up once it passes
+/// `limit`. A count stands for about the same time whatever the gears (each is a few distance
+/// tests or a step of a sort).
+#[derive(Debug)]
+pub(crate) struct Work {
+    spent: Cell<u64>,
+    limit: u64,
+}
+
+impl Work {
+    pub(crate) fn unlimited() -> Work {
+        Work::limited(u64::MAX)
+    }
+
+    pub(crate) fn limited(limit: u64) -> Work {
+        Work { spent: Cell::new(0), limit }
+    }
+
+    /// The work done so far.
+    pub(crate) fn spent(&self) -> u64 {
+        self.spent.get()
+    }
+
+    /// Whether the work done has passed the limit.
+    pub(crate) fn exhausted(&self) -> bool {
+        self.spent.get() > self.limit
+    }
+
+    fn spend(&self, amount: usize) {
+        self.spent.set(self.spent.get().saturating_add(amount as u64));
+    }
 }
 
 /// Whether the sections cross or touch (overlap, or a least gap of 0 or less) on any of `samples`
@@ -261,6 +304,7 @@ pub fn internal_mesh_gap(
 /// the refinement down to 1/1440 of a pitch visits ([`sample_pitch`]); stops at the first that
 /// does. A collision can last less than 1/48 of a pitch (z25 in z33: 48 samples find a least gap
 /// of 0.00108 mm, 4800 an overlap).
+#[cfg(test)]
 pub(crate) fn internal_interferes(
     pinion: &GearSpec,
     ring: &GearSpec,
@@ -270,12 +314,32 @@ pub(crate) fn internal_interferes(
     position_angle: f64,
     samples: usize,
 ) -> bool {
-    let how = Sampling { samples, refine_below: Some(refine_threshold(pinion, ring)), periodic: true, stop_at_interference: true };
-    let g = internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, how);
-    g.overlap || g.min_gap <= 0.0
+    let verdict = internal_interferes_within(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, samples, &Work::unlimited());
+    verdict.unwrap_or(true)
 }
 
-/// [`internal_mesh_gap`], sampled as `how` says.
+/// [`internal_interferes`], counting its work into `work`: None when `work` passes its limit
+/// before the check is done (also when the check began with it passed).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn internal_interferes_within(
+    pinion: &GearSpec,
+    ring: &GearSpec,
+    centre_distance: f64,
+    pinion_rotation: f64,
+    ring_rotation: f64,
+    position_angle: f64,
+    samples: usize,
+    work: &Work,
+) -> Option<bool> {
+    let how = Sampling { samples, refine_below: Some(refine_threshold(pinion, ring)), periodic: true, stop_at_interference: true };
+    let g = internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, how, work);
+    (!work.exhausted()).then_some(g.overlap || g.min_gap <= 0.0)
+}
+
+/// [`internal_mesh_gap`], sampled as `how` says, its work counted into `work`; once `work` has
+/// passed its limit every further position counts as crossing, which ends a check that stops at
+/// the first (its result then means nothing: the caller asks `work`).
+#[allow(clippy::too_many_arguments)]
 fn internal_gap(
     pinion: &GearSpec,
     ring: &GearSpec,
@@ -284,12 +348,17 @@ fn internal_gap(
     ring_rotation: f64,
     position_angle: f64,
     how: Sampling,
+    work: &Work,
 ) -> MeshGap {
+    if work.exhausted() {
+        return MeshGap { min_gap: f64::NEG_INFINITY, max_gap: f64::NEG_INFINITY, overlap: true };
+    }
     let (reach, inside) = internal_reaches(pinion, ring);
     let (z1, z2) = (pinion.teeth as f64, ring.teeth as f64);
     let (s, c) = position_angle.sin_cos();
     let centre = [centre_distance * c, centre_distance * s];
     let (pinion_side, ring_side) = internal_sides(pinion, ring, centre_distance);
+    work.spend(pinion_side.points.len() + ring_side.points.len());
     let beyond_ring_tips = |p: P| {
         let (dx, dy) = (p[0] - centre[0], p[1] - centre[1]);
         dx * dx + dy * dy > inside * inside
@@ -299,10 +368,15 @@ fn internal_gap(
     // Both windows are about the direction from the ring's centre through the pinion's.
     let away = position_angle + PI;
     sample_pitch(how, &mut |t| {
+        if work.exhausted() {
+            return (f64::NEG_INFINITY, true);
+        }
         let e = 2.0 * PI / z1 * t;
-        let a = pinion_side.placed_pieces(base1 + e, [0.0, 0.0], away, &beyond_ring_tips);
-        let b = ring_side.placed_pieces(base2 + e * z1 / z2, centre, away, &near_pinion);
-        pieces_gap(&a, &b)
+        let (a, looked_a) = pinion_side.placed_pieces_counted(base1 + e, [0.0, 0.0], away, &beyond_ring_tips);
+        let (b, looked_b) = ring_side.placed_pieces_counted(base2 + e * z1 / z2, centre, away, &near_pinion);
+        let (gap, crossed, compared) = pieces_gap_counted(&a, &b);
+        work.spend(looked_a + looked_b + a.len() + b.len() + compared);
+        (gap, crossed)
     })
 }
 
@@ -604,11 +678,18 @@ impl Side {
     /// The segments that can take part, turned by `angle` and moved by `offset`, as pieces, those
     /// with an end point `keep` accepts; the other gear's centre lies in direction `towards`.
     fn placed_pieces(&self, angle: f64, offset: P, towards: f64, keep: &dyn Fn(P) -> bool) -> Vec<Piece> {
+        self.placed_pieces_counted(angle, offset, towards, keep).0
+    }
+
+    /// [`Side::placed_pieces`], and how many segments it looked at.
+    fn placed_pieces_counted(&self, angle: f64, offset: P, towards: f64, keep: &dyn Fn(P) -> bool) -> (Vec<Piece>, usize) {
         let n = self.points.len();
+        let mut looked = 0;
         let (s, c) = angle.sin_cos();
         let place = |p: P| [p[0] * c - p[1] * s + offset[0], p[0] * s + p[1] * c + offset[1]];
         let mut out = Vec::new();
         for range in self.candidates(towards - angle) {
+            looked += range.len();
             for j in range.filter(|&j| self.far[j]) {
                 let (from, to) = (place(self.points[j]), place(self.points[(j + 1) % n]));
                 if keep(from) || keep(to) {
@@ -616,7 +697,7 @@ impl Side {
                 }
             }
         }
-        out
+        (out, looked)
     }
 }
 

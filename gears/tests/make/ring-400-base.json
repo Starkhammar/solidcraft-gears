@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "ring", "form": "straight", "module": 1, "teeth": 400, "ring_rim": 5}}}
+]}

@@ -55,6 +55,8 @@ pub mod kinds {
     pub const CROSSED: &str = "crossed";
     /// Gear `b` locked to gear `a`'s shaft by a rigid joint, its `lock`.
     pub const SHAFT: &str = "shaft";
+    /// A pinion meshing inside a ring gear (either one `a`): a `joint.gear` link with `internal: true`.
+    pub const INTERNAL: &str = "internal";
 }
 
 /// The design's joints and motion links as `joint.list` gives them: joint ids by name, and each
@@ -399,8 +401,8 @@ impl Store {
             .map(|(id, _)| id.as_str())
     }
 
-    /// Removes and returns the links SolidCraft no longer holds: a `gear` or `crossed` link is
-    /// kept while `joints` has a `gear` coupling between the two gears' `joint`s (either way
+    /// Removes and returns the links SolidCraft no longer holds: a `gear`, `crossed` or `internal`
+    /// link is kept while `joints` has a `gear` coupling between the two gears' `joint`s (either way
     /// round), a `shaft` link while `joints` has gear `b`'s `lock` (without one it is lost). A link of
     /// another kind, or naming a gear that is not readable here, is kept. Nothing is saved here.
     ///
@@ -416,7 +418,7 @@ impl Store {
         let id_of = |gear: &str| Some(joints.ids.get(&self.gears.get(gear)?.joint).copied());
         let holds = |link: &Link| -> bool {
             match link.kind.as_str() {
-                kinds::GEAR | kinds::CROSSED => match (id_of(&link.a), id_of(&link.b)) {
+                kinds::GEAR | kinds::CROSSED | kinds::INTERNAL => match (id_of(&link.a), id_of(&link.b)) {
                     (Some(Some(a)), Some(Some(b))) => joints
                         .links
                         .iter()
@@ -965,6 +967,25 @@ mod tests {
         without_shaft.remove("g2 Shaft");
         assert_eq!(store.check_links(&Joints { ids: without_shaft, ..Joints::default() }), [shaft]);
         assert_eq!(store.links, [rack]);
+    }
+
+    /// A pinion and its ring are linked by an internal `gear` coupling: the link holds while one
+    /// joins their joints, either way round, and is lost without it.
+    #[test]
+    fn check_links_keeps_an_internal_link_while_a_gear_coupling_joins_the_joints() {
+        let mut store = two_gears();
+        let internal = link("g1", "g2", kinds::INTERNAL);
+        store.links = vec![internal.clone()];
+        let ids = BTreeMap::from([("g1 Axis".to_string(), 5), ("g2 Axis".to_string(), 10)]);
+        for coupling in [(5, 10), (10, 5)] {
+            let joints = Joints { ids: ids.clone(), links: vec![(coupling.0, coupling.1, "gear".into())], ..Joints::default() };
+            assert!(store.check_links(&joints).is_empty(), "{coupling:?}");
+            assert_eq!(store.links, std::slice::from_ref(&internal));
+            assert!(store.untracked.is_empty(), "{:?}", store.untracked);
+        }
+        let joints = Joints { ids: ids.clone(), links: vec![(5, 10, "rack_pinion".into())], ..Joints::default() };
+        assert_eq!(store.check_links(&joints), [internal]);
+        assert!(store.links.is_empty());
     }
 
     #[test]

@@ -4,7 +4,8 @@
 
 use crate::build::assembly::component_frame_from;
 use crate::frame::{dot, Frame};
-use crate::mate::{cylinders_overlap, hub_height};
+use crate::bounds::shapes_overlap;
+use crate::mate::hub_height;
 use crate::store::{kinds, Store, Untracked};
 use gear_math::dims::cyl_dims;
 use gear_math::mesh::check_external;
@@ -80,7 +81,7 @@ fn overlap(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// with a parallel mate and the contact with a crossed mate at least 1 mm inside the teeth. A gear
 /// may not grow into another gear on its shaft (the gears naming its axis joint, whatever the
 /// links say; neighbours are not moved); a changed gap to the next gear up is warned. Any other
-/// gear the edited gear's bounding cylinder now overlaps, and did not before, is warned
+/// gear whose bounds the edited gear's now overlap ([`shapes_overlap`]), and did not before, is warned
 /// (`overlaps_gear`), as `mate` warns. Where a gear stands is read from `frames`: a linked gear or
 /// shaft neighbour missing there is refused, any other is not checked against.
 pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, Frame>) -> Result<Vec<Value>, SpecError> {
@@ -206,7 +207,7 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
             continue;
         }
         let Some(o) = frames.get(other) else { continue };
-        if cylinders_overlap(f, new, o, &record.spec) && !cylinders_overlap(f, old, o, &record.spec) {
+        if shapes_overlap(f, new, o, &record.spec) && !shapes_overlap(f, old, o, &record.spec) {
             warnings.push(json!({"code": "overlaps_gear", "message": format!("gear {id} now overlaps gear {other}")}));
         }
     }

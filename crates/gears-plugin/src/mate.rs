@@ -3,17 +3,19 @@
 //! gear's with SolidCraft's gear joint; a gear on the same shaft is locked to the picked gear by a
 //! rigid joint and turns on the picked gear's axis joint.
 
+use crate::bounds::shapes_overlap;
 use crate::build::assembly::{begin_component, component_frame_from, finish_locked, finish_partner, link_gears};
 use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
-use crate::entries::{dims_reply, unique_component_name, unknown_gear_id, unreadable_gear, warnings_reply, EntryError};
-use crate::frame::{cross, dot, reference_frame, rotation_in, Axis, Frame};
+use crate::entries::{reply_dims, unique_component_name, unknown_gear_id, unreadable_gear, warnings_reply, EntryError};
+use crate::frame::{cross, reference_frame, rotation_in, Axis, Frame};
 use crate::host::Host;
 use crate::mate_params::{parse_mate, MateParams, Relation, Side, Size};
 use crate::params::{to_params, Placement, Target};
 use crate::store::{kinds, read_joints, GearRecord, Joints, Link, Store};
 use gear_math::crossed::{check_crossed, crossed_partner};
-use gear_math::dims::{cyl_dims, ring_outer_radius};
+use gear_math::dims::cyl_dims;
+use gear_math::internal::{internal_geometry, internal_phase, pinion_for_ring, pinion_phase_in_ring, ring_partner, InternalPair};
 use gear_math::mesh::{mesh_partner, parallel_geometry, teeth_for_ratio};
 use gear_math::phase::external_phase;
 use gear_math::spec::{Form, GearSpec, GearType, Hand, Print, SpecError};
@@ -59,20 +61,26 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         return same_shaft(host, store, &list, &picked, &params, preview);
     }
     let spec = &picked.record.spec;
+    let ring_or_rack = matches!(spec.gear_type, GearType::Ring | GearType::Rack);
+    if params.relation == Relation::Crossed && ring_or_rack {
+        return Err(refuse("relation", "a ring gear or a rack meshes only on a parallel axis".into()));
+    }
 
     let teeth = match params.size {
         Size::Teeth(z) => z,
         Size::Ratio(r) => teeth_for_ratio(spec.teeth, r).map_err(EntryError::Invalid)?,
     };
-    let plan = match params.relation {
-        Relation::Crossed => plan_crossed(&picked, &params, teeth)?,
+    let plan = match (params.relation, &spec.gear_type, &params.gear_type) {
+        (Relation::Crossed, _, _) => plan_crossed(&picked, &params, teeth)?,
+        (_, GearType::Ring, _) => plan_pinion_in_ring(&picked, &params, teeth)?,
+        (_, _, Some(GearType::Ring)) => plan_ring(&picked, &params, teeth)?,
         _ => plan_meshes(&picked, &params, teeth)?,
     };
     let Planned { partner, placed, phase, relation, kind, numbers } = plan;
 
     let axis = picked.record.placement.axis;
     let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, Joining::Own, preview)?;
-    link_gears(host, &picked.record.joint, &record.joint, spec.teeth, partner.teeth, false)?;
+    link_gears(host, &picked.record.joint, &record.joint, spec.teeth, partner.teeth, kind == kinds::INTERNAL)?;
 
     let dims = cyl_dims(&partner);
     let notes = overlap_warnings(&store, &list, &id, &partner, &placed, &[picked.id.as_str()]);
@@ -86,7 +94,7 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         "link": {"a": link.a, "b": link.b, "kind": link.kind},
         "phase": phase.to_degrees(),
         "partner": to_params(&partner, &record.placement, None),
-        "dims": dims_reply(&dims),
+        "dims": reply_dims(&partner),
         "warnings": warnings_reply(&partner, &dims, notes),
     });
     for (key, value) in numbers {
@@ -186,6 +194,66 @@ fn plan_meshes(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plann
         ("contact_ratio", json!(pair.contact_ratio)),
     ];
     Ok(Planned { partner, placed, phase, relation: "meshes", kind: kinds::GEAR, numbers })
+}
+
+/// A refusal of a ring row put on a field the dialog shows: the backlash, which both gears of a
+/// ring pair take from the picked gear, on the field the gear was picked by (it is the picked
+/// gear that needs more); everything else as [`on_shown_field`] puts it.
+fn on_ring_field(e: SpecError, params: &MateParams, picked: &Picked) -> SpecError {
+    if e.field == "backlash" {
+        let reason = format!(
+            "gear {}'s backlash of {} mm is too small for a ring pair ({}): give gear {} more backlash with Edit Gear",
+            picked.id, picked.record.spec.print.backlash, e.reason, picked.id
+        );
+        return SpecError { field: target_field(&params.target), reason };
+    }
+    on_shown_field(e, params, &picked.id, &picked.record.spec)
+}
+
+/// A partner of an internal pair at `angle` (radians) from the picked gear's centre in its
+/// reference plane, its mid-plane in the picked gear's (both of `pair`), its face turned by
+/// `phase` in the same reference, with the reply's numbers.
+fn internal_planned(picked: &Picked, partner: GearSpec, pair: &InternalPair, angle: f64, phase: f64) -> Planned {
+    let (reference, current) = (&picked.reference, &picked.current);
+    let towards = in_plane(reference, angle);
+    let rise = (picked.record.spec.face_width - partner.face_width) / 2.0;
+    let origin = std::array::from_fn(|i| current.origin[i] + pair.centre_distance * towards[i] + rise * current.z[i]);
+    let x = in_plane(reference, phase);
+    let placed = Frame { origin, x, y: cross(current.z, x), z: current.z };
+    let numbers = vec![
+        ("centre_distance", json!(pair.centre_distance)),
+        ("ratio", json!(partner.teeth as f64 / picked.record.spec.teeth as f64)),
+        ("working_pressure_angle", json!(pair.working_pressure_angle.to_degrees())),
+        ("contact_ratio", json!(pair.contact_ratio)),
+    ];
+    Planned { partner, placed, phase, relation: "meshes", kind: kinds::INTERNAL, numbers }
+}
+
+/// Meshes with, a ring gear around the picked pinion: its centre at the position angle from the
+/// pinion's, its face turned by `internal_phase`.
+fn plan_ring(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
+    let spec = &picked.record.spec;
+    let shown = |e| EntryError::Invalid(on_ring_field(e, params, picked));
+    let ring = ring_partner(spec, &params.request(spec, teeth), params.ring_rim).map_err(shown)?;
+    let pair = internal_geometry(spec, &ring);
+    let angle = params.angle_deg.to_radians();
+    let phase = internal_phase(spec, &ring, picked.rotation, angle);
+    Ok(internal_planned(picked, ring, &pair, angle, phase))
+}
+
+/// Meshes with, a pinion inside the picked ring gear: its centre at the position angle from the
+/// ring's, its face turned by `pinion_phase_in_ring`.
+fn plan_pinion_in_ring(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
+    let ring = &picked.record.spec;
+    if params.gear_type == Some(GearType::Ring) {
+        return Err(refuse("type", "a ring gear meshes with a pinion inside it: choose its type or same".into()));
+    }
+    let shown = |e| EntryError::Invalid(on_ring_field(e, params, picked));
+    let pinion = pinion_for_ring(ring, &params.request(ring, teeth)).map_err(shown)?;
+    let pair = internal_geometry(&pinion, ring);
+    let angle = params.angle_deg.to_radians();
+    let phase = pinion_phase_in_ring(ring, &pinion, picked.rotation, angle);
+    Ok(internal_planned(picked, pinion, &pair, angle, phase))
 }
 
 /// Meshes with, on crossed axes: a helical partner whose axis is the picked axis turned by the
@@ -352,7 +420,7 @@ fn same_shaft(
         "link": {"a": link.a, "b": link.b, "kind": link.kind},
         "offset": offset,
         "partner": to_params(&partner, &record.placement, None),
-        "dims": dims_reply(&dims),
+        "dims": reply_dims(&partner),
         "warnings": warnings_reply(&partner, &dims, notes),
     });
     finish(host, store, id, record, link, reply)
@@ -448,60 +516,15 @@ pub(crate) fn build_partner(
     Ok((id, record))
 }
 
-/// Whether the bounding cylinders of gear `a` at `fa` and gear `b` at `fb` overlap: across the
-/// axis the tip circle, or for a ring the annulus from its tooth tips to its rim; along it from
-/// the lower face up to the top of the hub. Axes parallel (within 1e-9): the spans along the axis
-/// overlap and the shapes meet across it (closer than the two outer radii summed, and each
-/// reaching past the other's inner radius, less 1e-6). Other axes: the bounding spheres of the
-/// two cylinders (outer radius) overlap, which never misses an overlap of the cylinders.
-/// A rack is not a cylinder (its radii are infinite): until it has bounds of its own it is taken
-/// as overlapping nothing, so it raises no warning rather than one against every gear.
-/// (Stage 2b Task 7 replaces this with the bounds of every gear type.)
-pub(crate) fn cylinders_overlap(fa: &Frame, a: &GearSpec, fb: &Frame, b: &GearSpec) -> bool {
-    if a.gear_type == GearType::Rack || b.gear_type == GearType::Rack {
-        return false;
-    }
-    let ((ia, ra), (ib, rb)) = (radial_span(a), radial_span(b));
-    let (ha, hb) = (a.face_width + hub_height(a), b.face_width + hub_height(b));
-    let v: [f64; 3] = std::array::from_fn(|i| fb.origin[i] - fa.origin[i]);
-    let c = cross(fa.z, fb.z);
-    if dot(c, c).sqrt() > 1e-9 {
-        let mid = |f: &Frame, h: f64| -> [f64; 3] { std::array::from_fn(|i| f.origin[i] + h / 2.0 * f.z[i]) };
-        let (ma, mb) = (mid(fa, ha), mid(fb, hb));
-        let d: [f64; 3] = std::array::from_fn(|i| mb[i] - ma[i]);
-        let reach = |r: f64, h: f64| (r * r + h * h / 4.0).sqrt();
-        return dot(d, d).sqrt() < reach(ra, ha) + reach(rb, hb) - 1e-6;
-    }
-    let along = dot(v, fa.z);
-    // The other gear's span along this gear's axis: its axis may point either way.
-    let reach = hb * dot(fb.z, fa.z).signum();
-    let (low, high) = (along.min(along + reach), along.max(along + reach));
-    if high <= 0.0 || low >= ha {
-        return false;
-    }
-    let across: [f64; 3] = std::array::from_fn(|i| v[i] - along * fa.z[i]);
-    let d = dot(across, across).sqrt();
-    d < ra + rb - 1e-6 && d + ra > ib + 1e-6 && d + rb > ia + 1e-6
-}
-
-/// The inner and outer radius of a gear's bounding shape across its axis: 0 and the tip radius,
-/// or for a ring the circle of its tooth tips and its outside radius.
-fn radial_span(spec: &GearSpec) -> (f64, f64) {
-    match spec.gear_type {
-        GearType::Ring => (cyl_dims(spec).tip_r, ring_outer_radius(spec)),
-        _ => (0.0, cyl_dims(spec).tip_r),
-    }
-}
-
 /// An `overlaps_gear` warning for each readable gear, other than `new_id` and those in `skip`,
-/// that the new gear's bounding cylinder overlaps ([`cylinders_overlap`]). Where a gear stands is
+/// whose bounds the new gear's overlap ([`shapes_overlap`]). Where a gear stands is
 /// read from `list`; a gear whose placement cannot be read there is left out.
 pub(crate) fn overlap_warnings(store: &Store, list: &Value, new_id: &str, spec: &GearSpec, placed: &Frame, skip: &[&str]) -> Vec<Value> {
     store
         .gears
         .iter()
         .filter(|(id, _)| id.as_str() != new_id && !skip.contains(&id.as_str()))
-        .filter(|(id, record)| component_frame_from(list, id, record).is_ok_and(|other| cylinders_overlap(placed, spec, &other, &record.spec)))
+        .filter(|(id, record)| component_frame_from(list, id, record).is_ok_and(|other| shapes_overlap(placed, spec, &other, &record.spec)))
         .map(|(id, _)| json!({"code": "overlaps_gear", "message": format!("the new gear overlaps gear {id}")}))
         .collect()
 }
@@ -1123,14 +1146,14 @@ mod tests {
         let here = Frame::new([0.0; 3], Axis::Z);
         // 40 apart (< 44), above the face: only the hub reaches z 10..16
         let above = Frame::new([40.0, 0.0, 12.0], Axis::Z);
-        assert!(!cylinders_overlap(&here, &spec, &above, &spec));
-        assert!(cylinders_overlap(&here, &hub, &above, &spec));
+        assert!(!shapes_overlap(&here, &spec, &above, &spec));
+        assert!(shapes_overlap(&here, &hub, &above, &spec));
         // side by side, apart across the axis
-        assert!(!cylinders_overlap(&here, &spec, &Frame::new([44.5, 0.0, 0.0], Axis::Z), &spec));
+        assert!(!shapes_overlap(&here, &spec, &Frame::new([44.5, 0.0, 0.0], Axis::Z), &spec));
         // a crossed axis: bounding spheres (radius sqrt(22^2 + 5^2) = 22.56 each, centres at mid-width)
         let tilted = Frame::new([0.0; 3], Axis::X);
-        assert!(cylinders_overlap(&here, &spec, &tilted.moved([35.0, 0.0, 5.0]), &spec));
-        assert!(!cylinders_overlap(&here, &spec, &tilted.moved([41.0, 0.0, 5.0]), &spec));
+        assert!(shapes_overlap(&here, &spec, &tilted.moved([35.0, 0.0, 5.0]), &spec));
+        assert!(!shapes_overlap(&here, &spec, &tilted.moved([41.0, 0.0, 5.0]), &spec));
     }
 
     /// A ring's bound is the annulus from its tooth tips to its rim (z60 rim 5: 58 .. 67.5, 10
@@ -1143,21 +1166,21 @@ mod tests {
         let here = Frame::new([0.0; 3], Axis::Z);
         let at = |x: f64| Frame::new([x, 0.0, 0.0], Axis::Z);
         // in the hole: 35 + 22 = 57 < 58
-        assert!(!cylinders_overlap(&here, &ring, &at(35.0), &spur));
-        assert!(!cylinders_overlap(&at(35.0), &spur, &here, &ring));
+        assert!(!shapes_overlap(&here, &ring, &at(35.0), &spur));
+        assert!(!shapes_overlap(&at(35.0), &spur, &here, &ring));
         // into the teeth: 37 + 22 > 58
-        assert!(cylinders_overlap(&here, &ring, &at(37.0), &spur));
+        assert!(shapes_overlap(&here, &ring, &at(37.0), &spur));
         // across the rim, beyond the tip circle's reach (58 + 22 = 80 < 85 < 67.5 + 22)
-        assert!(cylinders_overlap(&here, &ring, &at(85.0), &spur));
-        assert!(cylinders_overlap(&at(85.0), &spur, &here, &ring));
-        assert!(!cylinders_overlap(&here, &ring, &at(90.0), &spur));
+        assert!(shapes_overlap(&here, &ring, &at(85.0), &spur));
+        assert!(shapes_overlap(&at(85.0), &spur, &here, &ring));
+        assert!(!shapes_overlap(&here, &ring, &at(90.0), &spur));
         // two rings side by side: 2 x 67.5 = 135
-        assert!(cylinders_overlap(&here, &ring, &at(134.0), &ring));
-        assert!(!cylinders_overlap(&here, &ring, &at(136.0), &ring));
+        assert!(shapes_overlap(&here, &ring, &at(134.0), &ring));
+        assert!(!shapes_overlap(&here, &ring, &at(136.0), &ring));
         // a crossed axis: bounding spheres of the outside radius (sqrt(67.5^2 + 5^2) = 67.685)
         let tilted = Frame::new([0.0; 3], Axis::X);
-        assert!(cylinders_overlap(&here, &ring, &tilted.moved([85.0, 0.0, 5.0]), &spur));
-        assert!(!cylinders_overlap(&here, &ring, &tilted.moved([91.0, 0.0, 5.0]), &spur));
+        assert!(shapes_overlap(&here, &ring, &tilted.moved([85.0, 0.0, 5.0]), &spur));
+        assert!(!shapes_overlap(&here, &ring, &tilted.moved([91.0, 0.0, 5.0]), &spur));
     }
 
     /// `mate` judges a ring in the design by its annulus: a partner over its rim is warned, one
@@ -1179,33 +1202,15 @@ mod tests {
         assert_eq!(reply["warnings"], json!([]));
     }
 
-    /// Until rings are mated (stage 2b Task 7), a picked ring is refused before any build for
-    /// every relation; nothing reaches a wheel-only calculation. On the same shaft it is refused
-    /// for good, on the pick field: a ring cannot be on a shaft.
-    #[test]
-    fn a_picked_ring_is_refused_before_building() {
-        let ring = json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5});
-        let cases = [
-            (json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20}), "type"),
-            (json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "type"),
-            (json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20, "face_width": 10}), "gear_id"),
-        ];
-        for (params, field) in cases {
-            let mut host = with_g1(ring.clone());
-            let e = invalid(execute(&mut host, "mate", &params));
-            assert_eq!(e.field, field, "{params}: {e:?}");
-            assert!(built_nothing(&host), "{params}");
-        }
-    }
-
     /// Until racks are mated (stage 2b Task 8), a picked rack is refused before any build for
-    /// every relation, as a picked ring is; on the same shaft for good, on the pick field.
+    /// every relation; on crossed axes (stage 2b Task 7) and on the same shaft for good, on the
+    /// relation and on the pick field.
     #[test]
     fn a_picked_rack_is_refused_before_building() {
         let rack = json!({"type": "rack", "form": "straight", "teeth": 10});
         let cases = [
             (json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20}), "type"),
-            (json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "type"),
+            (json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "relation"),
             (json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20, "face_width": 10}), "gear_id"),
         ];
         for (params, field) in cases {
@@ -1246,9 +1251,9 @@ mod tests {
         }
     }
 
-    /// A rack's radii are infinite; until Task 7 bounds it as a strip, a rack is not taken as
-    /// overlapping anything (rather than everything): a partner made far from a rack, or an
-    /// edit beside one, raises no `overlaps_gear` warning.
+    /// A rack's radii are infinite; it is bounded by its strip (stage 2b Task 7), so it is not
+    /// taken as overlapping everything: a partner made far from a rack, or an edit beside one,
+    /// raises no `overlaps_gear` warning.
     #[test]
     fn a_rack_raises_no_overlap_warning_until_it_is_bounded() {
         let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 10}));
@@ -1261,9 +1266,9 @@ mod tests {
         assert_eq!(reply["warnings"], json!([]));
         let rack = GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, ..GearSpec::default() };
         let f = Frame::new([0.0; 3], Axis::Z);
-        assert!(!cylinders_overlap(&f, &rack, &f.moved([500.0, 0.0, 0.0]), &GearSpec::default()));
-        assert!(!cylinders_overlap(&f.moved([500.0, 0.0, 0.0]), &GearSpec::default(), &f, &rack));
-        assert!(!cylinders_overlap(&f, &rack, &f.moved([0.0, 0.0, 500.0]), &rack));
+        assert!(!shapes_overlap(&f, &rack, &f.moved([500.0, 0.0, 0.0]), &GearSpec::default()));
+        assert!(!shapes_overlap(&f.moved([500.0, 0.0, 0.0]), &GearSpec::default(), &f, &rack));
+        assert!(!shapes_overlap(&f, &rack, &f.moved([0.0, 0.0, 500.0]), &rack));
     }
 
     #[test]
@@ -1342,6 +1347,188 @@ mod tests {
             assert_eq!(e.field, field, "{params}: {}", e.reason);
             assert!(e.reason.contains(reason), "{params}: {}", e.reason);
             assert!(find(&host, "component.create").is_empty() && find(&host, "storage.set").is_empty(), "{params}");
+        }
+    }
+
+
+    /// A ring partner of the default pinion (z20, 5 mm bore, root fillet): at a = 40 on +x, phase
+    /// 0, its rim circle 135 across (root radius 62.5 + rim 5), linked internally.
+    #[test]
+    fn ring_around_a_pinion() {
+        let mut host = with_g1(json!({}));
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "ring", "teeth": 60});
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        assert_eq!(find(&host, "component.create")[0]["name"], "Ring m2 z60 (g2)");
+        assert!(close(&profile(&host, "g2")["plane"]["origin"], &[40.0, 0.0, 0.0]), "{}", profile(&host, "g2"));
+        assert!(find(&host, "occurrence.move").is_empty(), "{:?}", find(&host, "occurrence.move"));
+        let circles = find(&host, "sketch.circle.center");
+        assert_eq!(circles.len(), 1, "{circles:?}");
+        assert!(near(&circles[0]["diameter"], 135.0), "{circles:?}");
+        assert_eq!(find(&host, "joint.gear"), [&json!({"a": "g1 Axis", "b": "g2 Axis", "ra": 20, "rb": 60, "internal": true})]);
+        assert!(near(&reply["centre_distance"], 40.0) && near(&reply["ratio"], 3.0) && near(&reply["phase"], 0.0), "{reply}");
+        assert!(near(&reply["working_pressure_angle"], 20.0), "{reply}");
+        assert!((reply["contact_ratio"].as_f64().unwrap() - 1.9497).abs() < 1e-4, "{reply}");
+        assert_eq!((&reply["relation"], &reply["link"]), (&json!("meshes"), &json!({"a": "g1", "b": "g2", "kind": "internal"})));
+        assert!(near(&reply["dims"]["outside_diameter"], 135.0), "{reply}");
+        assert_eq!((&reply["partner"]["type"], &reply["partner"]["form"], &reply["partner"]["ring_rim"]), (&json!("ring"), &json!("straight"), &json!(5.0)));
+        assert_eq!(reply["warnings"], json!([]));
+        let store = Store::load(&mut host).unwrap();
+        assert_eq!(store.links, [Link { a: "g1".into(), b: "g2".into(), kind: "internal".into() }]);
+        assert_eq!((store.gears["g2"].spec.gear_type.clone(), store.gears["g2"].joint.as_str()), (GearType::Ring, "g2 Axis"));
+        // the internal link holds while SolidCraft's gear coupling does
+        let joints = crate::store::read_joints(&mut host).unwrap();
+        assert!(store.clone().check_links(&joints).is_empty());
+    }
+
+    /// A ring takes no centre features, whatever `bore_type` says (Decision 12).
+    #[test]
+    fn a_ring_partner_has_no_centre_features() {
+        let mut host = with_g1(json!({"bore_type": "round", "bore_diameter": 5, "hub": true}));
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "ring", "teeth": 60, "bore_type": "same"});
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        let named = |name: &str| host.calls.iter().any(|(_, p)| p["name"] == name);
+        assert!(!named("g2 Bore") && !named("g2 Hub"), "{:?}", host.calls);
+        assert!(reply["partner"].get("bore_type").is_none(), "{reply}");
+        assert_eq!(Store::load(&mut host).unwrap().gears["g2"].spec.centre, GearSpec::default().centre);
+    }
+
+    /// A pinion for a picked ring: at a = 40 from the ring's centre, linked ring first; with the
+    /// ring turned 3 degrees and the pinion at 70 degrees its phase is 13 (gear-math's reference).
+    #[test]
+    fn pinion_in_a_picked_ring() {
+        let ring = json!({"type": "ring", "form": "straight", "teeth": 60});
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20});
+        let mut host = with_g1(ring.clone());
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        assert_eq!(find(&host, "component.create")[0]["name"], "Spur m2 z20 (g2)");
+        assert!(close(&profile(&host, "g2")["plane"]["origin"], &[40.0, 0.0, 0.0]), "{}", profile(&host, "g2"));
+        assert_eq!(find(&host, "joint.gear"), [&json!({"a": "g1 Axis", "b": "g2 Axis", "ra": 60, "rb": 20, "internal": true})]);
+        assert!(near(&reply["ratio"], 1.0 / 3.0) && near(&reply["centre_distance"], 40.0), "{reply}");
+        assert_eq!(reply["link"], json!({"a": "g1", "b": "g2", "kind": "internal"}));
+        assert_eq!((&reply["partner"]["type"], &reply["partner"]["teeth"]), (&json!("spur"), &json!(20)));
+        // the ring has no bore, so a pinion with `bore_type` same has none
+        assert_eq!(reply["partner"]["bore_type"], "none");
+
+        let mut host = with_g1(ring);
+        let (s, c) = 3f64.to_radians().sin_cos();
+        host.parts[0].transform = Some([[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+        let mut turned = params.clone();
+        turned["angle"] = json!(70);
+        let reply = execute(&mut host, "mate", &turned).unwrap();
+        assert!((reply["phase"].as_f64().unwrap() - 13.0).abs() < 1e-6, "{reply}");
+        let (s, c) = 70f64.to_radians().sin_cos();
+        assert!(close(&profile(&host, "g2")["plane"]["origin"], &[40.0 * c, 40.0 * s, 0.0]), "{}", profile(&host, "g2"));
+        let built = Frame::new([40.0 * c, 40.0 * s, 0.0], Axis::Z);
+        let expected = placement_matrix(&built, &built.turned(13f64.to_radians()));
+        assert!(close_to(&find(&host, "occurrence.move")[0]["to_matrix"], &expected, 1e-9), "{:?}", find(&host, "occurrence.move"));
+    }
+
+    /// Planets in a ring: a second pinion opposite the first overlaps nothing; one 30 degrees
+    /// from the first overlaps it (centres 20.7 apart, tip radii 22), and the picked ring is
+    /// never named.
+    #[test]
+    fn a_second_planet_warns_only_about_the_first() {
+        let mut host = with_g1(json!({"type": "ring", "form": "straight", "teeth": 60}));
+        let planet = |angle: f64| json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20, "angle": angle});
+        assert_eq!(execute(&mut host, "mate", &planet(0.0)).unwrap()["warnings"], json!([]));
+        assert_eq!(execute(&mut host, "mate", &planet(180.0)).unwrap()["warnings"], json!([]));
+        let reply = execute(&mut host, "mate", &planet(30.0)).unwrap();
+        assert_eq!(reply["gear"], "g4");
+        assert_eq!(reply["warnings"], json!([{"code": "overlaps_gear", "message": "the new gear overlaps gear g2"}]));
+    }
+
+    /// A ring mated to a gear on a shaft links the shaft's axis joint, and its mid-plane is that
+    /// gear's: g2 (m1.5 z30) above g1, its ring z50 at (50 - 30) 1.5 / 2 = 15 on +x at z 10.
+    #[test]
+    fn a_ring_on_a_stacked_gear_links_the_shared_axis() {
+        let mut host = with_g1(json!({}));
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "same_shaft", "type": "spur", "module": 1.5, "teeth": 30, "bore_type": "none"})).unwrap();
+        host.calls.clear();
+        let params = json!({"gear_id": "g2", "relation": "meshes", "size_by": "teeth", "type": "ring", "teeth": 50});
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        assert_eq!(find(&host, "joint.gear"), [&json!({"a": "g1 Axis", "b": "g3 Axis", "ra": 30, "rb": 50, "internal": true})]);
+        assert!(close(&profile(&host, "g3")["plane"]["origin"], &[15.0, 0.0, 10.0]), "{}", profile(&host, "g3"));
+        assert_eq!(reply["link"], json!({"a": "g2", "b": "g3", "kind": "internal"}));
+        let joints = crate::store::read_joints(&mut host).unwrap();
+        assert!(Store::load(&mut host).unwrap().check_links(&joints).is_empty());
+    }
+
+    /// The partner's mid-plane is the picked gear's whichever was picked (the helical phase is
+    /// worked out there): a 16 mm ring on a 10 mm pinion starts 3 mm below it, a 6 mm pinion in a
+    /// 10 mm ring 2 mm above it. The phase is the lower face's, so the wider ring's is less by
+    /// its twist over the 3 mm more below the mid-plane (3.266052 degrees per 10 mm).
+    #[test]
+    fn a_ring_pair_of_unequal_widths_aligns_mid_planes() {
+        let helical = json!({"type": "helical", "helix_angle": 20, "hand": "right", "bore_type": "none"});
+        let ring_of = |extra: Value| {
+            let mut p = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "ring", "teeth": 60});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p
+        };
+        let mut host = with_g1(helical.clone());
+        let even = execute(&mut host, "mate", &ring_of(json!({}))).unwrap();
+        let mut host = with_g1(helical);
+        let wide = execute(&mut host, "mate", &ring_of(json!({"own_face_width": true, "face_width": 16}))).unwrap();
+        assert!(near(&profile(&host, "g2")["plane"]["origin"][2], -3.0), "{}", profile(&host, "g2"));
+        let less = (even["phase"].as_f64().unwrap() - wide["phase"].as_f64().unwrap()).rem_euclid(6.0);
+        assert!((less - 3.0 * 0.3266052).abs() < 1e-6, "{less}: {wide} {even}");
+        assert_eq!((&wide["partner"]["face_width"], &wide["partner"]["hand"], &wide["partner"]["form"]), (&json!(16.0), &json!("right"), &json!("helical")));
+
+        let mut host = with_g1(json!({"type": "ring", "form": "helical", "helix_angle": 20, "hand": "right", "teeth": 60}));
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20, "own_face_width": true, "face_width": 6});
+        let reply = execute(&mut host, "mate", &params).unwrap();
+        assert!(near(&profile(&host, "g2")["plane"]["origin"][2], 2.0), "{}", profile(&host, "g2"));
+        assert_eq!((&reply["partner"]["type"], &reply["partner"]["hand"]), (&json!("helical"), &json!("right")));
+    }
+
+    /// Whether the mate dialog shows `field` for `params`: a field without a condition always,
+    /// one with a condition when it holds.
+    fn shown_in_mate(params: &Value, field: &str) -> bool {
+        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
+        let entry = manifest["runtime"]["entries"].as_array().unwrap().iter().find(|e| e["name"] == "mate").unwrap();
+        let props = entry["input_schema"]["properties"].as_object().unwrap();
+        let Some(schema) = props.get(field) else { return false };
+        schema.get("x-solidcraft-visible-when").is_none() || crate::params::tests::shown(props, params.as_object().unwrap()).iter().any(|k| k == field)
+    }
+
+    /// Every refusal of a ring row comes before anything is built and names a field the mate
+    /// dialog shows for those params, or the field the gear was picked by.
+    #[test]
+    fn ring_refusals_name_shown_fields() {
+        let spur = json!({});
+        let ring = json!({"type": "ring", "form": "straight", "teeth": 60});
+        let meshes = |extra: Value| {
+            let mut p = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth"});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p
+        };
+        let cases = [
+            (spur.clone(), meshes(json!({"type": "ring", "teeth": 28})), "teeth", "at least 29 teeth"),
+            (spur.clone(), meshes(json!({"type": "ring", "size_by": "ratio", "ratio": 1.4})), "ratio", "ratio 1.4 gives 28 teeth: the pinion and ring would interfere"),
+            (spur.clone(), meshes(json!({"type": "ring", "teeth": 9})), "teeth", "a ring gear needs 10 to 400 teeth"),
+            (spur.clone(), meshes(json!({"type": "ring", "teeth": 60, "ring_rim": 1})), "ring_rim", "rim thickness must be at least one module"),
+            (json!({"type": "double_helical"}), meshes(json!({"type": "ring", "teeth": 60})), "type", "a double helical gear has no ring partner"),
+            (spur.clone(), json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "type": "ring", "teeth": 60}), "relation", "only on a parallel axis"),
+            (ring.clone(), json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "relation", "only on a parallel axis"),
+            (ring.clone(), json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20}), "gear_id", "cannot carry a second gear on its axis"),
+            (ring.clone(), meshes(json!({"type": "ring", "teeth": 20})), "type", "a ring gear meshes with a pinion inside it: choose its type or same"),
+            (ring.clone(), meshes(json!({"type": "helical", "teeth": 20})), "type", "a straight ring gear meshes only with a spur pinion"),
+            (ring.clone(), meshes(json!({"teeth": 56})), "teeth", "the pinion and ring would interfere: this pinion needs a ring of at least 64 teeth"),
+            (ring.clone(), meshes(json!({"teeth": 60})), "teeth", "the ring needs more teeth than the pinion"),
+            (ring.clone(), meshes(json!({"size_by": "ratio", "ratio": 1})), "ratio", "ratio 1 gives 60 teeth: the ring needs more teeth than the pinion"),
+            // backlash 0 on the ring, copied to its pinion: the picked gear is what to change
+            (json!({"type": "ring", "form": "straight", "teeth": 60, "backlash": 0}), meshes(json!({"teeth": 20})), "gear_id", "gear g1's backlash"),
+            (json!({"backlash": 0}), meshes(json!({"type": "ring", "teeth": 60})), "gear_id", "gear g1's backlash"),
+            // module 20, 95 teeth, rim 20 (995 mm out); a 96-tooth pinion cannot go in it
+            (json!({"type": "ring", "form": "straight", "module": 20, "teeth": 95, "ring_rim": 20}), meshes(json!({"teeth": 96})), "teeth", "the ring needs more teeth than the pinion"),
+        ];
+        for (g1, params, field, reason) in cases {
+            let mut host = with_g1(g1.clone());
+            let e = invalid(execute(&mut host, "mate", &params));
+            assert_eq!(e.field, field, "{g1} {params}: {}", e.reason);
+            assert!(e.reason.contains(reason), "{g1} {params}: {}", e.reason);
+            assert!(built_nothing(&host), "{g1} {params}");
+            assert!(field == "gear_id" || shown_in_mate(&params, field), "{field} is not shown for {params}");
         }
     }
 }

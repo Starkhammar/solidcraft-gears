@@ -346,10 +346,14 @@ scripts outside the repository, and `plugin.run` of the built plugin).
   counter-clockwise going up: the twist over the width is 3.266 deg, so at the top the space is at
   +3.266 deg and the nearest tooth at +0.266 deg, where `High`'s ring lies at y > 0 (a left hand
   would put it at y < 0). This is the convention the internal phase rests on.
-- **Overlap warnings** (until stage 2b Task 7 gives every type its bounds): `cylinders_overlap`
-  takes a ring as the annulus from its tip circle to its outside radius (a gear in its hole does
-  not overlap it, one over its rim does), with bounding spheres of the outside radius on crossed
-  axes.
+- **Overlap warnings** (stage 2b Task 7, `bounds.rs`): every gear has bounds in its frame, a
+  shape across its axis and a height along it from its lower face: a wheel the disc of its tip
+  circle (face width + hub high), a ring the annulus from its tooth tips to its outside radius, a
+  rack the strip x 0..L, y (ha m − H)..ha m (its lower section; a helical rack's teeth lean along
+  x by its shear). `shapes_overlap` compares them on parallel axes (spans along the axis, then
+  the shapes in the plane: discs and annuli by their radii, a strip against a round shape by its
+  nearest point and farthest corner, two strips by separating axes) and by bounding spheres on
+  other axes. Two wheels are judged exactly as the earlier bounding cylinders were.
 - **Large rings: the flank fit** (stage 2b Task 3 found the failure, Task 4 the remedy). With the
   wheels' spline fit (`sketch.spline.fit_tolerance {tolerance: 0.001}`) a valid straight ring
   with rim 5 fails at these sizes: `solid.extrude failed: ... SMLib extrude: SMLib's check refuses
@@ -411,6 +415,83 @@ scripts outside the repository, and `plugin.run` of the built plugin).
   ends), a helical one 244 (the swept rim is 2 faces), a kept herringbone one 486 (2 x 242 + 2
   ends), which tells a herringbone ring from a single sweep of the same volume and area.
 
+### Mating rings and pinions (stage 2b Task 7)
+
+`mate` with `relation: "meshes"` makes a ring gear around a picked spur, helical or herringbone
+pinion (`type: "ring"`, its rim `ring_rim`, 5 mm by default), or a pinion inside a picked ring
+(`type` same or the ring's family). Placement, with the picked gear's stationary reference and
+its turn ψ (as the parallel relation): n = the position direction at `angle` θ; the partner's
+origin is the picked origin + a_w n + ((w_picked − w_partner)/2) z (mid-planes aligned: the
+helical phase is worked out there); its face is turned by `internal_phase(pinion, ring, ψ, θ)`
+(ring partner) or `pinion_phase_in_ring(ring, pinion, ψ, θ)` (pinion partner) about its axis,
+measured in the picked reference. `joint.gear {a: <picked axis joint>, b: <partner's>, ra:
+<picked teeth>, rb: <partner teeth>, internal: true}`: a pinion and its ring turn the same way.
+The link kind is `internal`; `check_links` keeps it while a gear coupling joins the two joints.
+The reply gives `centre_distance`, `ratio` (partner teeth / picked teeth), the working pressure
+angle, the contact ratio, `phase` (deg) and `dims` (a ring's with `outside_diameter`). A ring
+partner gets no centre features whatever `bore_type` says (the mate dialog hides the centre,
+body, oversize and fillet fields for type ring or rack); a pinion for a picked ring with
+`bore_type` same gets none (the ring has none).
+
+Refusals come before anything is built and name a shown field: the ring's tooth count on
+`teeth` (or `ratio` when sizing by ratio: "ratio 1.4 gives 28 teeth: ..."), `ring_rim`, `type`
+(a double helical pinion; a ring asked for a picked ring: "a ring gear meshes with a pinion
+inside it: choose its type or same"), `relation` (crossed axes with a ring or rack picked or
+asked for: "a ring gear or a rack meshes only on a parallel axis"); on the same shaft a picked
+ring is refused on the pick field (Racks, "Nothing on a ring's or a rack's axis") and type ring
+on `type`. The backlash, which both gears take from the picked one, is refused on `gear`/`gear_id`
+("gear g1's backlash of 0 mm is too small for a ring pair (...): give gear g1 more backlash with
+Edit Gear").
+
+**The work of the check, bounded** (stage 2b Task 7). The internal 2D check
+(`check_internal`) counts its work (outline points made, segments looked at and placed, pairs of
+segments compared; natively about 175 thousand a millisecond) and stops at `CHECK_WORK` (13
+million): such a pair is refused on `teeth` ("a 395-tooth pinion this close in size to a
+400-tooth ring takes longer to check than a plugin run may: use a ring with more teeth or a
+pinion with fewer"). A refusal's search for the smallest ring (one tooth at a time for 8 counts,
+then doubling and bisection) may spend `REFUSAL_WORK` (9 million) with the refusing check;
+past it the refusal says only "this ring is too small for this pinion: use a ring with more
+teeth". Measured through the plugin (`plugin test` of the case in a scratch copy of the package
+with a lower `fuel`):
+
+| Case | Work | Passes with fuel | Runs out at |
+|---|---|---|---|
+| `mate-pinion-too-close-to-check` (m1 z395 in z400 at 25 deg: needs 47 million; stops at the limit) | 13 million | 3.25e9 | 2.75e9 (limit 12 million) |
+| `mate-pinion-392-in-400` (accepted, the largest pinion at 20 deg) | 8.8 million | 3.5e9 | |
+| `mate-ring-300-gives-up-naming` (m1 z300 in z301, refused, the search gives up) | 9 million | 2.5e9 | |
+| `mate-ring-306-names-308` (z300 in z306, names 308) | 7.2 million | 2.0e9 (with the earlier count) | 1.5e9 (earlier count) |
+| `mate-ring-on-300` (z300 in z400, accepted) | 2.4 million | 5e8 | 2.5e8 |
+
+Accepted pairs of a few teeth' difference at several hundred teeth can need far more than the
+fuel (natively: m1 z395 in z400 at 25 deg 47 million, 259 ms; z398 in z400 at 25 deg, helix 20,
+addendum 0.5: 372 million, 1.9 s), which is why the check itself is bounded.
+
+**On real solids** (`just mesh-check`, scripts `gears/tests/mesh/ring*.json`; study of one picked
+pitch, 19 samples). Decision 14 (V-R7) says SolidCraft reports every ring pair `clear: false`
+with `volume_mm3: 0`; checked first, it is not always so: the `ring` pair (spur z20, dialog
+defaults, ring z50 at 30 deg, phase 3.6) is `clear: true` (3.96 s), while the module 5 pair
+(`ring-module-5`, spur m5 z20 without bore, ring z50 rim 10 at 30 deg, phase 3.6) is `clear:
+false` with one collision of `volume_mm3: 0.0`, depth 0.0552 mm, at steps 0-7 and 17-18 (40.5 s):
+touching contact, no shared volume, with the ring's looser flank fit at that module (0.0075 mm).
+`ring-half-pitch` (the `ring` pair with g2 turned 3.6 deg, half its pitch, and linked again)
+collides at all 19 samples, 306.45 mm³, depth 2.255 mm. So `mesh-check` passes a script whose
+results are all clear or complete with collisions of volume exactly 0, and a control only on a
+collision whose volume is not 0.
+
+`just mesh-check` (2026-11-29, the plugin of this task; dialog defaults unless stated):
+
+| Script | Pair | Centre distance | Phase (deg) | Result |
+|---|---|---|---|---|
+| `ring` | spur z20 + ring z50 at 30 deg | 30 | 3.6 | clear |
+| `ring-picked` | ring z60 driven to 3 deg + pinion z20 at 70 deg (study of `g1 Axis` 3 -> 9) | 40 | 13 | volume 0, depth 0.0896 |
+| `ring-helical` | helical R z18 Auto driven to 11 deg + ring R z45 | 28.7328 | 0.4 | volume 0, depth 0.0776 |
+| `ring-helical-wide` | helical R z20 (10 wide) driven to 4 deg + ring R z60 16 wide at 200 deg (mid-planes aligned) | 42.567111 | 1.686851 | volume 0, depth 0.0422 |
+| `ring-herringbone-kept` | herringbone z20 driven to 7 deg + herringbone ring z60, both kept | 42.567111 | 2.333333 | volume 0, depth 0.0766 |
+| `ring-shifted` | spur z12 Auto + ring z40 (standard distance 28) | 27.339115 | 0 | volume 0, depth 0.0141 |
+| `ring-module-5` | spur m5 z20 (no bore) + ring z50 rim 10 at 30 deg | 75 | 3.6 | volume 0, depth 0.0552 |
+| `control/ring-half-pitch` | `ring`, g2 turned 3.6 deg and linked again | | | 306.45 mm³, depth 2.255, all 19 samples |
+| `control/ring-wrong-hand` | helical R z20 + a left-hand ring z60 at 42.567111, turned 3.266052 deg (its mid-plane phase), linked | | | collides at all 19 samples, depth 1.891 mm, `volume_mm3: null` (not measured) |
+
 ## Racks (stage 2b)
 
 Verified for stage 2b Task 4 (`solidcraft-cli` 0.51.2, `run --results` of scratch scripts outside
@@ -467,9 +548,7 @@ the repository and `plugin.run` of the built plugin; V-R1 and V-R4 of the plan's
 - **Rebuild of a slid rack** (case `edit-rack-slid` on `rack-moved.sc`): `create {gear_id: "g1",
   type: "rack", teeth: 14}` rebuilds it where its slider put it (bbox x 7..94.964594), keeps
   `g1 Slide` and renames the component `Rack m2 z14`.
-- **Overlap warnings**: until stage 2b Task 7 bounds a rack as a strip, `cylinders_overlap` takes
-  a rack as overlapping nothing (its radii are infinite: as a cylinder it would overlap every
-  gear), so a rack neither raises nor receives `overlaps_gear` warnings.
+- **Overlap warnings**: a rack is bounded by its strip (Ring gears, "Overlap warnings").
 - **A solid the kernel refuses** (the extrude, sweep or mirror that makes any gear's solid) is
   reported as `gear <id>: SolidCraft could not build the solid of this ring gear (<z> teeth, module
   <m>, outside diameter <d> mm), so nothing was changed. If it is a large gear, a slightly

@@ -72,13 +72,13 @@ test-designs: build
     mkdir -p target/test-designs
     fill() { sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "gears/tests/make/$1.json" > "target/test-designs/$1.json"; }
     # --save keeps a .bak of a file it replaces, so each design is removed first
-    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc
+    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc
     fill one-spur && solidcraft-cli run target/test-designs/one-spur.json --quiet --save gears/tests/one-spur.sc
     fill turned-d-spur && solidcraft-cli run target/test-designs/turned-d-spur.json --quiet --save gears/tests/turned-d-spur.sc
     fill turned-double-helical && solidcraft-cli run target/test-designs/turned-double-helical.json --quiet --save gears/tests/turned-double-helical.sc
     fill x-turned-d-spur && solidcraft-cli run target/test-designs/x-turned-d-spur.json --quiet --save gears/tests/x-turned-d-spur.sc
     for d in deleted-spur renamed-body-spur same-named-spur; do fill $d && solidcraft-cli run target/test-designs/$d.json --in gears/tests/one-spur.sc --quiet --save gears/tests/$d.sc; done
-    for d in spur-base helical-base herringbone-base double-helical-base spur-300-base helical-z12-none ring-base rack-base rack-x-slid; do fill $d && solidcraft-cli run target/test-designs/$d.json --quiet --save gears/tests/$d.sc; done
+    for d in spur-base helical-base herringbone-base double-helical-base spur-300-base helical-z12-none ring-base rack-base rack-x-slid ring-400-base ring-400-pa25-base; do fill $d && solidcraft-cli run target/test-designs/$d.json --quiet --save gears/tests/$d.sc; done
     fill spur-pair && solidcraft-cli run target/test-designs/spur-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/spur-pair.sc
     fill spur-pair-lost-link && solidcraft-cli run target/test-designs/spur-pair-lost-link.json --in gears/tests/spur-pair.sc --quiet --save gears/tests/spur-pair-lost-link.sc
     fill shaft-pair && solidcraft-cli run target/test-designs/shaft-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/shaft-pair.sc
@@ -86,37 +86,47 @@ test-designs: build
     fill shaft-below-train && solidcraft-cli run target/test-designs/shaft-below-train.json --in gears/tests/spur-base.sc --quiet --save gears/tests/shaft-below-train.sc
     fill spur-z24 && solidcraft-cli run target/test-designs/spur-z24.json --in gears/tests/spur-base.sc --quiet --save gears/tests/spur-z24.sc
     fill rack-moved && solidcraft-cli run target/test-designs/rack-moved.json --in gears/tests/rack-base.sc --quiet --save gears/tests/rack-moved.sc
+    fill ring-pair && solidcraft-cli run target/test-designs/ring-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/ring-pair.sc
     fill train-deleted-shaft-gear && solidcraft-cli run target/test-designs/train-deleted-shaft-gear.json --in gears/tests/shaft-below-train.sc --quiet --save gears/tests/train-deleted-shaft-gear.sc
 
 # Run every mesh script in gears/tests/mesh/ (create, mate, then motion.interference over one tooth
-# pitch of the picked gear); each must report clear: true, and each control in
-# gears/tests/mesh/control/ must report a collision. `run --json-out` writes the step
-# results as a JSON array (an object with `results` under --timings), and a collision does not
-# fail the run, so `clear` is read from the file.
+# pitch of the picked gear) and every control in gears/tests/mesh/control/. Real solids judge a
+# pair by the exact shared volume (stage 2b, Decision 14): a script passes when every
+# motion.interference result is clear, or is complete (not truncated) with collisions that all
+# have a volume_mm3 of exactly 0 (a ring pair touches its pinion through the contact meshes of its
+# concave hole and is reported clear: false with volume 0). A control (a partner turned half a
+# pitch off, a wrong hand) passes only when some collision has a volume that is not 0: above 0,
+# or null (not measured). `run --json-out` writes the step results as a JSON array (an object
+# with `results` under --timings), and a collision does not fail the run, so the results are
+# read from the file.
 mesh-check: build
     #!/bin/sh
     gears="$PWD/gears"
     approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
     mkdir -p target/mesh
     failed=""
+    results='[(if type == "array" then .[] else .results[] end) | objects | select(has("clear"))]'
+    touching='((.truncated | not) and (.collisions | length > 0) and all(.collisions[]; (.volume_mm3 | type) == "number" and .volume_mm3 == 0))'
     for script in gears/tests/mesh/*.json; do
         name=$(basename "$script" .json)
         sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "$script" > "target/mesh/$name.json"
-        if solidcraft-cli run "target/mesh/$name.json" --results --json-out "target/mesh/$name.out" --quiet \
-            && jq -e '[(if type == "array" then .[] else .results[] end) | objects | select(has("clear"))] | length > 0 and all(.clear)' "target/mesh/$name.out" > /dev/null; then
+        if ! solidcraft-cli run "target/mesh/$name.json" --results --json-out "target/mesh/$name.out" --quiet; then
+            echo "$name: RUN FAILED (target/mesh/$name.out)"
+            failed="$failed $name"
+        elif jq -e "$results | length > 0 and all(.clear)" "target/mesh/$name.out" > /dev/null; then
             echo "$name: clear"
+        elif jq -e "$results | length > 0 and all(.clear or $touching)" "target/mesh/$name.out" > /dev/null; then
+            echo "$name: touching only, shared volume 0"
         else
-            echo "$name: NOT CLEAR (target/mesh/$name.out)"
+            echo "$name: COLLIDES (target/mesh/$name.out)"
             failed="$failed $name"
         fi
     done
-    # Controls (gears/tests/mesh/control/): a partner turned half a pitch off must collide, so the
-    # check is seen to tell a wrong phase apart.
     for script in gears/tests/mesh/control/*.json; do
         name=control-$(basename "$script" .json)
         sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "$script" > "target/mesh/$name.json"
         if solidcraft-cli run "target/mesh/$name.json" --results --json-out "target/mesh/$name.out" --quiet \
-            && jq -e '[(if type == "array" then .[] else .results[] end) | objects | select(has("clear"))] | length > 0 and any(.clear | not)' "target/mesh/$name.out" > /dev/null; then
+            && jq -e "$results | length > 0 and any(.collisions // [] | any(.[]; .volume_mm3 != 0))" "target/mesh/$name.out" > /dev/null; then
             echo "$name: collides, as it must"
         else
             echo "$name: DID NOT COLLIDE (target/mesh/$name.out)"

@@ -1,0 +1,23 @@
+{
+  "description": "ring-400-pa25-base.sc (g1: straight ring m1 z400 at 25 degrees, rim 5). A 395-tooth pinion (root fillet, no bore) needs about 47 million of the 2D check's work (nearly all its teeth come near the ring's: 259 ms natively), more than gear_math::internal::CHECK_WORK (13 million): it is refused as too long to check, before anything is built, instead of running out of fuel. The heaviest run of mate's checks, since it spends the whole CHECK_WORK: it passes with 3.25e9 fuel (and runs out at 2.75e9 with a limit of 12 million), well within the plugin's 5e9.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "same",
+    "teeth": 395,
+    "bore_type": "none",
+    "root_fillet": true
+  },
+  "design": "ring-400-pa25-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "takes longer to check than a plugin run may"
+  }
+}

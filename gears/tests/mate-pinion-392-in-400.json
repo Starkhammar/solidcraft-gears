@@ -1,0 +1,52 @@
+{
+  "description": "ring-400-base.sc (g1: straight ring m1 z400, rim 5). The largest pinion that fits it at 20 degrees, 392 teeth (Appendix B: z393 and z395 do not), with the root fillet, no bore: at (400 - 392) / 2 = 4 on +x. The heaviest check of a pair at the dialog's angles that is accepted (gear_math::internal: 8.8 million of the 2D check's work, of its CHECK_WORK of 13 million; about 51 ms natively; it passes with 3.5e9 fuel): it must run within the fuel. Volumes are not asserted (the pinion's outline area is not in the reference numbers); its centre of mass is its axis at mid-face.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "same",
+    "teeth": 392,
+    "bore_type": "none",
+    "root_fillet": true
+  },
+  "design": "ring-400-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Spur m1 z392 (g2)",
+        "relation": "meshes",
+        "centre_distance": 4,
+        "ratio": 0.98,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "internal"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            4,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

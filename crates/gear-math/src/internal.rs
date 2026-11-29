@@ -4,7 +4,7 @@
 
 use crate::dims::{cyl_dims, inv, ring_outer_radius, undercut_free_shift};
 use crate::mesh::{frozen_auto_shift, inv_inverse, PartnerRequest};
-use crate::mesh_check::{internal_interferes, MESH_SAMPLES};
+use crate::mesh_check::{internal_interferes_within, Work, MESH_SAMPLES};
 use crate::phase::{mid_twist, wrap_to_pitch};
 use crate::spec::{Form, GearSpec, GearType, Hand, Print, ShiftMode, SpecError, MAX_TIP_DIAMETER};
 use std::f64::consts::PI;
@@ -139,11 +139,42 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
         }
     }
     let pair = internal_geometry(pinion, ring);
-    match fit_failure(pinion, ring, &pair) {
-        None => Ok(pair),
-        Some(misfit) => Err(fit_refusal(pinion, ring, misfit)),
+    // What the check spent counts against the search for a remedy when it refuses.
+    let work = Work::limited(CHECK_WORK);
+    match fit_failure(pinion, ring, &pair, &work) {
+        Ok(None) => Ok(pair),
+        Ok(Some(misfit)) => Err(fit_refusal(pinion, ring, misfit, work.spent())),
+        Err(GaveUp) => refuse(
+            "teeth",
+            format!(
+                "a {}-tooth pinion this close in size to a {}-tooth ring takes longer to check than a plugin run may: \
+                 use a ring with more teeth or a pinion with fewer",
+                pinion.teeth, ring.teeth
+            ),
+        ),
     }
 }
+
+/// The most work ([`Work`]) the check of an internal pair may spend. A pair whose check needs
+/// more is refused as too long to check: the plugin's fuel (5e9) covers about 20 million (stage
+/// 2b Task 7, measured through the plugin: a run that spends 12 million needs 2.75e9 to 3e9
+/// fuel, one that spends this limit passes with 3.25e9; natively about 175 thousand a
+/// millisecond). Nearly every pair needs far less (z20 in z60
+/// 0.3 million, m1 z300 in z400 2.4 million, m1 z392 in z400 8.8 million); a pinion only a few
+/// teeth smaller than a ring of several hundred, whose teeth then nearly all come near the
+/// ring's, can need far more (m1 z395 in z400 at 25 degrees: 47 million; z398 in z400 at 25
+/// degrees with a 20 degree helix and short teeth: 372 million, about 2 s natively).
+pub const CHECK_WORK: u64 = 13_000_000;
+
+/// The most work a refusal of an internal pair may spend, its own check included, before it
+/// gives up naming the smallest ring and only says the ring is too small (the search checks one
+/// ring after another: m1 z300 in z304 spends 7.8 million in all and names 308; z300 in z301
+/// would need 9.5 million).
+pub const REFUSAL_WORK: u64 = 9_000_000;
+
+/// A search that passed its work limit before it was done.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GaveUp;
 
 /// Why a pinion does not fit inside a ring.
 enum Misfit {
@@ -169,7 +200,12 @@ fn least_ring_backlash(module: f64) -> f64 {
 /// than the least backlash whose outlines touch but would fit with it is refused on `backlash`,
 /// without a search; otherwise the ring is named for at least that backlash. An undercut pinion
 /// is told first to use automatic profile shift, the ring being the other remedy.
-fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit) -> SpecError {
+///
+/// The search for that ring may spend [`REFUSAL_WORK`] less `spent` (the check that refused);
+/// past it the refusal says only that the ring is too small (no input may run the plugin out of
+/// fuel: a large near-equal pinion and ring cost the most).
+fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit, spent: u64) -> SpecError {
+    let work = Work::limited(REFUSAL_WORK.saturating_sub(spent));
     let least = least_ring_backlash(ring.module);
     let short = pinion.print.backlash < least || ring.print.backlash < least;
     let raise = |s: &GearSpec| {
@@ -179,17 +215,19 @@ fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit) -> SpecError 
     };
     let (pinion_b, ring_b) = (raise(pinion), raise(ring));
     let backlash_too = if short { format!(" and a backlash of at least {least:.3} mm") } else { String::new() };
-    let smallest = || smallest_ring(&pinion_b, &ring_b);
+    let smallest = || smallest_ring_within(&pinion_b, &ring_b, &work);
+    let larger = format!("this ring is too small for this pinion: use a ring with more teeth{backlash_too}");
     let (why, remedy) = match misfit {
         Misfit::Rule(why) => {
             let remedy = match smallest() {
-                Some(n) => format!("this pinion needs a ring of at least {n} teeth{backlash_too}"),
-                None => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
+                Ok(Some(n)) => format!("this pinion needs a ring of at least {n} teeth{backlash_too}"),
+                Ok(None) => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
+                Err(GaveUp) => larger,
             };
             (why, remedy)
         }
         Misfit::Interferes => {
-            if short && fits(&pinion_b, &ring_b) {
+            if short && fits_within(&pinion_b, &ring_b, &work) == Ok(true) {
                 return SpecError {
                     field: "backlash",
                     reason: format!(
@@ -202,13 +240,18 @@ fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit) -> SpecError 
             let d1 = cyl_dims(pinion);
             let undercut = d1.x < undercut_free_shift(pinion.addendum, pinion.teeth, d1.alpha_t, pinion.helix_rad()) - 1e-9;
             let remedy = match (undercut, smallest()) {
-                (true, Some(n)) => format!(
+                (true, Ok(Some(n))) => format!(
                     "the pinion has too little profile shift and is undercut; use automatic profile shift on it, \
                      or a ring of at least {n} teeth{backlash_too}"
                 ),
-                (true, None) => "the pinion has too little profile shift and is undercut; use automatic profile shift on it".into(),
-                (false, Some(n)) => format!("this pinion needs a ring of at least {n} teeth{backlash_too}"),
-                (false, None) => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
+                (true, Ok(None)) => "the pinion has too little profile shift and is undercut; use automatic profile shift on it".into(),
+                (true, Err(GaveUp)) => format!(
+                    "the pinion has too little profile shift and is undercut; use automatic profile shift on it, \
+                     or a ring with more teeth{backlash_too}"
+                ),
+                (false, Ok(Some(n))) => format!("this pinion needs a ring of at least {n} teeth{backlash_too}"),
+                (false, Ok(None)) => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
+                (false, Err(GaveUp)) => larger,
             };
             ("the pinion and ring would interfere".to_string(), remedy)
         }
@@ -221,8 +264,10 @@ fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit) -> SpecError 
 /// pinion goes in along its axis.
 // `!(total >= 1.0)` is meant: it also refuses NaN.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-fn fit_failure(pinion: &GearSpec, ring: &GearSpec, pair: &InternalPair) -> Option<Misfit> {
-    let rule = |why: String| Some(Misfit::Rule(why));
+///
+/// The 2D check counts its work into `work` and gives up when it passes its limit.
+fn fit_failure(pinion: &GearSpec, ring: &GearSpec, pair: &InternalPair, work: &Work) -> Result<Option<Misfit>, GaveUp> {
+    let rule = |why: String| Ok(Some(Misfit::Rule(why)));
     if ring.teeth <= pinion.teeth {
         return rule("the ring needs more teeth than the pinion".into());
     }
@@ -241,55 +286,77 @@ fn fit_failure(pinion: &GearSpec, ring: &GearSpec, pair: &InternalPair) -> Optio
     }
     // The closed-form interference conditions are replaced by the outlines actually built.
     let ring_rotation = internal_phase(pinion, ring, 0.0, 0.0);
-    if internal_interferes(pinion, ring, pair.centre_distance, 0.0, ring_rotation, 0.0, MESH_SAMPLES) {
-        return Some(Misfit::Interferes);
+    match internal_interferes_within(pinion, ring, pair.centre_distance, 0.0, ring_rotation, 0.0, MESH_SAMPLES, work) {
+        Some(true) => Ok(Some(Misfit::Interferes)),
+        Some(false) => Ok(None),
+        None => Err(GaveUp),
     }
-    None
 }
 
 /// Whether `pinion` fits inside `ring`: the ring is valid and the fit rules pass.
+#[cfg(test)]
 fn fits(pinion: &GearSpec, ring: &GearSpec) -> bool {
-    ring.validate().is_ok() && fit_failure(pinion, ring, &internal_geometry(pinion, ring)).is_none()
+    fits_within(pinion, ring, &Work::unlimited()) == Ok(true)
+}
+
+/// [`fits`], its work counted into `work`.
+fn fits_within(pinion: &GearSpec, ring: &GearSpec, work: &Work) -> Result<bool, GaveUp> {
+    if ring.validate().is_err() {
+        return Ok(false);
+    }
+    Ok(fit_failure(pinion, ring, &internal_geometry(pinion, ring), work)?.is_none())
 }
 
 /// The least tooth count above both `ring`'s and `pinion`'s, up to 400, with which `ring` (only
 /// its teeth changed) fits `pinion`; None when there is none.
 ///
 /// The fit is monotone in the ring's teeth (Appendix B's sweep), so the count is found by
-/// bisection, after steps that double from the given count: the answer is usually a few teeth
-/// above it, and a ring that does not fit is refused at its first colliding sample while one that
-/// fits takes every sample. The size rule is the one rule that refuses the larger rings, so the
-/// search ends at the largest ring that is not over 2000 mm across: with module 5 a ring of 400
-/// teeth is too large, and smaller ones fit.
+/// bisection, after steps that grow from the given count: one tooth at a time for the first
+/// [`ONE_BY_ONE`] counts, then doubling. The answer is usually a few teeth above the given count,
+/// and a ring that does not fit is usually refused at its first colliding sample while one that
+/// fits takes every sample: stepping one by one meets the first ring that fits as the only one
+/// checked in full. The size rule is the one rule that refuses the larger rings, so the search
+/// ends at the largest ring that is not over 2000 mm across: with module 5 a ring of 400 teeth is
+/// too large, and smaller ones fit.
 pub fn smallest_ring(pinion: &GearSpec, ring: &GearSpec) -> Option<u32> {
+    smallest_ring_within(pinion, ring, &Work::unlimited()).unwrap_or(None)
+}
+
+/// The counts above the given one that [`smallest_ring`] tries one by one before doubling.
+const ONE_BY_ONE: u32 = 8;
+
+/// [`smallest_ring`], its work counted into `work`: gives up when it passes the limit.
+fn smallest_ring_within(pinion: &GearSpec, ring: &GearSpec, work: &Work) -> Result<Option<u32>, GaveUp> {
     let with = |teeth: u32| GearSpec { teeth, ..ring.clone() };
-    let fits_with = |teeth: u32| fits(pinion, &with(teeth));
+    let fits_with = |teeth: u32| fits_within(pinion, &with(teeth), work);
     // Counts up to `lo` are not candidates (or do not fit).
     let mut lo = ring.teeth.max(pinion.teeth);
-    let last = largest_not_too_large(ring, lo)?;
-    // The first doubling step that fits, or `last`.
-    let mut step = 1;
+    let Some(last) = largest_not_too_large(ring, lo) else { return Ok(None) };
+    // The first step that fits, or `last`.
+    let (start, mut step) = (lo, 1);
     let mut hi = loop {
         let candidate = (lo + step).min(last);
-        if fits_with(candidate) {
+        if fits_with(candidate)? {
             break candidate;
         }
         if candidate == last {
-            return None;
+            return Ok(None);
         }
         lo = candidate;
-        step *= 2;
+        if lo - start >= ONE_BY_ONE {
+            step *= 2;
+        }
     };
     // lo does not fit, hi fits.
     while hi - lo > 1 {
         let mid = lo + (hi - lo) / 2;
-        if fits_with(mid) {
+        if fits_with(mid)? {
             hi = mid;
         } else {
             lo = mid;
         }
     }
-    Some(hi)
+    Ok(Some(hi))
 }
 
 /// The largest tooth count in (`lo`, 400] whose ring (`ring` with only its teeth changed) is not
@@ -833,5 +900,107 @@ mod tests {
         assert_eq!(pinion.print.tooth_chamfer, 0.0);
         let left = GearSpec { hand: Hand::Left, ..helical_ring };
         assert_eq!(pinion_for_ring(&left, &request(20)).unwrap().hand, Hand::Left);
+    }
+
+    /// The verdict that accepts or refuses a marginal pair is the verdict of the check at the
+    /// place and turn `mate` puts it, with either gear picked: the refinement about small gaps
+    /// finds the same collisions (or none) whatever the position angle and rotations (Task 5's
+    /// review; its marginal pairs: least gaps of a few microns, or collisions shorter than a
+    /// regular sample step).
+    #[test]
+    fn a_marginal_pair_gets_one_verdict_wherever_it_is_placed() {
+        use crate::mesh_check::internal_interferes;
+        let pairs = [
+            at_angle(spur(25, ShiftMode::None, true), 20.0, 33),
+            at_angle(helical(18, Hand::Right, ShiftMode::None, true), 20.0, 25),
+            at_angle(spur(30, ShiftMode::Auto, true), 14.5, 53),
+            (spur(20, ShiftMode::None, true), straight_ring(29)),
+            (spur(12, ShiftMode::Auto, true), straight_ring(30)),
+            (spur(17, ShiftMode::Auto, true), straight_ring(32)),
+        ];
+        let r = |d: f64| d.to_radians();
+        for (pinion, ring) in &pairs {
+            let accepted = check_internal(pinion, ring).is_ok();
+            let a = internal_geometry(pinion, ring).centre_distance;
+            for (psi, theta) in [(0.0, 0.0), (11.0, 37.0), (-7.5, 200.0), (3.3, 123.4), (90.0, 290.0)] {
+                let what = format!("z{} {:?} in z{} at psi {psi} theta {theta}", pinion.teeth, pinion.shift, ring.teeth);
+                // the pinion picked
+                let phi = internal_phase(pinion, ring, r(psi), r(theta));
+                assert_eq!(internal_interferes(pinion, ring, a, r(psi), phi, r(theta), MESH_SAMPLES), !accepted, "pinion picked, {what}");
+                // the ring picked: the pinion at theta from the ring's centre
+                let phi = pinion_phase_in_ring(ring, pinion, r(psi), r(theta));
+                assert_eq!(internal_interferes(pinion, ring, a, phi, r(psi), r(theta) + PI, MESH_SAMPLES), !accepted, "ring picked, {what}");
+            }
+        }
+    }
+
+    /// A refusal's search for the smallest ring is bounded: past [`REFUSAL_WORK`] (less what the
+    /// refusing check spent) it gives up and the refusal says only that the ring is too small, so
+    /// no pair can run the plugin out of fuel. A search with the work left finds the ring.
+    #[test]
+    fn a_refusal_stops_searching_past_its_work() {
+        let (p300, r301) = (module_1(spur(300, ShiftMode::None, true)), module_1(straight_ring(301)));
+        let work = Work::limited(5_000_000);
+        assert_eq!(smallest_ring_within(&p300, &r301, &work), Err(GaveUp));
+        // it stops within one check's outlines and one sample past the limit
+        assert!(work.spent() > 5_000_000 && work.spent() < 5_100_000, "{}", work.spent());
+        // z300 in z301 gives up: its own check (0.76 million) and the search pass the limit
+        let e = check_internal(&p300, &r301).unwrap_err();
+        assert_eq!(e.reason, "the pinion and ring would interfere: this ring is too small for this pinion: use a ring with more teeth");
+        assert_eq!(smallest_ring(&p300, &r301), Some(308));
+        assert_eq!(
+            fit_refusal(&p300, &r301, Misfit::Interferes, REFUSAL_WORK).reason,
+            "the pinion and ring would interfere: this ring is too small for this pinion: use a ring with more teeth"
+        );
+        assert_eq!(
+            fit_refusal(&p300, &r301, Misfit::Rule("the ring needs more teeth than the pinion".into()), REFUSAL_WORK).reason,
+            "the ring needs more teeth than the pinion: this ring is too small for this pinion: use a ring with more teeth"
+        );
+        let z12 = spur(12, ShiftMode::None, true);
+        assert_eq!(
+            fit_refusal(&z12, &straight_ring(30), Misfit::Interferes, REFUSAL_WORK).reason,
+            "the pinion and ring would interfere: the pinion has too little profile shift and is undercut; \
+             use automatic profile shift on it, or a ring with more teeth"
+        );
+        // with backlash too small, the backlash is still named
+        let (p, r) = (with_backlash(&spur(20, ShiftMode::None, true), 0.0), with_backlash(&straight_ring(28), 0.0));
+        assert_eq!(
+            fit_refusal(&p, &r, Misfit::Interferes, REFUSAL_WORK).reason,
+            "the pinion and ring would interfere: this ring is too small for this pinion: use a ring with more teeth \
+             and a backlash of at least 0.012 mm"
+        );
+        // The heaviest refusal the plugin pins (z300 in z304) names its ring within the work:
+        // its check and the search, which meets 308 as the one ring it checks in full.
+        let e = check_internal(&p300, &module_1(straight_ring(304))).unwrap_err();
+        assert_eq!(e.reason, "the pinion and ring would interfere: this pinion needs a ring of at least 308 teeth");
+        // And the largest pair accepted (392 in 400) costs less than a refusal may.
+        let (p392, r400) = (module_1(spur(392, ShiftMode::None, true)), module_1(straight_ring(400)));
+        let work = Work::unlimited();
+        assert_eq!(fit_failure(&p392, &r400, &internal_geometry(&p392, &r400), &work).map(|m| m.is_none()), Ok(true));
+        assert!(work.spent() < CHECK_WORK, "{}", work.spent());
+    }
+
+    /// A pair whose check needs more than [`CHECK_WORK`] is refused as too long to check, from
+    /// either end, rather than running the plugin out of fuel (m1 z395 in z400 at 25 degrees
+    /// needs 47 million); one just smaller is checked and accepted (z394: 11.9 million).
+    #[test]
+    fn a_pair_too_long_to_check_is_refused() {
+        let at_25 = |s: GearSpec| GearSpec { pressure_angle_deg: 25.0, ..module_1(s) };
+        let r400 = at_25(straight_ring(400));
+        let e = check_internal(&at_25(spur(395, ShiftMode::None, true)), &r400).unwrap_err();
+        assert_eq!(
+            (e.field, e.reason.as_str()),
+            (
+                "teeth",
+                "a 395-tooth pinion this close in size to a 400-tooth ring takes longer to check than a plugin run may: \
+                 use a ring with more teeth or a pinion with fewer"
+            )
+        );
+        assert_eq!(pinion_for_ring(&r400, &PartnerRequest { root_fillet: true, ..request(395) }).unwrap_err(), e);
+        let z394 = at_25(spur(394, ShiftMode::None, true));
+        assert!(check_internal(&z394, &r400).is_ok());
+        let work = Work::unlimited();
+        assert_eq!(fit_failure(&z394, &r400, &internal_geometry(&z394, &r400), &work).map(|m| m.is_none()), Ok(true));
+        assert!(work.spent() < CHECK_WORK, "{}", work.spent());
     }
 }

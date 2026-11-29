@@ -1,0 +1,21 @@
+{
+  "description": "spur-300-base.sc: a 306-tooth ring around the 300-tooth pinion (m1, fillet) is refused; the search checks 307 (refused early) and 308 (in full; 7.2 million work in all) and names 308 (the refusal Task 5's review measured at 107 ms with the older search, which doubled its steps and checked three fitting rings in full).",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 306
+  },
+  "design": "spur-300-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "at least 308 teeth"
+  }
+}

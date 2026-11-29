@@ -1,0 +1,51 @@
+{
+  "description": "ring-400-pa25-base.sc: a 394-tooth pinion at 25 degrees fits the 400-tooth ring and is accepted after a 2D check of 11.9 million work (of gear_math::internal::CHECK_WORK's 13 million): at (400 - 394) / 2 = 3 on +x, root fillet, no bore. The component name does not carry the pressure angle.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "same",
+    "teeth": 394,
+    "bore_type": "none",
+    "root_fillet": true
+  },
+  "design": "ring-400-pa25-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Spur m1 z394 (g2)",
+        "relation": "meshes",
+        "centre_distance": 3,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "internal"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            3,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "description": "spur-base.sc: sized by ratio, 1.4 x 20 = 28 ring teeth, refused on the ratio field (the dialog hides teeth then), saying which tooth count the ratio gave and why: the pinion and ring would interfere.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "ratio",
+    "type": "ring",
+    "ratio": 1.4
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "ratio 1.4 gives 28 teeth: the pinion and ring would interfere"
+  }
+}
