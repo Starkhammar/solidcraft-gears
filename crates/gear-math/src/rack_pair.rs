@@ -1,0 +1,649 @@
+//! A pinion meshing with a rack: the pair's geometry, its checks, the partner of either member
+//! and the phase that puts a rack tooth space under a pinion tooth. The pinion is gear 1; a rack
+//! has no profile shift. Lengths in mm, angles in radians.
+//!
+//! In the pinion's frame, n is the direction from the pinion's centre to the rack and d = axis x n
+//! the way the pitch point moves when the pinion turns positively; the rack lies with its x along
+//! d and its teeth (its +y) towards the pinion, its reference line `pitch_line_distance` from the
+//! pinion's centre.
+
+use crate::dims::{cyl_dims, undercut_free_shift};
+use crate::mesh::{frozen_auto_shift, PartnerRequest};
+use crate::mesh_check::{rack_interferes, MESH_SAMPLES};
+use crate::phase::{mid_twist, wrap_to_pitch};
+use crate::rack::{rack_pitch, rack_shear, rack_space_x};
+use crate::spec::{Form, GearSpec, GearType, Hand, Print, ShiftMode, SpecError};
+use std::f64::consts::PI;
+
+/// The geometry of a pinion meshing with a rack.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RackPair {
+    /// From the pinion's centre to the rack's reference line, r1 + x1 m_n, mm.
+    pub pitch_line_distance: f64,
+    /// How far the rack moves for one turn of the pinion, 2 pi r1, mm.
+    pub travel_per_turn: f64,
+    /// The rack's pitch, pi m_t, mm: its travel per pinion tooth.
+    pub pitch: f64,
+    /// The transverse contact ratio.
+    pub contact_ratio: f64,
+    /// The overlap ratio; 0 for a straight pair.
+    pub overlap_ratio: f64,
+}
+
+/// The most teeth a rack has.
+const MOST_RACK_TEETH: u32 = 200;
+
+/// The fewest teeth a rack has.
+const FEWEST_RACK_TEETH: u32 = 4;
+
+/// Values closer than this count as the same.
+const SAME: f64 = 1e-12;
+
+/// The pair's geometry, without checking that the two can mesh (both share m_t and alpha_t). The
+/// rack's tip line, its addendum above its reference line, ends the path of contact on its side.
+pub fn rack_geometry(pinion: &GearSpec, rack: &GearSpec) -> RackPair {
+    let d1 = cyl_dims(pinion);
+    let (r1, alpha_t) = (d1.pitch_r, d1.alpha_t);
+    let pitch = PI * d1.m_t;
+    let path = (d1.tip_r * d1.tip_r - d1.base_r * d1.base_r).sqrt() - r1 * alpha_t.sin()
+        + (rack.addendum - d1.x) * d1.m_n / alpha_t.sin();
+    let row = d1.row_width.min(cyl_dims(rack).row_width);
+    RackPair {
+        pitch_line_distance: r1 + d1.x * d1.m_n,
+        travel_per_turn: 2.0 * PI * r1,
+        pitch,
+        contact_ratio: path / (pitch * alpha_t.cos()),
+        overlap_ratio: row * pinion.helix_rad().sin() / (PI * d1.m_n),
+    }
+}
+
+fn refuse<T>(field: &'static str, reason: impl Into<String>) -> Result<T, SpecError> {
+    Err(SpecError { field, reason: reason.into() })
+}
+
+/// The form of the rack a pinion of `pinion_type` meshes with, or the refusal of that type.
+fn rack_form_for(pinion_type: &GearType) -> Result<Form, SpecError> {
+    match pinion_type {
+        GearType::Spur => Ok(Form::Straight),
+        GearType::Helical => Ok(Form::Helical),
+        GearType::Herringbone | GearType::DoubleHelical | GearType::Ring | GearType::Rack => {
+            refuse("type", "only spur and helical gears mesh with a rack in this version")
+        }
+    }
+}
+
+/// The type rules of a rack pair, the same whichever member was picked: a pinion of
+/// `pinion_type` with `rack`.
+fn check_types(pinion_type: &GearType, rack: &GearSpec) -> Result<(), SpecError> {
+    rack_form_for(pinion_type)?;
+    if rack.gear_type != GearType::Rack {
+        return refuse("type", "a pinion meshes beside a rack only");
+    }
+    if *pinion_type != rack.family() {
+        return refuse("type", "a straight rack meshes only with a spur pinion, a helical rack only with a helical one");
+    }
+    Ok(())
+}
+
+/// Checks that `pinion` meshes with `rack`. Both are judged here, whichever of them was picked:
+/// their tooth forms wherever along the rack the pinion sits, and that the rack holds the pinion
+/// over its middle space through one pitch of travel ([`rack_holds_pinion`]).
+// `!(total >= 1.0)` is meant: it also refuses NaN.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub fn check_rack(pinion: &GearSpec, rack: &GearSpec) -> Result<RackPair, SpecError> {
+    check_types(&pinion.gear_type, rack)?;
+    let same = |what: &str| format!("a rack and its pinion need the same {what}");
+    if (pinion.module - rack.module).abs() > SAME {
+        return refuse("module", same("module"));
+    }
+    if (pinion.pressure_angle_deg - rack.pressure_angle_deg).abs() > SAME {
+        return refuse("pressure_angle", same("pressure angle"));
+    }
+    // A straight pair ignores its helix angle and hand, as a spur gear does.
+    if rack.family() != GearType::Spur {
+        if (pinion.helix_angle_deg - rack.helix_angle_deg).abs() > SAME {
+            return refuse("helix_angle", same("helix angle"));
+        }
+        if pinion.hand == rack.hand {
+            return refuse("hand", "a rack and its pinion have opposite hands");
+        }
+    }
+    let pair = rack_geometry(pinion, rack);
+    let total = pair.contact_ratio + pair.overlap_ratio;
+    if !(total >= 1.0) {
+        return refuse("teeth", format!("this pair would mesh with a contact ratio of {total:.2}, under 1"));
+    }
+    // The tooth forms are judged on a rack whose ends lie beyond the pinion's reach, so that the
+    // verdict holds wherever along the rack the pinion sits: a rack's teeth repeat every pitch,
+    // and one pitch of travel takes the pinion round one tooth.
+    let shift = rack_shift(pinion, 0.0, 0.0);
+    if rack_interferes(pinion, &rack_beyond_reach(pinion, rack, shift), 0.0, 0.0, shift, MESH_SAMPLES) {
+        let d1 = cyl_dims(pinion);
+        let undercut = d1.x < undercut_free_shift(pinion.addendum, pinion.teeth, d1.alpha_t, pinion.helix_rad()) - 1e-9;
+        let plain = "the teeth of the pinion and rack would collide";
+        return refuse(
+            "teeth",
+            if undercut {
+                format!("{plain}: the pinion has too little profile shift and is undercut; use automatic profile shift on it")
+            } else {
+                plain.to_string()
+            },
+        );
+    }
+    if !rack_holds_pinion(pinion, rack, shift) {
+        let fits = (FEWEST_RACK_TEETH..=MOST_RACK_TEETH).find(|&teeth| rack_holds_pinion(pinion, &GearSpec { teeth, ..rack.clone() }, shift));
+        let remedy = match fits {
+            Some(n) => format!("use a rack of at least {n} teeth"),
+            None => format!("no rack up to {MOST_RACK_TEETH} teeth is long enough"),
+        };
+        return refuse("teeth", format!("the rack is too short to keep this pinion in mesh through one tooth: {remedy}"));
+    }
+    Ok(pair)
+}
+
+/// `rack` with as many teeth as put both its ends, over one pitch of travel with its middle space
+/// at `shift`, a pitch and more beyond the pinion's tip circle: within the pinion's reach it is
+/// the endless rack. Not validated (it may be longer than a rack is built).
+fn rack_beyond_reach(pinion: &GearSpec, rack: &GearSpec, shift: f64) -> GearSpec {
+    let p = rack_pitch(rack);
+    let reach = cyl_dims(pinion).tip_r + 1.0;
+    let half = ((reach + shift.abs()) / p).ceil() as u32 + 2;
+    GearSpec { teeth: 2 * half, ..rack.clone() }
+}
+
+/// How far the pinion's teeth touch the rack's flanks either way of the pitch point, along the
+/// rack: the path of contact runs from the rack's tip line, (ha - x1) m_n from the rolling line,
+/// to the pinion's tip circle, along a line at alpha_t to the rack; each flank has one such path,
+/// the other's mirrored.
+fn contact_reach(pinion: &GearSpec, rack: &GearSpec) -> f64 {
+    let d1 = cyl_dims(pinion);
+    let alpha_t = d1.alpha_t;
+    let rack_side = (rack.addendum - d1.x) * d1.m_n / alpha_t.tan();
+    let pinion_side = ((d1.tip_r * d1.tip_r - d1.base_r * d1.base_r).sqrt() - d1.pitch_r * alpha_t.sin()) * alpha_t.cos();
+    rack_side.max(pinion_side).max(0.0)
+}
+
+/// Whether `rack` keeps `pinion` in mesh through the travel [`rack_mesh_gap`] samples, with its
+/// middle space's centre `shift` along d from the pitch point (the rack then moving one pitch
+/// along d): the path of contact, [`contact_reach`] either way of the pitch point, lies over the
+/// rack's teeth from the first sample to the last and in every section from the lower face to the
+/// top, where a helical rack lies up to half its shear either way of its mid-width section. The
+/// rack ends in the middle of a tooth space, so every flank the path crosses is then one the rack
+/// has, and the pair meshes as with an endless rack.
+pub fn rack_holds_pinion(pinion: &GearSpec, rack: &GearSpec, shift: f64) -> bool {
+    let p = rack_pitch(rack);
+    let reach = contact_reach(pinion, rack);
+    let slant = rack_shear(rack).abs() / 2.0;
+    let (z, k) = (rack.teeth as f64, (rack.teeth / 2) as f64);
+    // The end behind the travel is farthest on at its end, the one ahead nearest at its start.
+    let end_behind = shift + p - k * p + slant;
+    let end_ahead = shift + (z - k) * p - slant;
+    end_behind <= -reach && end_ahead >= reach
+}
+
+/// The specification of a rack that meshes with `picked`, `rack_height` from its tips to its back.
+pub fn rack_partner(picked: &GearSpec, req: &PartnerRequest, rack_height: f64) -> Result<GearSpec, SpecError> {
+    let form = rack_form_for(&picked.gear_type)?;
+    let hand = match (&form, &picked.hand) {
+        (Form::Straight, _) => Hand::Right,
+        (_, Hand::Right) => Hand::Left,
+        (_, Hand::Left) => Hand::Right,
+    };
+    let rack = GearSpec {
+        gear_type: GearType::Rack,
+        form,
+        teeth: req.teeth,
+        rack_height,
+        face_width: req.face_width.unwrap_or(picked.face_width),
+        module: picked.module,
+        pressure_angle_deg: picked.pressure_angle_deg,
+        helix_angle_deg: picked.helix_angle_deg,
+        hand,
+        addendum: picked.addendum,
+        dedendum: picked.dedendum,
+        groove_width: 0.0,
+        shift: ShiftMode::None,
+        // A rack has no centre features, whatever the request holds.
+        centre: GearSpec::default().centre,
+        print: Print {
+            backlash: picked.print.backlash,
+            bore_oversize: req.bore_oversize,
+            tooth_chamfer: 0.0,
+            root_fillet: false,
+        },
+        ring_rim: 0.0,
+    };
+    rack.validate()?;
+    check_rack(picked, &rack)?;
+    Ok(rack)
+}
+
+/// The specification of a pinion that meshes with `rack`.
+pub fn pinion_for_rack(rack: &GearSpec, req: &PartnerRequest) -> Result<GearSpec, SpecError> {
+    let gear_type = req.gear_type.clone().unwrap_or_else(|| rack.family());
+    check_types(&gear_type, rack)?;
+    let hand = match (&gear_type, &rack.hand) {
+        (GearType::Spur, _) => Hand::Right,
+        (_, Hand::Right) => Hand::Left,
+        (_, Hand::Left) => Hand::Right,
+    };
+    let tooth_chamfer = if gear_type == GearType::Spur { req.tooth_chamfer } else { 0.0 };
+    let mut pinion = GearSpec {
+        gear_type,
+        teeth: req.teeth,
+        face_width: req.face_width.unwrap_or(rack.face_width),
+        module: rack.module,
+        pressure_angle_deg: rack.pressure_angle_deg,
+        helix_angle_deg: rack.helix_angle_deg,
+        hand,
+        addendum: rack.addendum,
+        dedendum: rack.dedendum,
+        groove_width: 0.0,
+        shift: ShiftMode::None,
+        centre: req.centre.clone(),
+        print: Print {
+            backlash: rack.print.backlash,
+            bore_oversize: req.bore_oversize,
+            tooth_chamfer,
+            root_fillet: req.root_fillet,
+        },
+        form: Form::Straight,
+        ring_rim: 0.0,
+        rack_height: 0.0,
+    };
+    pinion.shift = frozen_auto_shift(&pinion);
+    pinion.validate()?;
+    check_rack(&pinion, rack)?;
+    Ok(pinion)
+}
+
+/// `x` brought into (-`period` / 2, `period` / 2].
+pub fn wrap_half(x: f64, period: f64) -> f64 {
+    let half = period / 2.0;
+    let wrapped = half - (half - x).rem_euclid(period);
+    // rem_euclid can round a tiny negative value up to the period itself.
+    if wrapped <= -half {
+        wrapped + period
+    } else {
+        wrapped
+    }
+}
+
+/// Where along d, from the pitch point, the centre of the rack space that faces the pinion's tooth
+/// on the line of centres lies at mid-width, mm, within half a pitch: the pinion turned by
+/// `pinion_rotation`, the rack in direction `position_angle` (n) from its centre. A pinion turn of
+/// delta moves the pitch point r1 delta along d.
+pub fn rack_shift(pinion: &GearSpec, pinion_rotation: f64, position_angle: f64) -> f64 {
+    let d1 = cyl_dims(pinion);
+    wrap_half(d1.pitch_r * (pinion_rotation + mid_twist(pinion) - position_angle), PI * d1.m_t)
+}
+
+/// The face rotation `pinion` needs so that a pinion tooth faces a rack space on the line of
+/// centres: `foot` is where that line meets the rack's reference line, in the rack's x (at its
+/// mid-width the spaces are at [`rack_space_x`]), and `n_angle` the direction from the pinion's
+/// centre to the rack in the pinion's reference frame.
+pub fn pinion_on_rack_phase(rack: &GearSpec, pinion: &GearSpec, foot: f64, n_angle: f64) -> f64 {
+    // The nearest space: the spaces repeat every pitch.
+    let delta = wrap_half(rack_space_x(rack, 0) - foot, rack_pitch(rack));
+    let r1 = cyl_dims(pinion).pitch_r;
+    wrap_to_pitch(n_angle + delta / r1 - mid_twist(pinion), pinion.teeth)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh_check::{rack_mesh_gap, MeshGap};
+    use crate::spec::{Bore, Form, GearType, Hand, ShiftMode};
+
+    fn close_to(a: f64, b: f64, tol: f64, what: &str) {
+        assert!((a - b).abs() < tol, "{what}: {a} != {b} (tolerance {tol})");
+    }
+
+    /// A pinion of module 2, backlash 0.1, with the root fillet (the dialog's default).
+    fn spur(teeth: u32, shift: ShiftMode) -> GearSpec {
+        let mut s = GearSpec { teeth, shift, ..GearSpec::default() };
+        s.print.backlash = 0.1;
+        s.print.root_fillet = true;
+        s
+    }
+
+    fn helical(teeth: u32, hand: Hand, shift: ShiftMode) -> GearSpec {
+        GearSpec { gear_type: GearType::Helical, helix_angle_deg: 20.0, hand, ..spur(teeth, shift) }
+    }
+
+    /// A rack of module 2, height 12, backlash 0.1, no fillet.
+    fn rack(teeth: u32, form: Form, hand: Hand) -> GearSpec {
+        let mut s = GearSpec { gear_type: GearType::Rack, teeth, form, hand, rack_height: 12.0, ..GearSpec::default() };
+        s.print.backlash = 0.1;
+        s.print.root_fillet = false;
+        s
+    }
+
+    fn straight_rack(teeth: u32) -> GearSpec {
+        rack(teeth, Form::Straight, Hand::Right)
+    }
+
+    fn left_rack(teeth: u32) -> GearSpec {
+        rack(teeth, Form::Helical, Hand::Left)
+    }
+
+    fn module_1(s: GearSpec) -> GearSpec {
+        GearSpec { module: 1.0, ..s }
+    }
+
+    fn request(teeth: u32) -> PartnerRequest {
+        PartnerRequest {
+            gear_type: None,
+            teeth,
+            face_width: None,
+            centre: GearSpec::default().centre,
+            bore_oversize: 0.2,
+            tooth_chamfer: 0.0,
+            root_fillet: true,
+        }
+    }
+
+    #[test]
+    #[allow(clippy::approx_constant)] // 6.283185 is the expected pitch (pi m), not a stand-in for TAU
+    fn rack_geometry_reference() {
+        let g = rack_geometry(&spur(20, ShiftMode::None), &straight_rack(10));
+        close_to(g.pitch_line_distance, 20.0, 1e-9, "z20 pitch line");
+        close_to(g.travel_per_turn, 125.663706, 1e-6, "z20 travel");
+        close_to(g.pitch, 6.283185, 1e-6, "z20 pitch");
+        close_to(g.contact_ratio, 1.7688, 1e-4, "z20 contact ratio");
+        assert_eq!(g.overlap_ratio, 0.0);
+
+        let g = rack_geometry(&spur(10, ShiftMode::Auto), &straight_rack(10));
+        close_to(g.pitch_line_distance, 10.830222, 1e-6, "z10 Auto pitch line");
+        close_to(g.contact_ratio, 1.4796, 1e-4, "z10 Auto contact ratio");
+
+        let g = rack_geometry(&helical(20, Hand::Right, ShiftMode::None), &left_rack(10));
+        close_to(g.pitch_line_distance, 21.283555, 1e-6, "helical pitch line");
+        close_to(g.travel_per_turn, 133.728523, 1e-6, "helical travel");
+        close_to(g.pitch, 6.686426, 1e-6, "helical pitch");
+        close_to(g.contact_ratio, 1.6078, 1e-4, "helical contact ratio");
+        // 10 sin 20 / (2 pi): as for a parallel pair.
+        close_to(g.overlap_ratio, 10.0 * 20f64.to_radians().sin() / (2.0 * PI), 1e-12, "helical overlap ratio");
+
+        let g = rack_geometry(&module_1(spur(300, ShiftMode::None)), &module_1(straight_rack(200)));
+        close_to(g.pitch_line_distance, 150.0, 1e-9, "m1 z300 pitch line");
+        close_to(g.contact_ratio, 1.9572, 1e-4, "m1 z300 contact ratio");
+    }
+
+    #[test]
+    fn wrap_half_lands_in_half_a_period_either_way() {
+        let p = 6.0;
+        for (x, expected) in [(0.0, 0.0), (3.0, 3.0), (-3.0, 3.0), (3.5, -2.5), (-2.9, -2.9), (13.0, 1.0), (-13.0, -1.0), (9.0, 3.0)] {
+            close_to(wrap_half(x, p), expected, 1e-12, &format!("wrap_half({x})"));
+        }
+        // A hair below -p/2 comes back as a hair below p/2, never as -p/2.
+        let w = wrap_half(-3.0 - 1e-17, p);
+        assert!(w > -3.0 && w <= 3.0, "{w}");
+    }
+
+    #[test]
+    fn rack_phases() {
+        let r = |d: f64| d.to_radians();
+        let z20 = spur(20, ShiftMode::None);
+        let hz20 = helical(20, Hand::Right, ShiftMode::None);
+        close_to(rack_shift(&z20, r(11.0), r(37.0)), -2.792527, 1e-6, "z20 11, 37");
+        close_to(rack_shift(&z20, 0.0, 0.0), 0.0, 1e-12, "z20 0, 0");
+        close_to(rack_shift(&hz20, 0.0, 0.0), 1.819851, 1e-6, "helical z20 0, 0");
+        close_to(rack_shift(&hz20, 0.0, 0.0), cyl_dims(&hz20).pitch_r * mid_twist(&hz20), 1e-12, "r1 tau1");
+        close_to(rack_shift(&hz20, r(7.0), r(200.0)), -3.009234, 1e-6, "helical z20 7, 200");
+
+        let n_angle = r(-90.0);
+        let rack10 = straight_rack(10);
+        close_to(pinion_on_rack_phase(&rack10, &z20, 32.415927, n_angle).to_degrees(), 15.135211, 1e-5, "offset 1");
+        close_to(pinion_on_rack_phase(&rack10, &z20, 34.415927, n_angle).to_degrees(), 9.405633, 1e-5, "offset 3");
+        let phi = pinion_on_rack_phase(&left_rack(10), &hz20, 33.432131, n_angle);
+        assert!(phi.abs() < 1e-6 || (phi - 2.0 * PI / 20.0).abs() < 1e-6, "helical: {}", phi.to_degrees());
+
+        // Round trip: the pinion so turned puts the rack's space where it is.
+        for (rack, pinion, foot) in [(rack10.clone(), z20.clone(), 32.415927), (rack10.clone(), z20.clone(), 34.415927), (left_rack(10), hz20.clone(), 30.0)] {
+            let phi = pinion_on_rack_phase(&rack, &pinion, foot, n_angle);
+            let p = rack_pitch(&rack);
+            let expected = wrap_half(rack_space_x(&rack, 0) - foot, p);
+            close_to(rack_shift(&pinion, phi, n_angle), expected, 1e-9, &format!("round trip foot {foot}"));
+        }
+        close_to(rack_shift(&z20, pinion_on_rack_phase(&rack10, &z20, 32.415927, n_angle), n_angle), -1.0, 1e-6, "first: -1");
+    }
+
+    /// The pair as `mate` places it with the pinion picked, the rack moved `extra` beyond its shift.
+    fn pinion_picked_gap(pinion: &GearSpec, rack: &GearSpec, psi_deg: f64, theta_deg: f64, extra: f64) -> MeshGap {
+        let (psi, theta) = (psi_deg.to_radians(), theta_deg.to_radians());
+        rack_mesh_gap(pinion, rack, psi, theta, rack_shift(pinion, psi, theta) + extra, MESH_SAMPLES)
+    }
+
+    #[test]
+    fn rack_gap_is_half_the_backlash() {
+        let spur_half = 0.1 * 20f64.to_radians().cos() / 2.0;
+        let helical_half = 0.1 * 21.172832f64.to_radians().cos() / 2.0;
+        close_to(spur_half, 0.046985, 1e-6, "spur half");
+        close_to(helical_half, 0.046625, 1e-6, "helical half");
+        // (pinion, rack, psi, theta, expected gap)
+        let cases = [
+            (spur(20, ShiftMode::None), straight_rack(10), 0.0, 0.0, spur_half),
+            (spur(20, ShiftMode::None), straight_rack(10), 11.0, 37.0, spur_half),
+            (helical(20, Hand::Right, ShiftMode::None), left_rack(10), 0.0, 0.0, helical_half),
+            (helical(20, Hand::Right, ShiftMode::None), left_rack(10), 7.0, 200.0, helical_half),
+            (spur(10, ShiftMode::Auto), straight_rack(10), 0.0, 0.0, spur_half),
+            (module_1(spur(300, ShiftMode::None)), module_1(straight_rack(200)), 0.0, 0.0, spur_half),
+        ];
+        for (pinion, rack, psi, theta, expected) in &cases {
+            let g = pinion_picked_gap(pinion, rack, *psi, *theta, 0.0);
+            let what = format!("{:?} z{} on rack z{} psi {psi} theta {theta}: {g:?}", pinion.gear_type, pinion.teeth, rack.teeth);
+            assert!(!g.overlap, "{what}");
+            close_to(g.min_gap, *expected, 0.001, &what);
+            close_to(g.max_gap, *expected, 0.001, &what);
+            // Half a pitch off puts a rack tooth on the pinion's.
+            let g = pinion_picked_gap(pinion, rack, *psi, *theta, rack_pitch(rack) / 2.0);
+            assert!(g.overlap, "half a pitch off: {what}");
+        }
+        // An unshifted 10 tooth pinion is undercut: the rack's tips run into its radial flank.
+        let z10 = spur(10, ShiftMode::None);
+        assert!(pinion_picked_gap(&z10, &straight_rack(10), 0.0, 0.0, 0.0).overlap);
+        let e = check_rack(&z10, &straight_rack(10)).unwrap_err();
+        assert_eq!(e.field, "teeth");
+        assert!(e.reason.contains("undercut"), "{}", e.reason);
+        assert_eq!(
+            e.reason,
+            "the teeth of the pinion and rack would collide: the pinion has too little profile shift and is undercut; \
+             use automatic profile shift on it"
+        );
+        // 14 teeth unshifted are undercut too, a little, but clear the rack (gap 0.0388).
+        let g = pinion_picked_gap(&spur(14, ShiftMode::None), &straight_rack(10), 0.0, 0.0, 0.0);
+        assert!(!g.overlap && g.min_gap > 0.03, "{g:?}");
+        close_to(g.min_gap, 0.0388, 0.0005, "z14 None");
+    }
+
+    #[test]
+    fn check_rack_refusals() {
+        let hb = GearSpec { gear_type: GearType::Herringbone, ..helical(20, Hand::Right, ShiftMode::None) };
+        let dh = GearSpec { gear_type: GearType::DoubleHelical, groove_width: 3.0, ..hb.clone() };
+        for pinion in [&hb, &dh] {
+            let e = check_rack(pinion, &left_rack(10)).unwrap_err();
+            assert_eq!((e.field, e.reason.as_str()), ("type", "only spur and helical gears mesh with a rack in this version"));
+        }
+        let e = check_rack(&straight_rack(10), &straight_rack(10)).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("type", "only spur and helical gears mesh with a rack in this version"));
+        let e = check_rack(&spur(20, ShiftMode::None), &spur(20, ShiftMode::None)).unwrap_err();
+        assert_eq!(e.field, "type");
+        let e = check_rack(&helical(20, Hand::Right, ShiftMode::None), &rack(10, Form::Helical, Hand::Right)).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("hand", "a rack and its pinion have opposite hands"));
+        let mixed = "a straight rack meshes only with a spur pinion, a helical rack only with a helical one";
+        let e = check_rack(&spur(20, ShiftMode::None), &left_rack(10)).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("type", mixed));
+        let e = check_rack(&helical(20, Hand::Right, ShiftMode::None), &straight_rack(10)).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("type", mixed));
+        let z20 = spur(20, ShiftMode::None);
+        let e = check_rack(&GearSpec { module: 1.0, ..z20.clone() }, &straight_rack(10)).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("module", "a rack and its pinion need the same module"));
+        let e = check_rack(&GearSpec { pressure_angle_deg: 25.0, ..z20.clone() }, &straight_rack(10)).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("pressure_angle", "a rack and its pinion need the same pressure angle"));
+        let steep = GearSpec { helix_angle_deg: 25.0, ..helical(20, Hand::Right, ShiftMode::None) };
+        let e = check_rack(&steep, &left_rack(10)).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("helix_angle", "a rack and its pinion need the same helix angle"));
+        // A straight pair ignores its helix angle and hand, as a spur gear does.
+        let spur_other = GearSpec { helix_angle_deg: 35.0, hand: Hand::Left, ..z20.clone() };
+        assert!(check_rack(&spur_other, &straight_rack(10)).is_ok());
+        // Short teeth mesh under one tooth at a time.
+        let short = |s: GearSpec| GearSpec { addendum: 0.3, dedendum: 0.5, ..s };
+        let (p, r) = (short(z20.clone()), short(straight_rack(10)));
+        let ratio = rack_geometry(&p, &r).contact_ratio;
+        assert!(ratio < 1.0, "{ratio}");
+        let e = check_rack(&p, &r).unwrap_err();
+        assert_eq!((e.field, e.reason), ("teeth", format!("this pair would mesh with a contact ratio of {ratio:.2}, under 1")));
+        assert!(check_rack(&z20, &straight_rack(10)).is_ok());
+        assert!(check_rack(&helical(20, Hand::Right, ShiftMode::None), &left_rack(10)).is_ok());
+        assert!(check_rack(&spur(14, ShiftMode::None), &straight_rack(10)).is_ok());
+    }
+
+    #[test]
+    fn both_ends_are_judged_alike() {
+        let z10 = spur(10, ShiftMode::None);
+        let from_pinion = rack_partner(&z10, &request(10), 12.0).unwrap_err();
+        assert_eq!(from_pinion, check_rack(&z10, &straight_rack(10)).unwrap_err());
+        let pinion = pinion_for_rack(&straight_rack(10), &request(10)).unwrap();
+        match pinion.shift {
+            ShiftMode::Manual(x) => close_to(x, 0.415111, 1e-6, "z10 frozen shift"),
+            ref other => panic!("{other:?}"),
+        }
+        assert!(check_rack(&pinion, &straight_rack(10)).is_ok());
+        assert!(rack_partner(&pinion, &request(10), 12.0).is_ok());
+        // A tooth form neither has a partner for is refused alike from both ends.
+        let hb = GearSpec { gear_type: GearType::Herringbone, ..helical(20, Hand::Right, ShiftMode::None) };
+        let from_pinion = rack_partner(&hb, &request(10), 12.0).unwrap_err();
+        let from_rack =
+            pinion_for_rack(&left_rack(10), &PartnerRequest { gear_type: Some(GearType::Herringbone), ..request(20) }).unwrap_err();
+        assert_eq!(from_pinion, from_rack);
+        assert_eq!(from_pinion.field, "type");
+        let from_rack = pinion_for_rack(&straight_rack(10), &PartnerRequest { gear_type: Some(GearType::Helical), ..request(20) }).unwrap_err();
+        assert_eq!(from_rack, check_rack(&helical(20, Hand::Left, ShiftMode::None), &straight_rack(10)).unwrap_err());
+        // A rack too short for its pinion is refused alike from both ends.
+        let hz20 = helical(20, Hand::Right, ShiftMode::None);
+        let from_pinion = rack_partner(&hz20, &request(4), 12.0).unwrap_err();
+        let from_rack = pinion_for_rack(&left_rack(4), &request(20)).unwrap_err();
+        assert_eq!(from_pinion, from_rack);
+        assert_eq!(from_pinion, check_rack(&hz20, &left_rack(4)).unwrap_err());
+        // Both pass with a long enough rack and give the same pair.
+        let made = rack_partner(&hz20, &request(10), 12.0).unwrap();
+        let pinion = pinion_for_rack(&made, &request(20)).unwrap();
+        assert_eq!(check_rack(&pinion, &made), check_rack(&hz20, &made));
+    }
+
+    #[test]
+    fn partners_derive_hands() {
+        let picked = helical(20, Hand::Right, ShiftMode::None);
+        let made = rack_partner(&picked, &request(10), 12.0).unwrap();
+        assert_eq!((made.gear_type.clone(), made.form.clone(), made.hand.clone()), (GearType::Rack, Form::Helical, Hand::Left));
+        let made = rack_partner(&helical(20, Hand::Left, ShiftMode::None), &request(10), 12.0).unwrap();
+        assert_eq!(made.hand, Hand::Right);
+        let pinion = pinion_for_rack(&left_rack(10), &request(20)).unwrap();
+        assert_eq!((pinion.gear_type.clone(), pinion.hand.clone()), (GearType::Helical, Hand::Right));
+        let pinion = pinion_for_rack(&rack(10, Form::Helical, Hand::Right), &request(20)).unwrap();
+        assert_eq!(pinion.hand, Hand::Left);
+        // A spur pinion is right-handed, a straight rack too, whatever the other's hand says.
+        let spur_left = GearSpec { hand: Hand::Left, ..spur(20, ShiftMode::None) };
+        let made = rack_partner(&spur_left, &request(10), 12.0).unwrap();
+        assert_eq!((made.form.clone(), made.hand.clone()), (Form::Straight, Hand::Right));
+        let pinion = pinion_for_rack(&rack(10, Form::Straight, Hand::Left), &request(20)).unwrap();
+        assert_eq!((pinion.gear_type.clone(), pinion.hand.clone()), (GearType::Spur, Hand::Right));
+    }
+
+    #[test]
+    fn partners_copy_what_must_match() {
+        let mut picked = GearSpec { helix_angle_deg: 25.0, addendum: 0.9, dedendum: 1.3, ..helical(24, Hand::Right, ShiftMode::None) };
+        picked.print.backlash = 0.15;
+        picked.centre.bore = Bore::Round { d: 5.0 };
+        picked.centre.hub = Some((12.0, 5.0));
+        let req = PartnerRequest { centre: picked.centre.clone(), bore_oversize: 0.3, ..request(12) };
+        let made = rack_partner(&picked, &req, 14.0).unwrap();
+        assert_eq!((made.teeth, made.rack_height, made.face_width), (12, 14.0, 10.0));
+        assert_eq!((made.module, made.pressure_angle_deg, made.helix_angle_deg), (2.0, 20.0, 25.0));
+        assert_eq!((made.addendum, made.dedendum, made.print.backlash), (0.9, 1.3, 0.15));
+        assert_eq!((made.shift.clone(), made.print.root_fillet, made.print.tooth_chamfer), (ShiftMode::None, false, 0.0));
+        // A rack takes no centre features whatever the request holds.
+        assert_eq!(made.centre, GearSpec::default().centre);
+        assert_eq!((made.groove_width, made.ring_rim), (0.0, 0.0));
+        let wide = rack_partner(&picked, &PartnerRequest { face_width: Some(14.0), ..req.clone() }, 14.0).unwrap();
+        assert_eq!(wide.face_width, 14.0);
+        // The pinion takes the rack's tooth form and its centre and print settings from the request;
+        // a chamfer only on a spur.
+        let req = PartnerRequest { centre: picked.centre.clone(), tooth_chamfer: 0.2, root_fillet: false, face_width: Some(8.0), ..request(20) };
+        let pinion = pinion_for_rack(&straight_rack(10), &req).unwrap();
+        assert_eq!((pinion.centre.clone(), pinion.print.tooth_chamfer, pinion.print.root_fillet, pinion.face_width), (picked.centre.clone(), 0.2, false, 8.0));
+        assert_eq!((pinion.shift.clone(), pinion.print.backlash), (ShiftMode::None, 0.1));
+        let pinion = pinion_for_rack(&made, &req).unwrap();
+        assert_eq!((pinion.helix_angle_deg, pinion.addendum, pinion.dedendum, pinion.print.backlash), (25.0, 0.9, 1.3, 0.15));
+        assert_eq!(pinion.print.tooth_chamfer, 0.0);
+        // A rack refused by its own rules is refused before the pair is judged.
+        let e = rack_partner(&spur(20, ShiftMode::None), &request(10), 5.0).unwrap_err();
+        assert_eq!(e.field, "rack_height");
+    }
+
+    #[test]
+    fn the_rack_must_hold_the_pinion_through_its_travel() {
+        let p = |r: &GearSpec| rack_pitch(r);
+        // A spur pinion's rack space faces its tooth 0 at shift 0: four teeth hold a z20 pinion
+        // over their middle (its contact runs 5.49 mm either way of the pitch point).
+        let z20 = spur(20, ShiftMode::None);
+        assert!(rack_holds_pinion(&z20, &straight_rack(4), 0.0));
+        assert!(check_rack(&z20, &straight_rack(4)).is_ok());
+        // Over its middle a 4 tooth rack has two pitches either side; the travel of one pitch
+        // leaves one on the trailing side, enough for 5.49 mm but not with the middle space
+        // half a pitch on.
+        assert!(!rack_holds_pinion(&z20, &straight_rack(4), p(&straight_rack(4)) / 2.0));
+        // A helical rack's sections lie up to half its shear (1.82 mm) either way, and the pinion's
+        // space sits 1.82 mm on: a 4 or 5 tooth left rack is too short for the helical z20.
+        let hz20 = helical(20, Hand::Right, ShiftMode::None);
+        for teeth in [4, 5] {
+            assert!(!rack_holds_pinion(&hz20, &left_rack(teeth), rack_shift(&hz20, 0.0, 0.0)), "z{teeth}");
+            let e = check_rack(&hz20, &left_rack(teeth)).unwrap_err();
+            assert_eq!(
+                (e.field, e.reason.as_str()),
+                ("teeth", "the rack is too short to keep this pinion in mesh through one tooth: use a rack of at least 6 teeth")
+            );
+        }
+        assert!(check_rack(&hz20, &left_rack(6)).is_ok());
+        // The rack's tip line ends the helical z20's path of contact 2 / tan(alpha_t) = 5.1636 mm
+        // from the pitch point; on a 10 tooth rack (5 spaces behind the middle, pitch 6.686426,
+        // slant 1.819851) the end behind the travel holds up to a shift of 5 p - p - 5.1636 -
+        // 1.819851 = 19.7622, the end ahead down to 5.1636 + 1.819851 - 5 p = -26.4486.
+        close_to(contact_reach(&hz20, &left_rack(10)), 2.0 / cyl_dims(&hz20).alpha_t.tan(), 1e-12, "helical reach");
+        close_to(contact_reach(&hz20, &left_rack(10)), 5.1636, 1e-4, "helical reach");
+        for (shift, holds) in [(19.76, true), (19.77, false), (-26.44, true), (-26.46, false)] {
+            assert_eq!(rack_holds_pinion(&hz20, &left_rack(10), shift), holds, "shift {shift}");
+        }
+        // Near an end: the pinion over the rack's last space but one holds; over its last space,
+        // its contact runs off the end.
+        let r10 = straight_rack(10);
+        assert!(rack_holds_pinion(&z20, &r10, -4.0 * p(&r10)));
+        assert!(!rack_holds_pinion(&z20, &r10, -5.0 * p(&r10)));
+        // Over the first space the rack moves on one pitch, off the pinion: it needs two behind it.
+        assert!(rack_holds_pinion(&z20, &r10, 3.0 * p(&r10)));
+        assert!(!rack_holds_pinion(&z20, &r10, 4.0 * p(&r10)));
+        // Off the rack altogether.
+        assert!(!rack_holds_pinion(&z20, &r10, 40.0 * p(&r10)));
+        assert!(!rack_holds_pinion(&z20, &r10, -40.0 * p(&r10)));
+    }
+
+    #[test]
+    fn a_collision_is_judged_on_teeth_beyond_the_pinion_s_reach() {
+        // The collision verdict does not depend on where along the rack the pinion sits: an
+        // undercut pinion on a rack of 4 teeth is refused as on one of 200.
+        let z10 = spur(10, ShiftMode::None);
+        for teeth in [4, 5, 10, 200] {
+            let e = check_rack(&z10, &straight_rack(teeth)).unwrap_err();
+            assert!(e.reason.starts_with("the teeth of the pinion and rack would collide"), "z{teeth}: {}", e.reason);
+        }
+        // The largest pair: a 400 tooth pinion on a 200 tooth rack, module 1 and 2.
+        for m in [1.0, 2.0] {
+            let pinion = GearSpec { module: m, ..spur(400, ShiftMode::None) };
+            let r = GearSpec { module: m, ..straight_rack(200) };
+            assert_eq!(r.validate(), Ok(()), "m{m}");
+            assert!(check_rack(&pinion, &r).is_ok(), "m{m}");
+            assert!(check_rack(&pinion, &GearSpec { teeth: 4, ..r }).is_ok(), "m{m} z4");
+        }
+    }
+}

@@ -4,6 +4,7 @@
 use crate::dims::{cyl_dims, ring_virtual};
 use crate::outline::{tooth_segments, Seg};
 use crate::phase::mid_twist;
+use crate::rack::{rack_points, rack_shear, rack_space_x};
 use crate::spec::{GearSpec, GearType};
 use std::f64::consts::PI;
 use std::ops::Range;
@@ -251,7 +252,8 @@ pub fn internal_mesh_gap(
     position_angle: f64,
     samples: usize,
 ) -> MeshGap {
-    internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, samples, false)
+    let how = Sampling { samples, refine_below: None, periodic: true, stop_at_interference: false };
+    internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, how)
 }
 
 /// Whether [`internal_mesh_gap`] would find the sections crossing or touching on any sample
@@ -265,13 +267,12 @@ pub(crate) fn internal_interferes(
     position_angle: f64,
     samples: usize,
 ) -> bool {
-    let g = internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, samples, true);
+    let how = Sampling { samples, refine_below: None, periodic: true, stop_at_interference: true };
+    let g = internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, how);
     g.overlap || g.min_gap <= 0.0
 }
 
-/// [`internal_mesh_gap`], stopping after the first sample whose sections cross or touch when
-/// `stop_at_interference` is set.
-#[allow(clippy::too_many_arguments)]
+/// [`internal_mesh_gap`], sampled as `how` says.
 fn internal_gap(
     pinion: &GearSpec,
     ring: &GearSpec,
@@ -279,8 +280,7 @@ fn internal_gap(
     pinion_rotation: f64,
     ring_rotation: f64,
     position_angle: f64,
-    samples: usize,
-    stop_at_interference: bool,
+    how: Sampling,
 ) -> MeshGap {
     let (reach, inside) = internal_reaches(pinion, ring);
     let (z1, z2) = (pinion.teeth as f64, ring.teeth as f64);
@@ -295,20 +295,211 @@ fn internal_gap(
     let (base1, base2) = (pinion_rotation + mid_twist(pinion), ring_rotation + mid_twist(ring));
     // Both windows are about the direction from the ring's centre through the pinion's.
     let away = position_angle + PI;
-    let mut result = MeshGap { min_gap: f64::INFINITY, max_gap: f64::NEG_INFINITY, overlap: false };
-    for i in 0..samples {
-        let e = 2.0 * PI / z1 * i as f64 / samples as f64;
+    sample_pitch(how, &mut |t| {
+        let e = 2.0 * PI / z1 * t;
         let a = pinion_side.placed_pieces(base1 + e, [0.0, 0.0], away, &beyond_ring_tips);
         let b = ring_side.placed_pieces(base2 + e * z1 / z2, centre, away, &near_pinion);
-        let (g, crossed) = pieces_gap(&a, &b);
-        result.min_gap = result.min_gap.min(g);
-        result.max_gap = result.max_gap.max(g);
-        result.overlap |= crossed;
-        if stop_at_interference && (crossed || g <= 0.0) {
-            break;
+        pieces_gap(&a, &b)
+    })
+}
+
+/// The finest step of the refinement: this many positions per pitch.
+const FINE_PER_PITCH: usize = 1440;
+
+/// Below this gap a sample's neighbourhood is refined whatever the backlash, mm.
+const REFINE_FLOOR: f64 = 0.002;
+
+/// How a check samples one pitch of travel.
+#[derive(Clone, Copy, Debug)]
+struct Sampling {
+    /// Regular samples through the pitch, at fractions i / samples.
+    samples: usize,
+    /// Refine about every regular sample whose gap is below this (or that crosses), mm; None:
+    /// the regular samples only.
+    refine_below: Option<f64>,
+    /// Whether the position one pitch on is the position at 0 (a pair of wheels); a rack is not
+    /// periodic, and its travel is refined up to one whole pitch.
+    periodic: bool,
+    /// Stop at the first position whose sections cross or touch.
+    stop_at_interference: bool,
+}
+
+/// Half the gap a pair's flanks have by its backlash, (b1 + b2) / 4 cos alpha_t, or
+/// [`REFINE_FLOOR`] when that is smaller: a sample below it is refined.
+fn refine_threshold(pinion: &GearSpec, partner: &GearSpec) -> f64 {
+    let nominal = (pinion.print.backlash + partner.print.backlash) / 4.0 * cyl_dims(pinion).alpha_t.cos();
+    (nominal / 2.0).max(REFINE_FLOOR)
+}
+
+/// The gaps of one pitch of travel: `gap_at(t)` gives the least gap of the sections and whether
+/// they cross at the fraction t of a pitch. First the regular samples; then, with `refine_below`,
+/// about each regular sample whose gap is below it (or that crosses), the steps to its neighbours
+/// halved down to 1/1440 of a pitch, going on into each half that has an end below it. A
+/// collision that lasts less than a regular step shows as a small gap at the samples beside it,
+/// and is found there; a pair whose samples all lie near its nominal gap costs nothing more.
+/// `max_gap` is over the regular samples; `min_gap` and `overlap` over every position visited.
+fn sample_pitch(how: Sampling, gap_at: &mut dyn FnMut(f64) -> (f64, bool)) -> MeshGap {
+    let per = if how.refine_below.is_some() { FINE_PER_PITCH.div_ceil(how.samples.max(1)) } else { 1 };
+    let n = how.samples * per;
+    let mut known: Vec<Option<(f64, bool)>> = vec![None; n + 1];
+    let mut result = MeshGap { min_gap: f64::INFINITY, max_gap: f64::NEG_INFINITY, overlap: false };
+    let interferes = |v: (f64, bool)| v.1 || v.0 <= 0.0;
+    // The gap at fine position k, worked out once and counted into the result.
+    let mut at = |k: usize, result: &mut MeshGap| -> (f64, bool) {
+        if let Some(v) = known[k] {
+            return v;
+        }
+        let v = gap_at(k as f64 / n as f64);
+        known[k] = Some(v);
+        result.min_gap = result.min_gap.min(v.0);
+        result.overlap |= v.1;
+        v
+    };
+    for i in 0..how.samples {
+        let v = at(i * per, &mut result);
+        result.max_gap = result.max_gap.max(v.0);
+        if how.stop_at_interference && interferes(v) {
+            return result;
+        }
+    }
+    let Some(below) = how.refine_below else { return result };
+    let low = |v: (f64, bool)| v.1 || v.0 < below;
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for i in 0..how.samples {
+        let k = i * per;
+        if !low(at(k, &mut result)) {
+            continue;
+        }
+        stack.push((k, k + per));
+        if i > 0 {
+            stack.push((k - per, k));
+        } else if how.periodic {
+            stack.push((n - per, n));
+        }
+        while let Some((a, b)) = stack.pop() {
+            if b - a <= 1 {
+                continue;
+            }
+            let m = (a + b) / 2;
+            let (va, vm, vb) = (at(a, &mut result), at(m, &mut result), at(b, &mut result));
+            if how.stop_at_interference && [va, vm, vb].into_iter().any(interferes) {
+                return result;
+            }
+            if low(va) || low(vm) {
+                stack.push((a, m));
+            }
+            if low(vm) || low(vb) {
+                stack.push((m, b));
+            }
         }
     }
     result
+}
+
+/// The mid-width sections of a pinion and a rack: the pinion at the origin turned
+/// `pinion_rotation` + its mid-plane twist + e; the rack's mid-width section ([`rack_points`] with
+/// x measured from its middle space k* = floor(z / 2)) with its x along d = (-sin θ, cos θ), its y
+/// along -n, n = (cos θ, sin θ), θ = `position_angle`, its middle space's centre at
+/// pitch_line_distance n + (`shift` + r1 e) d; e through one pinion pitch in `samples` steps (the
+/// rack moving one rack pitch along d).
+///
+/// The rack is the one given, with its ends: a tooth it does not have collides with nothing. A
+/// rack segment takes part when an end lies within the pinion's tip circle (plus the margin), a
+/// pinion segment when an end lies beyond the rack's tip line (less the margin) along n. The
+/// rack's at most 805 points are all placed on every sample; the pinion's are windowed.
+pub fn rack_mesh_gap(
+    pinion: &GearSpec,
+    rack: &GearSpec,
+    pinion_rotation: f64,
+    position_angle: f64,
+    shift: f64,
+    samples: usize,
+) -> MeshGap {
+    let how = Sampling { samples, refine_below: None, periodic: false, stop_at_interference: false };
+    rack_gap(pinion, rack, pinion_rotation, position_angle, shift, how)
+}
+
+/// Whether [`rack_mesh_gap`]'s sections cross or touch (overlap, or a least gap of 0 or less) on
+/// any of `samples` samples, or, about each sample whose gap is small, on any position the
+/// refinement down to 1/1440 of a pitch visits ([`sample_pitch`]); stops at the first that does.
+pub(crate) fn rack_interferes(
+    pinion: &GearSpec,
+    rack: &GearSpec,
+    pinion_rotation: f64,
+    position_angle: f64,
+    shift: f64,
+    samples: usize,
+) -> bool {
+    let how = Sampling { samples, refine_below: Some(refine_threshold(pinion, rack)), periodic: false, stop_at_interference: true };
+    let g = rack_gap(pinion, rack, pinion_rotation, position_angle, shift, how);
+    g.overlap || g.min_gap <= 0.0
+}
+
+/// [`rack_mesh_gap`], sampled as `how` says.
+fn rack_gap(pinion: &GearSpec, rack: &GearSpec, pinion_rotation: f64, position_angle: f64, shift: f64, how: Sampling) -> MeshGap {
+    let d1 = cyl_dims(pinion);
+    let r1 = d1.pitch_r;
+    let pitch_line = r1 + d1.x * d1.m_n;
+    let reach = d1.tip_r + REACH_MARGIN;
+    let line = rack_reach_line(pinion, rack);
+    let (s, c) = position_angle.sin_cos();
+    let (n, d) = ([c, s], [-s, c]);
+    // In the mid-width section the points and the spaces move alike by half the shear.
+    let from_middle = rack_shear(rack) / 2.0 - rack_space_x(rack, rack.teeth / 2);
+    // Each rack point placed for e = 0.
+    let rack_base: Vec<P> = rack_points(rack)
+        .iter()
+        .map(|&[x, y]| {
+            let (along, out) = (x + from_middle + shift, pitch_line - y);
+            [out * n[0] + along * d[0], out * n[1] + along * d[1]]
+        })
+        .collect();
+    let pinion_side = rack_pinion_side(pinion, rack);
+    let near_pinion = |p: P| p[0] * p[0] + p[1] * p[1] < reach * reach;
+    let beyond_line = |p: P| p[0] * n[0] + p[1] * n[1] > line;
+    let base = pinion_rotation + mid_twist(pinion);
+    let mut placed = Vec::with_capacity(rack_base.len());
+    sample_pitch(how, &mut |t| {
+        let e = 2.0 * PI / pinion.teeth as f64 * t;
+        let moved = r1 * e;
+        placed.clear();
+        placed.extend(rack_base.iter().map(|p| [p[0] + moved * d[0], p[1] + moved * d[1]]));
+        let a = pinion_side.placed_pieces(base + e, [0.0, 0.0], position_angle, &beyond_line);
+        // The outline repeats its first point last: open, it is closed.
+        let b = pieces(&placed, false, &near_pinion);
+        pieces_gap(&a, &b)
+    })
+}
+
+/// The distance along n from the pinion's centre beyond which a pinion point takes part: the
+/// rack's tip line less the margin.
+fn rack_reach_line(pinion: &GearSpec, rack: &GearSpec) -> f64 {
+    let d1 = cyl_dims(pinion);
+    d1.pitch_r + d1.x * d1.m_n - rack.addendum * rack.module - REACH_MARGIN
+}
+
+/// The pinion's side of a rack pair: its points take part only beyond the rack's reach line.
+fn rack_pinion_side(pinion: &GearSpec, rack: &GearSpec) -> Side {
+    let line = rack_reach_line(pinion, rack);
+    let points = gear_outline(pinion).points;
+    let teeth = pinion.teeth as usize;
+    let n = points.len();
+    // A point at radius r has a component of at most r along n: one with r <= line never takes
+    // part. A hair of slack, as in `Side::new`.
+    let limit = line - 1e-9;
+    let out: Vec<bool> = points.iter().map(|p| limit <= 0.0 || p[0] * p[0] + p[1] * p[1] >= limit * limit).collect();
+    let far = (0..n).map(|j| out[j] || out[(j + 1) % n]).collect();
+    let window = line_window(&points, teeth, line);
+    Side { points, far, teeth, window }
+}
+
+/// The window of a pinion's `points` (as for [`tooth_window`]) outside which no point lies beyond
+/// `line` along the direction to the rack: a point at radius r and angle psi from it does when
+/// r cos psi > line, i.e. cos psi > line / r, which is least at one end of [r_min, r_max] (at
+/// r_max for a line in front of the centre).
+fn line_window(points: &[P], teeth: usize, line: f64) -> Option<Window> {
+    let (r_min, r_max) = radius_range(points, teeth)?;
+    window_from(points, teeth, (line / r_min).min(line / r_max))
 }
 
 /// The radius about the pinion's centre within which ring points take part, and the radius about
@@ -1299,6 +1490,339 @@ mod tests {
         let s = spur(20, ShiftMode::None);
         let area = polygon_area(&gear_outline(&s).points);
         assert!((area - 1221.6615).abs() < 0.5, "{area}");
+    }
+
+    /// A rack for `pinion`: its family's form, the opposite hand (a straight rack is right-handed),
+    /// its module, angles, addendum, dedendum and backlash, height 12, no fillet.
+    fn rack_for(pinion: &GearSpec, teeth: u32) -> GearSpec {
+        let (form, hand) = match (&pinion.gear_type, &pinion.hand) {
+            (GearType::Spur, _) => (Form::Straight, Hand::Right),
+            (GearType::Helical, Hand::Right) => (Form::Helical, Hand::Left),
+            (GearType::Helical, Hand::Left) => (Form::Helical, Hand::Right),
+            (other, _) => panic!("no rack for {other:?}"),
+        };
+        let mut rack = GearSpec {
+            gear_type: GearType::Rack,
+            form,
+            hand,
+            teeth,
+            rack_height: 12.0,
+            shift: ShiftMode::None,
+            centre: GearSpec::default().centre,
+            ..pinion.clone()
+        };
+        rack.print.root_fillet = false;
+        rack
+    }
+
+    /// `rack_mesh_gap` the plain way: on every sample every point of the pinion's outline turned
+    /// and every point of the rack's placed, the kept segments of each against all the kept
+    /// segments of the other (`reference_gap`). Nothing windowed, filtered by radius or sorted;
+    /// its own placement of the rack.
+    fn reference_rack_gap(
+        pinion: &GearSpec,
+        rack: &GearSpec,
+        pinion_rotation: f64,
+        position_angle: f64,
+        shift: f64,
+        samples: usize,
+    ) -> MeshGap {
+        let outline = gear_outline(pinion).points;
+        let d1 = cyl_dims(pinion);
+        let r1 = d1.pitch_r;
+        let line_distance = r1 + d1.x * d1.m_n;
+        // The pinion's tip circle and the rack's tip line, with the half millimetre of margin.
+        let pinion_reach = d1.tip_r + 0.5;
+        let rack_tips = line_distance - rack.addendum * rack.module - 0.5;
+        let n = [position_angle.cos(), position_angle.sin()];
+        let d = [-n[1], n[0]];
+        // The middle space's x at the lower face; the mid-width section moves the points and the
+        // spaces alike, so x less this is the distance from the middle space in any section.
+        let pitch = PI * cyl_dims(rack).m_t;
+        let middle = (rack.teeth / 2) as f64 * pitch;
+        // The outline repeats its first point last: drop it to have a closed polygon.
+        let mut rack_outline = crate::rack::rack_points(rack);
+        rack_outline.pop();
+        let pinion_keeps = |p: P| p[0] * n[0] + p[1] * n[1] > rack_tips;
+        let rack_keeps = |p: P| p[0].hypot(p[1]) < pinion_reach;
+        let base = pinion_rotation + mid_twist(pinion);
+        let mut result = MeshGap { min_gap: f64::INFINITY, max_gap: f64::NEG_INFINITY, overlap: false };
+        for i in 0..samples {
+            let e = 2.0 * PI / pinion.teeth as f64 * i as f64 / samples as f64;
+            let a: Vec<P> = outline.iter().map(|p| rotate(*p, base + e)).collect();
+            let b: Vec<P> = rack_outline
+                .iter()
+                .map(|&[x, y]| {
+                    let along = x - middle + shift + r1 * e;
+                    let out = line_distance - y;
+                    [out * n[0] + along * d[0], out * n[1] + along * d[1]]
+                })
+                .collect();
+            let (g, crossed) = reference_gap(&a, &b, &pinion_keeps, &rack_keeps);
+            result.min_gap = result.min_gap.min(g);
+            result.max_gap = result.max_gap.max(g);
+            result.overlap |= crossed;
+        }
+        result
+    }
+
+    /// (pinion, rack, position angle theta and pinion rotation psi in degrees)
+    type RackCase = (GearSpec, GearSpec, f64, f64);
+
+    /// Where along the rack the pinion sits, as the shift of the rack's middle space: in phase
+    /// over the middle, half and a quarter of a pitch off, over the first and the last space
+    /// (straddling an end), with each end a pitch on past the pitch point (its end segments and
+    /// a few teeth within reach), and clear of the rack.
+    fn rack_positions(pinion: &GearSpec, rack: &GearSpec, theta: f64, psi: f64) -> Vec<(&'static str, f64)> {
+        let s0 = crate::rack_pair::rack_shift(pinion, psi, theta);
+        let p = PI * cyl_dims(rack).m_t;
+        let (z, k) = (rack.teeth as f64, (rack.teeth / 2) as f64);
+        let clear = k * p + cyl_dims(pinion).tip_r + 5.0 * p;
+        vec![
+            ("middle", s0),
+            ("half a pitch off", s0 + p / 2.0),
+            ("a quarter pitch off", s0 + p / 4.0),
+            ("over the first space", s0 + k * p),
+            ("over the last space", s0 - (z - k) * p),
+            ("past the first space", s0 + (k + 1.0) * p),
+            ("past the last space", s0 - (z - k + 1.0) * p),
+            ("clear of the rack", s0 + clear),
+        ]
+    }
+
+    /// Compares `rack_mesh_gap` with the reference on each case, position and fillet setting at
+    /// `samples` samples; gives the counts of comparisons, collisions and clear meshes.
+    fn compare_rack(cases: &[RackCase], samples: usize, positions: &[&str]) -> (usize, usize, usize) {
+        let (mut compared, mut overlapping, mut clear, mut ends_in_reach) = (0, 0, 0, 0);
+        for (pinion, rack, theta_deg, psi_deg) in cases {
+            let (theta, psi) = (theta_deg.to_radians(), psi_deg.to_radians());
+            for (place, shift) in rack_positions(pinion, rack, theta, psi) {
+                if !positions.is_empty() && !positions.contains(&place) {
+                    continue;
+                }
+                for root_fillet in [false, true] {
+                    let p = with_fillet(pinion, root_fillet);
+                    let what = format!(
+                        "{:?} z{} {:?} on rack z{} theta {theta_deg} psi {psi_deg} {place} fillet {root_fillet} samples {samples}",
+                        p.gear_type, p.teeth, p.shift, rack.teeth
+                    );
+                    assert_eq!(p.validate(), Ok(()), "{what}");
+                    assert_eq!(rack.validate(), Ok(()), "{what}");
+                    let new = rack_mesh_gap(&p, rack, psi, theta, shift, samples);
+                    let old = reference_rack_gap(&p, rack, psi, theta, shift, samples);
+                    let what = format!("{what}: {new:?} != {old:?}");
+                    assert_eq!(new.overlap, old.overlap, "{what}");
+                    for (a, b) in [(new.min_gap, old.min_gap), (new.max_gap, old.max_gap)] {
+                        assert!(a == b || (a - b).abs() < 1e-12, "{what}");
+                    }
+                    if place == "clear of the rack" {
+                        assert!(old.min_gap.is_infinite() && !old.overlap, "{what}");
+                    } else {
+                        ends_in_reach += usize::from(place.starts_with("past") && old.min_gap.is_finite());
+                    }
+                    compared += 1;
+                    overlapping += usize::from(old.overlap);
+                    clear += usize::from(!old.overlap && old.min_gap > 0.0 && old.min_gap.is_finite());
+                }
+            }
+        }
+        // The positions past an end reach the end's segments for all but the smallest pinions.
+        if positions.is_empty() {
+            assert!(2 * ends_in_reach >= 4 * cases.len(), "{ends_in_reach} of {} past an end in reach", 4 * cases.len());
+        }
+        (compared, overlapping, clear)
+    }
+
+    /// Small pinions (profile shifted, undercut, helical at 45 degrees), ordinary and large ones,
+    /// short and long racks, straight and helical, a pair whose least gap is at the tips and
+    /// roots, at position angles round the turn.
+    fn rack_cases() -> Vec<RackCase> {
+        let (auto, none) = (ShiftMode::Auto, ShiftMode::None);
+        let z4 = GearSpec { helix_angle_deg: 45.0, ..helical(4, Hand::Right, auto.clone(), 10.0) };
+        let z10 = spur(10, auto.clone());
+        let z10_undercut = spur(10, none.clone());
+        let z20 = spur(20, none.clone());
+        let hz20 = helical(20, Hand::Right, none.clone(), 10.0);
+        let m1 = |s: GearSpec| GearSpec { module: 1.0, ..s };
+        let z300 = m1(spur(300, none.clone()));
+        let z8 = spur(8, auto.clone());
+        let z12 = spur(12, ShiftMode::Manual(0.4));
+        let z25 = spur(25, ShiftMode::Manual(-0.2));
+        let z17 = helical(17, Hand::Left, auto, 8.0);
+        let z400 = m1(spur(400, none.clone()));
+        let z400_m2 = spur(400, none.clone());
+        // A tip clearance of 0.03 mm, less than the flanks' 0.047: the least gap is at the roots.
+        let tight = GearSpec { module: 0.3, dedendum: 1.1, ..spur(20, none) };
+        vec![
+            // The brief's six.
+            (z4.clone(), rack_for(&z4, 10), 0.0, 0.0),
+            (z10.clone(), rack_for(&z10, 10), 0.0, 0.0),
+            (z10_undercut.clone(), rack_for(&z10_undercut, 10), -90.0, 0.0),
+            (z20.clone(), rack_for(&z20, 10), 37.0, 11.0),
+            (hz20.clone(), rack_for(&hz20, 10), 200.0, 7.0),
+            (z300.clone(), rack_for(&z300, 200), 0.0, 0.0),
+            // Short racks, shifted small pinions, a left-hand pinion, the largest pinions.
+            (z4.clone(), rack_for(&z4, 4), 150.0, 3.0),
+            (z8.clone(), rack_for(&z8, 6), -45.0, 2.0),
+            (z12.clone(), rack_for(&z12, 4), 90.0, 0.0),
+            (z25.clone(), rack_for(&z25, 30), 120.0, 3.0),
+            (z17.clone(), rack_for(&z17, 12), -120.0, 1.0),
+            (tight.clone(), rack_for(&tight, 30), 60.0, 1.0),
+            (z400.clone(), rack_for(&z400, 200), 30.0, 0.5),
+            (z400_m2.clone(), rack_for(&z400_m2, 200), 270.0, 0.0),
+        ]
+    }
+
+    fn check_rack_cases(range: Range<usize>) -> (usize, usize, usize) {
+        compare_rack(&rack_cases()[range], BROAD_SAMPLES, &[])
+    }
+
+    // Split so that they run in parallel.
+    #[test]
+    fn the_rack_check_matches_the_reference_small_pinions() {
+        let (compared, overlapping, clear) = check_rack_cases(0..3);
+        assert_eq!(compared, 48);
+        assert!(overlapping >= 6 && clear >= 6, "{overlapping} overlapping, {clear} clear");
+    }
+
+    #[test]
+    fn the_rack_check_matches_the_reference_ordinary_and_helical() {
+        let (compared, overlapping, clear) = check_rack_cases(3..6);
+        assert_eq!(compared, 48);
+        assert!(overlapping >= 6 && clear >= 12, "{overlapping} overlapping, {clear} clear");
+    }
+
+    #[test]
+    fn the_rack_check_matches_the_reference_short_racks_and_shifted_pinions() {
+        let (compared, overlapping, clear) = check_rack_cases(6..12);
+        assert_eq!(compared, 96);
+        assert!(overlapping >= 10 && clear >= 20, "{overlapping} overlapping, {clear} clear");
+    }
+
+    #[test]
+    fn the_rack_check_matches_the_reference_large_pinions() {
+        let (compared, overlapping, clear) = check_rack_cases(12..14);
+        assert_eq!(compared, 32);
+        assert!(overlapping >= 4 && clear >= 8, "{overlapping} overlapping, {clear} clear");
+    }
+
+    #[test]
+    fn the_rack_check_at_the_guard_sample_count() {
+        let cases = rack_cases();
+        let subset = [cases[2].clone(), cases[4].clone(), cases[5].clone(), cases[8].clone(), cases[11].clone()];
+        let places = ["middle", "half a pitch off", "over the first space", "over the last space"];
+        let (compared, overlapping, clear) = compare_rack(&subset, MESH_SAMPLES, &places);
+        assert_eq!(compared, 40);
+        assert!(overlapping >= 8 && clear >= 8, "{overlapping} overlapping, {clear} clear");
+    }
+
+    #[test]
+    fn the_rack_window_keeps_few_teeth() {
+        // The pinion's teeth that can reach past the rack's tip line, with a pitch of margin.
+        for (pinion, most) in [(spur(20, ShiftMode::None), 9), (GearSpec { module: 1.0, ..spur(400, ShiftMode::None) }, 26)] {
+            let rack = rack_for(&pinion, 10);
+            let side = rack_pinion_side(&pinion, &rack);
+            let kept = most_teeth_kept(&side);
+            assert!(kept > 0 && kept <= most, "z{}: {kept} of {}, {:?}", pinion.teeth, pinion.teeth, side.window);
+        }
+    }
+
+    /// A gap of 0.047 everywhere but a dip at `t0` that falls below 0 over 0.43 of a regular step
+    /// (of 48 per pitch) and lies between two samples, where it is still 0.017: the
+    /// gaps of a collision the regular samples step over. Counts its calls.
+    fn dip(t0: f64, calls: &mut usize) -> impl FnMut(f64) -> (f64, bool) + '_ {
+        let w = 1.0 / 48.0;
+        move |t| {
+            *calls += 1;
+            let g = 0.047 - 0.06 * (1.0 - (t - t0).abs() / w).max(0.0);
+            (g, g < 0.0)
+        }
+    }
+
+    #[test]
+    fn the_refinement_finds_a_collision_between_samples() {
+        let plain = Sampling { samples: 48, refine_below: None, periodic: true, stop_at_interference: false };
+        let refined = Sampling { refine_below: Some(0.0235), ..plain };
+        for t0 in [10.5 / 48.0, 0.5 / 48.0, 47.5 / 48.0] {
+            let mut calls = 0;
+            let g = sample_pitch(plain, &mut dip(t0, &mut calls));
+            assert!(!g.overlap && g.min_gap > 0.016, "t0 {t0}: {g:?}");
+            assert_eq!(calls, 48);
+            let mut calls = 0;
+            let g = sample_pitch(refined, &mut dip(t0, &mut calls));
+            assert!(g.overlap && g.min_gap < 0.0, "t0 {t0}: {g:?}");
+            // Only the neighbourhood of the dip is refined.
+            assert!(calls > 48 && calls < 48 + 60, "t0 {t0}: {calls} calls");
+            let mut calls = 0;
+            let stops = sample_pitch(Sampling { stop_at_interference: true, ..refined }, &mut dip(t0, &mut calls));
+            assert!(stops.overlap, "t0 {t0}");
+        }
+        // A rack is not periodic: a dip just before the first sample is not one it travels to,
+        // one just before the end of the pitch is.
+        let rack = Sampling { periodic: false, ..refined };
+        let mut calls = 0;
+        assert!(!sample_pitch(rack, &mut dip(-0.4 / 48.0, &mut calls)).overlap);
+        let mut calls = 0;
+        assert!(sample_pitch(rack, &mut dip(47.6 / 48.0, &mut calls)).overlap);
+    }
+
+    #[test]
+    fn the_refinement_costs_nothing_near_the_nominal_gap() {
+        let refined = Sampling { samples: 48, refine_below: Some(0.0235), periodic: false, stop_at_interference: false };
+        let mut calls = 0;
+        let g = sample_pitch(refined, &mut |t| {
+            calls += 1;
+            (0.047 + 0.0001 * (40.0 * t).sin(), false)
+        });
+        assert_eq!(calls, 48);
+        assert!(g.min_gap > 0.046 && g.max_gap < 0.048, "{g:?}");
+        // Gaps below the threshold everywhere (no backlash): every 1/1440 of the pitch, once.
+        let mut calls = 0;
+        let g = sample_pitch(refined, &mut |_| {
+            calls += 1;
+            (0.0003, false)
+        });
+        assert_eq!(calls, 1441);
+        assert_eq!(g.min_gap, 0.0003);
+        // The threshold: half the flanks' nominal gap, at least the floor.
+        let z20 = spur(20, ShiftMode::None);
+        assert!((refine_threshold(&z20, &rack_for(&z20, 10)) - 0.046985 / 2.0).abs() < 1e-6);
+        let mut tight = z20.clone();
+        tight.print.backlash = 0.0;
+        assert_eq!(refine_threshold(&tight, &rack_for(&tight, 10)), REFINE_FLOOR);
+    }
+
+    #[test]
+    fn the_refined_rack_check_matches_a_dense_reference() {
+        // Pairs whose least gap is a few micrometres or less (the rack's tip corner passing a
+        // pinion flank near its base circle; found by a sweep of 20,490 pairs) and their
+        // neighbours that just collide, at pressure angle 14.5.
+        let at_14_5 = |s: GearSpec| GearSpec { pressure_angle_deg: 14.5, ..s };
+        let helical_30 = |teeth, shift| GearSpec { helix_angle_deg: 30.0, ..helical(teeth, Hand::Right, shift, 10.0) };
+        let pinions = [
+            at_14_5(spur(15, ShiftMode::Manual(0.1))),
+            at_14_5(spur(15, ShiftMode::Manual(0.09))),
+            at_14_5(spur(29, ShiftMode::Manual(-0.5))),
+            at_14_5(spur(29, ShiftMode::Manual(-0.51))),
+            at_14_5(helical_30(12, ShiftMode::None)),
+            at_14_5(helical_30(12, ShiftMode::Manual(-0.005))),
+        ];
+        let dense = FINE_PER_PITCH;
+        let (mut colliding, mut clear) = (0, 0);
+        for pinion in &pinions {
+            let rack = rack_for(pinion, 20);
+            assert_eq!(pinion.validate(), Ok(()), "{pinion:?}");
+            assert_eq!(rack.validate(), Ok(()), "{rack:?}");
+            let shift = crate::rack_pair::rack_shift(pinion, 0.0, 0.0);
+            let reference = reference_rack_gap(pinion, &rack, 0.0, 0.0, shift, dense);
+            let collides = reference.overlap || reference.min_gap <= 0.0;
+            let what = format!("z{} {:?}: dense {reference:?}", pinion.teeth, pinion.shift);
+            assert_eq!(rack_interferes(pinion, &rack, 0.0, 0.0, shift, MESH_SAMPLES), collides, "{what}");
+            assert!(reference.min_gap < 0.004, "{what}");
+            colliding += usize::from(collides);
+            clear += usize::from(!collides);
+        }
+        assert!(colliding >= 2 && clear >= 2, "{colliding} colliding, {clear} clear");
     }
 
     #[test]
