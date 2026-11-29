@@ -1,6 +1,6 @@
 //! Derived dimensions of a cylindrical gear. Lengths in mm, angles in radians.
 
-use crate::spec::{GearSpec, GearType, Hand, ShiftMode};
+use crate::spec::{Form, GearSpec, GearType, Hand, ShiftMode};
 
 /// Transverse (plane of rotation) dimensions of a cylindrical gear.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,14 +41,89 @@ pub fn undercut_free_shift(addendum: f64, teeth: u32, alpha_t: f64, beta: f64) -
     addendum - teeth as f64 * alpha_t.sin().powi(2) / (2.0 * beta.cos())
 }
 
+/// The transverse dimensions of `spec`. A ring's are given in the internal convention: `tip_r` is
+/// the inner circle of its tooth tips, `root_r` the outer circle of its roots, `base_half_angle`
+/// half a tooth space at the base circle; a rack's radii are infinite.
 pub fn cyl_dims(spec: &GearSpec) -> CylDims {
+    match spec.gear_type {
+        GearType::Ring => ring_dims(spec),
+        GearType::Rack => rack_dims(spec),
+        GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => wheel_dims(spec),
+    }
+}
+
+/// The external gear whose teeth are a ring's tooth spaces: the ring's family with addendum and
+/// dedendum swapped and the backlash negative (it widens the ring's spaces by half of it), no
+/// shift, fillet, chamfer or centre features. Not validated.
+pub fn ring_virtual(ring: &GearSpec) -> GearSpec {
+    let base = GearSpec::default();
+    let mut v = GearSpec {
+        gear_type: ring.family(),
+        addendum: ring.dedendum,
+        dedendum: ring.addendum,
+        shift: ShiftMode::None,
+        centre: base.centre,
+        form: Form::Straight,
+        ring_rim: 0.0,
+        ..ring.clone()
+    };
+    v.print.backlash = -ring.print.backlash;
+    v.print.root_fillet = false;
+    v.print.tooth_chamfer = 0.0;
+    v
+}
+
+/// The outside radius of a ring gear: its root circle plus the rim.
+pub fn ring_outer_radius(ring: &GearSpec) -> f64 {
+    let d = cyl_dims(ring);
+    d.pitch_r + ring.dedendum * d.m_n + ring.ring_rim
+}
+
+fn ring_dims(ring: &GearSpec) -> CylDims {
+    let v = wheel_dims(&ring_virtual(ring));
+    let tip_r = v.root_r;
+    // Half a space at the tip circle; radial flanks inside the base circle.
+    let half_space = if tip_r >= v.base_r { v.base_half_angle - inv((v.base_r / tip_r).acos()) } else { v.base_half_angle };
+    CylDims {
+        x: 0.0,
+        tip_r,
+        root_r: v.tip_r,
+        tooth_thickness_t: std::f64::consts::PI * v.m_t / 2.0 - ring.print.backlash / 2.0,
+        tip_land: tip_r * (2.0 * std::f64::consts::PI / ring.teeth as f64 - 2.0 * half_space),
+        ..v
+    }
+}
+
+fn rack_dims(rack: &GearSpec) -> CylDims {
+    let m = rack.module;
+    let beta = rack.helix_rad();
+    let alpha = rack.pressure_angle_deg.to_radians();
+    let m_t = m / beta.cos();
+    let alpha_t = (alpha.tan() / beta.cos()).atan();
+    let thickness = std::f64::consts::PI * m_t / 2.0 - rack.print.backlash / 2.0;
+    CylDims {
+        m_n: m,
+        m_t,
+        alpha_t,
+        x: 0.0,
+        pitch_r: f64::INFINITY,
+        base_r: f64::INFINITY,
+        tip_r: f64::INFINITY,
+        root_r: f64::INFINITY,
+        tooth_thickness_t: thickness,
+        base_half_angle: 0.0,
+        tip_land: thickness - 2.0 * rack.addendum * m * alpha_t.tan(),
+        twist_rad: 0.0,
+        row_width: rack.face_width,
+        row_twist_rad: 0.0,
+    }
+}
+
+fn wheel_dims(spec: &GearSpec) -> CylDims {
     let m = spec.module;
     let z = spec.teeth as f64;
     let alpha = spec.pressure_angle_deg.to_radians();
-    let beta = match spec.gear_type {
-        GearType::Spur => 0.0,
-        GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => spec.helix_angle_deg.to_radians(),
-    };
+    let beta = spec.helix_rad();
     let m_t = m / beta.cos();
     let alpha_t = (alpha.tan() / beta.cos()).atan();
     let x = match spec.shift {
@@ -77,12 +152,14 @@ pub fn cyl_dims(spec: &GearSpec) -> CylDims {
         GearType::Spur | GearType::Helical => spec.face_width,
         GearType::Herringbone => spec.face_width / 2.0,
         GearType::DoubleHelical => (spec.face_width - spec.groove_width) / 2.0,
+        GearType::Ring | GearType::Rack => unreachable!("cyl_dims gives rings and racks their own dimensions"),
     };
     let (twist_rad, row_twist_rad) = match spec.gear_type {
         GearType::Spur => (0.0, 0.0),
         GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => {
             (spec.face_width * twist_rate, row_width * twist_rate)
         }
+        GearType::Ring | GearType::Rack => unreachable!("cyl_dims gives rings and racks their own dimensions"),
     };
     CylDims {
         m_n: m,
@@ -241,5 +318,100 @@ mod tests {
     fn auto_shift_is_zero_for_20_teeth() {
         let s = GearSpec { shift: ShiftMode::Auto, ..GearSpec::default() };
         close(cyl_dims(&s).x, 0.0);
+    }
+
+    fn close6(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-6, "{a} != {b}");
+    }
+
+    fn ring(teeth: u32, form: crate::spec::Form) -> GearSpec {
+        let mut s = GearSpec { gear_type: GearType::Ring, teeth, form, ring_rim: 5.0, ..GearSpec::default() };
+        s.print.root_fillet = false;
+        s
+    }
+
+    #[test]
+    fn ring_dims_follow_the_internal_convention() {
+        use crate::spec::Form;
+        let r = ring(60, Form::Straight);
+        let d = cyl_dims(&r);
+        close6(d.tip_r, 58.0);
+        close6(d.root_r, 62.5);
+        close6(d.base_r, 56.381557);
+        close6(d.tip_land, 1.784783);
+        close6(d.x, 0.0);
+        close6(d.tooth_thickness_t, 3.091593);
+        close6(ring_outer_radius(&r), 67.5);
+        let v = cyl_dims(&ring_virtual(&r));
+        close6(v.tooth_thickness_t, 3.191593);
+        close6(v.tip_land, 1.166266);
+        close6(d.base_half_angle, v.base_half_angle);
+
+        let h = GearSpec { helix_angle_deg: 20.0, ..ring(60, Form::Helical) };
+        let d = cyl_dims(&h);
+        close6(d.tip_r, 61.850666);
+        close6(d.root_r, 66.350666);
+        close6(d.base_r, 59.540438);
+        close6(d.tip_land, 1.865209);
+        close6(d.twist_rad.to_degrees(), 3.266052);
+        close6(crate::phase::mid_twist(&h).to_degrees(), 1.633026);
+        // a herringbone ring sweeps half its width
+        let hb = cyl_dims(&GearSpec { form: Form::Herringbone, ..h.clone() });
+        close6(hb.row_width, 5.0);
+        close6(crate::phase::mid_twist(&GearSpec { form: Form::Herringbone, ..h }).to_degrees(), 1.633026);
+    }
+
+    #[test]
+    fn ring_virtual_swaps_addendum_and_dedendum() {
+        use crate::spec::{Form, ShiftMode};
+        let mut r = GearSpec { shift: ShiftMode::Manual(0.3), ..ring(60, Form::Helical) };
+        r.print.tooth_chamfer = 0.2;
+        r.print.root_fillet = true;
+        r.centre.bore = crate::spec::Bore::Round { d: 5.0 };
+        let v = ring_virtual(&r);
+        assert_eq!(v.gear_type, GearType::Helical);
+        assert_eq!((v.addendum, v.dedendum), (1.25, 1.0));
+        assert_eq!(v.print.backlash, -0.1);
+        assert_eq!(v.shift, ShiftMode::None);
+        assert!(!v.print.root_fillet);
+        assert_eq!(v.print.tooth_chamfer, 0.0);
+        assert_eq!(v.centre, GearSpec::default().centre);
+        assert_eq!((v.form, v.ring_rim), (Form::Straight, 0.0));
+    }
+
+    #[test]
+    fn ring_outline_areas() {
+        use crate::outline::{outline_area, tooth_segments};
+        use crate::spec::Form;
+        let area = |r: &GearSpec| outline_area(&tooth_segments(&cyl_dims(&ring_virtual(r)), r.teeth, false), r.teeth);
+        let helical = GearSpec { helix_angle_deg: 20.0, ..ring(60, Form::Helical) };
+        for (r, expected) in [
+            (ring(60, Form::Straight), 11357.4818),
+            (helical, 12861.0949),
+            (ring(50, Form::Straight), 7891.9542),
+            (ring(40, Form::Straight), 5054.6790),
+            (ring(400, Form::Straight), 503034.4495),
+        ] {
+            let a = area(&r);
+            assert!((a - expected).abs() < 1e-4, "z{} {:?}: {a} != {expected}", r.teeth, r.form);
+        }
+    }
+
+    #[test]
+    fn rack_dims() {
+        let rack = GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, ..GearSpec::default() };
+        let d = cyl_dims(&rack);
+        close6(d.m_t, 2.0);
+        close6(d.x, 0.0);
+        assert!(d.pitch_r.is_infinite() && d.base_r.is_infinite() && d.tip_r.is_infinite() && d.root_r.is_infinite());
+        close6(d.tooth_thickness_t, 3.091593);
+        close6(d.tip_land, 1.635712);
+        assert_eq!((d.base_half_angle, d.twist_rad, d.row_twist_rad), (0.0, 0.0, 0.0));
+        close6(d.row_width, 10.0);
+        let helical = GearSpec { form: crate::spec::Form::Helical, ..rack };
+        let d = cyl_dims(&helical);
+        close6(d.tip_land, 1.743897);
+        assert_eq!(d.twist_rad, 0.0);
+        assert_eq!(crate::phase::mid_twist(&helical), 0.0);
     }
 }

@@ -7,7 +7,7 @@
 //! is an error naming the key; an absent key takes the dialog's default.
 
 use crate::frame::Axis;
-use gear_math::spec::{BodyStyle, Bore, Centre, GearSpec, GearType, Hand, Print, SetScrew, ShiftMode, SpecError};
+use gear_math::spec::{BodyStyle, Bore, Centre, Form, GearSpec, GearType, Hand, Print, SetScrew, ShiftMode, SpecError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -223,6 +223,9 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
             tooth_chamfer: if spur { tooth_chamfer } else { 0.0 },
             root_fillet,
         },
+        form: Form::Straight,
+        ring_rim: 0.0,
+        rack_height: 0.0,
     };
     Ok(CreateParams { spec, placement: Placement { origin, axis }, gear_id })
 }
@@ -241,6 +244,9 @@ pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) 
             GearType::Helical => "helical",
             GearType::Herringbone => "herringbone",
             GearType::DoubleHelical => "double_helical",
+            // Stage 2b: parse_create does not read these yet (Task 2).
+            GearType::Ring => "ring",
+            GearType::Rack => "rack",
         }
         .into(),
     );

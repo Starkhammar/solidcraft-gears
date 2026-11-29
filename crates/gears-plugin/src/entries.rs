@@ -325,6 +325,9 @@ fn component_name(spec: &GearSpec, id: &str) -> String {
         GearType::Helical => ("Helical", format!(" β{}", spec.helix_angle_deg)),
         GearType::Herringbone => ("Herringbone", format!(" β{}", spec.helix_angle_deg)),
         GearType::DoubleHelical => ("Double helical", format!(" β{}", spec.helix_angle_deg)),
+        // Stage 2b: placeholders until rings and racks can be made (Task 2 names them).
+        GearType::Ring => ("Ring", String::new()),
+        GearType::Rack => ("Rack", String::new()),
     };
     let name = format!("{kind} m{} z{}{helix}", spec.module, spec.teeth);
     if id == "g1" {

@@ -50,13 +50,6 @@ pub struct ParallelPair {
     pub ratio: f64,
 }
 
-fn helix(spec: &GearSpec) -> f64 {
-    match spec.gear_type {
-        GearType::Spur => 0.0,
-        GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => spec.helix_angle_deg.to_radians(),
-    }
-}
-
 /// The pair's geometry, without checking that the two can mesh (both share m_t and alpha_t).
 ///
 /// When no working pressure angle up to 85 degrees closes the flanks without play (profile shifts
@@ -75,7 +68,7 @@ pub fn parallel_geometry(picked: &GearSpec, partner: &GearSpec) -> ParallelPair 
     let path = |d: &CylDims| (d.tip_r * d.tip_r - d.base_r * d.base_r).sqrt();
     let contact_ratio = (path(&d1) + path(&d2) - a_w * alpha_wt.sin()) / (PI * d1.m_t * alpha_t.cos());
     let row = d1.row_width.min(d2.row_width);
-    let overlap_ratio = row * helix(picked).sin() / (PI * d1.m_n);
+    let overlap_ratio = row * picked.helix_rad().sin() / (PI * d1.m_n);
     let tip_clearance = (a_w - d1.tip_r - d2.root_r).min(a_w - d2.tip_r - d1.root_r);
     ParallelPair {
         centre_distance: a_w,
@@ -94,6 +87,8 @@ fn type_name(gear_type: &GearType) -> &'static str {
         GearType::Helical => "helical",
         GearType::Herringbone => "herringbone",
         GearType::DoubleHelical => "double helical",
+        GearType::Ring => "ring gear",
+        GearType::Rack => "rack",
     }
 }
 
@@ -117,6 +112,9 @@ fn face_width_refusal<T>() -> Result<T, SpecError> {
 // `!(total >= 1.0)` is meant: it also refuses NaN.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelPair, SpecError> {
+    if [picked, partner].iter().any(|s| matches!(s.gear_type, GearType::Ring | GearType::Rack)) {
+        return refuse("type", "a ring gear meshes only with a pinion inside it and a rack only with a pinion beside it");
+    }
     if picked.gear_type != partner.gear_type {
         return type_refusal(&picked.gear_type);
     }
@@ -183,7 +181,7 @@ fn collision_refusal<T>(picked: &GearSpec, partner: &GearSpec) -> Result<T, Spec
     // not the undercut a cutter would leave, and the partner's tips run into it.
     let undercut = |s: &GearSpec| {
         let d = cyl_dims(s);
-        d.x < undercut_free_shift(s.addendum, s.teeth, d.alpha_t, helix(s)) - 1e-9
+        d.x < undercut_free_shift(s.addendum, s.teeth, d.alpha_t, s.helix_rad()) - 1e-9
     };
     let plain = "the teeth of this pair would collide";
     let reason = match (undercut(picked), undercut(partner)) {
@@ -745,5 +743,17 @@ mod tests {
         assert_eq!(format_ratio(999_999.0), "999999");
         assert_eq!(format_ratio(1e6), "1e6");
         assert_eq!(format_ratio(1.5e300), "1.5e300");
+    }
+
+    #[test]
+    fn check_external_refuses_rings_and_racks() {
+        let spur = spur(20, ShiftMode::None);
+        let ring = GearSpec { gear_type: GearType::Ring, teeth: 60, ring_rim: 5.0, ..spur.clone() };
+        let rack = GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, ..spur.clone() };
+        let reason = "a ring gear meshes only with a pinion inside it and a rack only with a pinion beside it";
+        for (picked, partner) in [(&spur, &ring), (&ring, &spur), (&spur, &rack), (&rack, &spur), (&ring, &ring), (&rack, &rack)] {
+            let e = check_external(picked, partner).unwrap_err();
+            assert_eq!((e.field, e.reason.as_str()), ("type", reason), "{:?} + {:?}", picked.gear_type, partner.gear_type);
+        }
     }
 }

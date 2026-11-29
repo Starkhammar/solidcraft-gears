@@ -16,7 +16,7 @@ use gear_math::crossed::{check_crossed, crossed_partner};
 use gear_math::dims::cyl_dims;
 use gear_math::mesh::{mesh_partner, parallel_geometry, teeth_for_ratio};
 use gear_math::phase::external_phase;
-use gear_math::spec::{GearSpec, GearType, Hand, Print, SpecError};
+use gear_math::spec::{Form, GearSpec, GearType, Hand, Print, SpecError};
 use serde_json::{json, Value};
 
 /// The gear a mate starts from: its id and record, where it now stands (`current`), its
@@ -264,6 +264,9 @@ fn shaft_spec(picked: &Picked, params: &MateParams, teeth: u32, face_width: f64)
             tooth_chamfer: if spur { params.tooth_chamfer } else { 0.0 },
             root_fillet: params.root_fillet,
         },
+        form: Form::Straight,
+        ring_rim: 0.0,
+        rack_height: 0.0,
     };
     spec.validate().map_err(|e| EntryError::Invalid(on_shown_field(e, params, picked_id, picked)))?;
     Ok(spec)

@@ -1,7 +1,8 @@
 //! Gear specification types and validation. Lengths in mm, angles in degrees.
 
 use crate::centre::{bore_cut_diameter, bore_size, nut_slot, screw, screw_side_wall};
-use crate::dims::cyl_dims;
+use crate::dims::{cyl_dims, ring_outer_radius, ring_virtual};
+use crate::rack::rack_length;
 use crate::pockets::{hole_diameter, pocket_radii, spoke_span, MIN_HOLE_DIAMETER, MIN_RING_WIDTH, POCKET_CLEARANCE};
 use std::f64::consts::PI;
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,20 @@ pub enum GearType {
     Herringbone,
     /// Two helical rows of opposite hand with a groove between them.
     DoubleHelical,
+    /// An internal gear: teeth on the inside of a rim.
+    Ring,
+    /// A straight bar of teeth: a gear of infinite radius.
+    Rack,
+}
+
+/// The tooth form of a ring gear or a rack.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Form {
+    Straight,
+    Helical,
+    /// Rings only.
+    Herringbone,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -96,6 +111,12 @@ pub struct GearSpec {
     pub dedendum: f64,
     pub centre: Centre,
     pub print: Print,
+    /// The tooth form of a ring gear or a rack; `Straight` for every other type.
+    pub form: Form,
+    /// The rim outside a ring gear's tooth roots, mm; 0 for every other type.
+    pub ring_rim: f64,
+    /// A rack's whole height from its tooth tips to its back, mm; 0 for every other type.
+    pub rack_height: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -139,11 +160,33 @@ impl Default for GearSpec {
                 web_thickness: 0.0,
             },
             print: Print { backlash: 0.1, bore_oversize: 0.2, tooth_chamfer: 0.0, root_fillet: true },
+            form: Form::Straight,
+            ring_rim: 0.0,
+            rack_height: 0.0,
         }
     }
 }
 
 impl GearSpec {
+    /// The wheel type whose teeth this gear has: a ring's or a rack's by its form (spur, helical
+    /// or herringbone); every other type is its own family.
+    pub fn family(&self) -> GearType {
+        match (&self.gear_type, &self.form) {
+            (GearType::Ring | GearType::Rack, Form::Straight) => GearType::Spur,
+            (GearType::Ring | GearType::Rack, Form::Helical) => GearType::Helical,
+            (GearType::Ring | GearType::Rack, Form::Herringbone) => GearType::Herringbone,
+            (t, _) => t.clone(),
+        }
+    }
+
+    /// The helix angle of the gear's family in radians: 0 for the spur family.
+    pub fn helix_rad(&self) -> f64 {
+        match self.family() {
+            GearType::Spur => 0.0,
+            _ => self.helix_angle_deg.to_radians(),
+        }
+    }
+
     /// Checks every rule, including those that need the root circle.
     // `!(x > 0.0)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -152,7 +195,8 @@ impl GearSpec {
         if !(0.3..=20.0).contains(&self.module) {
             return err("module", "module must be between 0.3 and 20 mm");
         }
-        if !(4..=400).contains(&self.teeth) {
+        let wheel = !matches!(self.gear_type, GearType::Ring | GearType::Rack);
+        if wheel && !(4..=400).contains(&self.teeth) {
             return err("teeth", "teeth must be between 4 and 400");
         }
         if !(14.5..=30.0).contains(&self.pressure_angle_deg) {
@@ -169,11 +213,11 @@ impl GearSpec {
                 return err("groove_width", "each tooth row, (face width - groove width) / 2, must be at least 1 mm wide");
             }
         }
-        if self.gear_type != GearType::Spur && !(0.0..=45.0).contains(&self.helix_angle_deg) {
+        if self.family() != GearType::Spur && !(0.0..=45.0).contains(&self.helix_angle_deg) {
             return err("helix_angle", "helix angle must be between 0 and 45 degrees");
         }
-        if let ShiftMode::Manual(x) = self.shift {
-            if !(-0.6..=1.0).contains(&x) {
+        if let (true, ShiftMode::Manual(x)) = (wheel, &self.shift) {
+            if !(-0.6..=1.0).contains(x) {
                 return err("profile_shift", "profile shift must be between -0.6 and 1.0");
             }
         }
@@ -188,6 +232,11 @@ impl GearSpec {
         }
         if !(0.0..=1.0).contains(&self.print.bore_oversize) {
             return err("bore_oversize", "bore oversize must be between 0 and 1 mm");
+        }
+        match self.gear_type {
+            GearType::Ring => return self.validate_ring(),
+            GearType::Rack => return self.validate_rack(),
+            GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => {}
         }
         let dims = cyl_dims(self);
         if !(dims.root_r > 0.0) {
@@ -241,8 +290,11 @@ impl GearSpec {
         if let ShiftMode::Manual(x) = self.shift {
             fields.push(("profile_shift", x));
         }
-        if self.gear_type == GearType::DoubleHelical {
-            fields.push(("groove_width", self.groove_width));
+        match self.gear_type {
+            GearType::DoubleHelical => fields.push(("groove_width", self.groove_width)),
+            GearType::Ring => fields.push(("ring_rim", self.ring_rim)),
+            GearType::Rack => fields.push(("rack_height", self.rack_height)),
+            GearType::Spur | GearType::Helical | GearType::Herringbone => {}
         }
         match c.bore {
             Bore::None => {}
@@ -260,6 +312,68 @@ impl GearSpec {
             Some((field, _)) => err(field, format!("{} must be a finite number", field.replace('_', " "))),
             None => Ok(()),
         }
+    }
+
+    /// The rules of a ring gear, after the shared ones of [`GearSpec::validate`].
+    // `!(x >= y)` and the like are meant: they also refuse NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    fn validate_ring(&self) -> Result<(), SpecError> {
+        if !(10..=400).contains(&self.teeth) {
+            return err("teeth", "a ring gear needs 10 to 400 teeth");
+        }
+        if !(self.ring_rim >= self.module) {
+            return err("ring_rim", "rim thickness must be at least one module");
+        }
+        let d = cyl_dims(self);
+        if 2.0 * d.root_r > MAX_TIP_DIAMETER {
+            return err("module", "the ring is larger than 2000 mm across");
+        }
+        if 2.0 * ring_outer_radius(self) > MAX_TIP_DIAMETER {
+            return err("ring_rim", "the ring is larger than 2000 mm across: use a thinner rim");
+        }
+        if d.row_twist_rad.abs() > MAX_TWIST_TURNS * 2.0 * PI {
+            return err("face_width", "the gear is too wide for this helix angle and tooth count: its teeth would turn more than 4 times");
+        }
+        if !(cyl_dims(&ring_virtual(self)).tip_land > 0.0) {
+            return err("dedendum", "the ring's tooth spaces come to a point at the root: use a smaller dedendum");
+        }
+        if !(d.tip_land > 0.0) {
+            return err("teeth", "the ring's teeth come to a point at this tooth count");
+        }
+        Ok(())
+    }
+
+    /// The rules of a rack, after the shared ones of [`GearSpec::validate`].
+    // `!(x >= y)` and the like are meant: they also refuse NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    fn validate_rack(&self) -> Result<(), SpecError> {
+        if !(4..=200).contains(&self.teeth) {
+            return err("teeth", "a rack has 4 to 200 teeth");
+        }
+        if self.form == Form::Herringbone {
+            return err("form", "a rack is straight or helical");
+        }
+        if rack_length(self) > MAX_TIP_DIAMETER {
+            return err("teeth", "the rack is longer than 2000 mm");
+        }
+        let m = self.module;
+        let teeth_height = (self.addendum + self.dedendum) * m;
+        if !(self.rack_height >= teeth_height + 1.0) {
+            return err(
+                "rack_height",
+                format!("the rack must be at least 1 mm taller than its teeth ({:.2} mm)", teeth_height + 1.0),
+            );
+        }
+        let d = cyl_dims(self);
+        if !(d.tip_land > 0.0) {
+            return err("addendum", "the rack's teeth come to a point: use a smaller addendum or less backlash");
+        }
+        let pitch = PI * d.m_t;
+        let root_space = pitch - d.tooth_thickness_t - 2.0 * self.dedendum * m * d.alpha_t.tan();
+        if !(root_space > 0.0) {
+            return err("dedendum", "the rack's tooth spaces close at the root: use a smaller dedendum");
+        }
+        Ok(())
     }
 
     /// The bore's size as the size rules use it (a hex counts by its corners).
@@ -974,5 +1088,141 @@ mod tests {
             s.centre.body = BodyStyle::Spokes { count: 5 };
             s.centre.rim_thickness = 3.0;
         });
+    }
+
+    fn ring(f: impl FnOnce(&mut GearSpec)) -> GearSpec {
+        let mut s = GearSpec { gear_type: GearType::Ring, teeth: 60, ring_rim: 5.0, ..GearSpec::default() };
+        s.print.root_fillet = false;
+        f(&mut s);
+        s
+    }
+
+    fn rack(f: impl FnOnce(&mut GearSpec)) -> GearSpec {
+        let mut s = GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, ..GearSpec::default() };
+        s.print.root_fillet = false;
+        f(&mut s);
+        s
+    }
+
+    fn field_of(s: &GearSpec) -> Result<(), &'static str> {
+        s.validate().map_err(|e| e.field)
+    }
+
+    #[test]
+    fn ring_rules() {
+        assert_eq!(field_of(&ring(|_| {})), Ok(()));
+        assert_eq!(field_of(&ring(|s| s.teeth = 9)), Err("teeth"));
+        assert_eq!(field_of(&ring(|s| s.teeth = 10)), Ok(()));
+        assert_eq!(field_of(&ring(|s| s.teeth = 401)), Err("teeth"));
+        assert_eq!(ring(|s| s.teeth = 9).validate().unwrap_err().reason, "a ring gear needs 10 to 400 teeth");
+        assert_eq!(field_of(&ring(|s| s.ring_rim = 1.9)), Err("ring_rim"));
+        assert_eq!(field_of(&ring(|s| s.ring_rim = 2.0)), Ok(()));
+        assert_eq!(field_of(&ring(|s| s.ring_rim = f64::NAN)), Err("ring_rim"));
+        // module 20: z95 has its roots at 975, the rim of 20 takes it to 995
+        let big = |teeth: u32| ring(|s| { s.module = 20.0; s.teeth = teeth; s.ring_rim = 20.0 });
+        assert_eq!(field_of(&big(95)), Ok(()));
+        // z96: roots at 985, outside 1005
+        let e = big(96).validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("ring_rim", "the ring is larger than 2000 mm across: use a thinner rim"));
+        // z99: roots at 1015
+        let e = big(99).validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("module", "the ring is larger than 2000 mm across"));
+        assert_eq!(field_of(&ring(|s| s.form = Form::Herringbone)), Ok(()));
+        assert_eq!(field_of(&ring(|s| s.form = Form::Helical)), Ok(()));
+        assert_eq!(field_of(&ring(|s| { s.form = Form::Helical; s.helix_angle_deg = 46.0 })), Err("helix_angle"));
+        // a straight ring ignores its helix angle, as a spur gear does
+        assert_eq!(field_of(&ring(|s| s.helix_angle_deg = 90.0)), Ok(()));
+        // the wheel-only rules do not apply: a bore and a chamfer are ignored
+        assert_eq!(field_of(&ring(|s| { s.centre.bore = Bore::Round { d: 500.0 }; s.print.tooth_chamfer = 5.0 })), Ok(()));
+    }
+
+    #[test]
+    fn ring_twist_and_pointed_outlines() {
+        // module 0.3, 10 teeth, helix 45: pitch radius 2.1213, so 4 turns take 53.3 mm of face width
+        let limit = 8.0 * PI * 1.5 * std::f64::consts::SQRT_2 / 45f64.to_radians().tan();
+        let twisted = |width: f64| ring(|s| {
+            s.module = 0.3;
+            s.teeth = 10;
+            s.ring_rim = 0.3;
+            s.form = Form::Helical;
+            s.helix_angle_deg = 45.0;
+            s.face_width = width;
+        });
+        assert_eq!(field_of(&twisted(limit - 0.01)), Ok(()));
+        let e = twisted(limit + 0.01).validate().unwrap_err();
+        assert_eq!(e.field, "face_width");
+        assert!(e.reason.contains("more than 4 times"), "{}", e.reason);
+        // the virtual gear's teeth (the ring's spaces) come to a point: a large dedendum on 10 teeth
+        let e = ring(|s| { s.teeth = 10; s.dedendum = 2.0; s.pressure_angle_deg = 30.0 }).validate().unwrap_err();
+        assert_eq!(e.field, "dedendum", "{}", e.reason);
+        assert_eq!(e.reason, "the ring's tooth spaces come to a point at the root: use a smaller dedendum");
+        // the ring's own teeth come to a point: almost a rack, pi - 0.5 - 6 tan 25 = -0.16 mm at the tip,
+        // while its spaces keep pi + 0.5 - 6.4 tan 25 = 0.66 mm at the root
+        let e = ring(|s| {
+            s.teeth = 400;
+            s.addendum = 1.5;
+            s.dedendum = 1.6;
+            s.pressure_angle_deg = 25.0;
+            s.print.backlash = 1.0;
+        })
+        .validate()
+        .unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("teeth", "the ring's teeth come to a point at this tooth count"));
+    }
+
+    #[test]
+    fn rack_rules() {
+        assert_eq!(field_of(&rack(|_| {})), Ok(()));
+        let e = rack(|s| s.rack_height = 5.4).validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("rack_height", "the rack must be at least 1 mm taller than its teeth (5.50 mm)"));
+        assert_eq!(field_of(&rack(|s| s.rack_height = 5.5)), Ok(()));
+        assert_eq!(field_of(&rack(|s| s.rack_height = f64::NAN)), Err("rack_height"));
+        assert_eq!(field_of(&rack(|s| s.form = Form::Herringbone)), Err("form"));
+        assert_eq!(field_of(&rack(|s| s.form = Form::Helical)), Ok(()));
+        // module 20: z31 is 1947.8 mm long, z32 2010.6 mm
+        let long = |teeth: u32| rack(|s| { s.module = 20.0; s.teeth = teeth; s.rack_height = 50.0 });
+        assert_eq!(field_of(&long(31)), Ok(()));
+        let e = long(32).validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("teeth", "the rack is longer than 2000 mm"));
+        assert_eq!(field_of(&rack(|s| s.teeth = 3)), Err("teeth"));
+        assert_eq!(field_of(&rack(|s| s.teeth = 4)), Ok(()));
+        assert_eq!(field_of(&rack(|s| s.teeth = 200)), Ok(()));
+        assert_eq!(field_of(&rack(|s| s.teeth = 201)), Err("teeth"));
+        // dedendum 2 at 30 degrees: the root space is 3.1916 - 8 tan 30 = -1.43 mm
+        let e = rack(|s| { s.dedendum = 2.0; s.pressure_angle_deg = 30.0 }).validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("dedendum", "the rack's tooth spaces close at the root: use a smaller dedendum"));
+        // addendum 1.5 at 30 degrees with backlash 1: the tip is 3.1416 - 0.5 - 6 tan 30 = -0.82 mm
+        let e = rack(|s| { s.addendum = 1.5; s.dedendum = 1.6; s.pressure_angle_deg = 30.0; s.print.backlash = 1.0 })
+            .validate()
+            .unwrap_err();
+        assert_eq!(e.field, "addendum", "{}", e.reason);
+        // the wheel-only rules do not apply
+        assert_eq!(field_of(&rack(|s| s.centre.bore = Bore::Round { d: 500.0 })), Ok(()));
+    }
+
+    #[test]
+    fn family_and_helix() {
+        let helical_ring = ring(|s| s.form = Form::Helical);
+        assert_eq!(helical_ring.family(), GearType::Helical);
+        assert!((helical_ring.helix_rad() - 20f64.to_radians()).abs() < 1e-15);
+        assert_eq!(ring(|s| s.form = Form::Herringbone).family(), GearType::Herringbone);
+        let straight_rack = rack(|_| {});
+        assert_eq!(straight_rack.family(), GearType::Spur);
+        assert_eq!(straight_rack.helix_rad(), 0.0);
+        let double = GearSpec { gear_type: GearType::DoubleHelical, groove_width: 3.0, ..GearSpec::default() };
+        assert_eq!(double.family(), GearType::DoubleHelical);
+        assert!((double.helix_rad() - 20f64.to_radians()).abs() < 1e-15);
+        assert_eq!(GearSpec::default().family(), GearType::Spur);
+        assert_eq!(GearSpec::default().helix_rad(), 0.0);
+    }
+
+    #[test]
+    fn serde_round_trip_of_ring_and_rack() {
+        for s in [ring(|s| s.form = Form::Herringbone), rack(|s| s.form = Form::Helical)] {
+            let j = serde_json::to_string(&s).unwrap();
+            assert!(j.contains("\"ring\"") || j.contains("\"rack\""), "{j}");
+            assert!(j.contains("\"herringbone\"") || j.contains("\"helical\""), "{j}");
+            assert_eq!(serde_json::from_str::<GearSpec>(&j).unwrap(), s);
+        }
     }
 }

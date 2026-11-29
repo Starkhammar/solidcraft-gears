@@ -15,7 +15,8 @@ pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
     let mut warn = |code, message: String| out.push(Warning { code, message });
     // cos(beta) = normal module / transverse module
     let beta = (dims.m_n / dims.m_t).acos();
-    if dims.x < undercut_free_shift(spec.addendum, spec.teeth, dims.alpha_t, beta) - 1e-9 {
+    let wheel = !matches!(spec.gear_type, GearType::Ring | GearType::Rack);
+    if wheel && dims.x < undercut_free_shift(spec.addendum, spec.teeth, dims.alpha_t, beta) - 1e-9 {
         warn("undercut", "this tooth count needs a positive profile shift to avoid undercut; try Auto".into());
     }
     if dims.tip_land < 0.4 {
@@ -26,12 +27,14 @@ pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
     }
     // A double helical gear's rows print apart, so the row counts; other types print in one piece.
     let printed_width = match spec.gear_type {
-        GearType::Spur | GearType::Helical | GearType::Herringbone => spec.face_width,
+        GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::Ring | GearType::Rack => spec.face_width,
         GearType::DoubleHelical => dims.row_width,
     };
     if printed_width < 0.4 {
         let message = match spec.gear_type {
-            GearType::Spur | GearType::Helical | GearType::Herringbone => "a face width under 0.4 mm is thinner than a print line",
+            GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::Ring | GearType::Rack => {
+                "a face width under 0.4 mm is thinner than a print line"
+            }
             GearType::DoubleHelical => "a tooth row under 0.4 mm wide is thinner than a print line",
         };
         warn("thin_face", message.into());
@@ -147,5 +150,15 @@ mod tests {
         let spec = GearSpec { teeth: 10, face_width: 0.3, ..GearSpec::default() };
         let d = cyl_dims(&spec);
         assert!(warnings(&spec, &d).iter().all(|w| !w.message.is_empty()));
+    }
+
+    #[test]
+    fn rings_and_racks_never_warn_undercut() {
+        use crate::spec::GearType;
+        let ring = GearSpec { gear_type: GearType::Ring, teeth: 10, ring_rim: 5.0, ..GearSpec::default() };
+        let rack = GearSpec { gear_type: GearType::Rack, teeth: 4, rack_height: 12.0, ..GearSpec::default() };
+        for spec in [ring, rack] {
+            assert!(!codes(&spec).contains(&"undercut"), "{:?}", spec.gear_type);
+        }
     }
 }
