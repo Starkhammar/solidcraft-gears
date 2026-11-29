@@ -2,7 +2,7 @@
 //! partner of either gear and the phase that puts a pinion tooth into a ring space. The pinion is
 //! gear 1, the ring gear 2; a ring has no profile shift (x2 = 0). Lengths in mm, angles in radians.
 
-use crate::dims::{cyl_dims, inv, ring_outer_radius, undercut_free_shift};
+use crate::dims::{cyl_dims, inv, least_ring_backlash, ring_flank_fit, ring_outer_radius, undercut_free_shift};
 use crate::mesh::{frozen_auto_shift, inv_inverse, PartnerRequest};
 use crate::mesh_check::{internal_interferes_within, Work, MESH_SAMPLES};
 use crate::phase::{mid_twist, wrap_to_pitch};
@@ -138,6 +138,19 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
             return refuse("hand", "a ring gear and its pinion have the same hand");
         }
     }
+    // The built ring is a little fuller than its exact outline: a pair with less backlash than
+    // four times that may bind, whatever its teeth.
+    let least = least_ring_backlash(ring.module);
+    if pinion.print.backlash < least || ring.print.backlash < least {
+        return refuse(
+            "backlash",
+            format!(
+                "a ring gear and its pinion need a backlash of at least {least:.3} mm: \
+                 the ring's built flanks may lie up to {:.3} mm outside their exact shape",
+                ring_flank_fit(ring.module)
+            ),
+        );
+    }
     let pair = internal_geometry(pinion, ring);
     // What the check spent counts against the search for a remedy when it refuses.
     let work = Work::limited(CHECK_WORK);
@@ -184,72 +197,39 @@ enum Misfit {
     Interferes,
 }
 
-/// How far a ring's built flanks may lie outside their exact shape, mm: the plugin fits their
-/// splines to 0.0015 module, at least 0.001 and at most 0.0075 mm (`ring_spline_tolerance`).
-fn ring_flank_fit(module: f64) -> f64 {
-    (0.0015 * module).clamp(0.001, 0.0075)
-}
-
-/// The least backlash of a ring pair, mm: four times the ring's flank fit, the figure below which
-/// the plugin warns `ring_fit`.
-fn least_ring_backlash(module: f64) -> f64 {
-    4.0 * ring_flank_fit(module)
-}
-
-/// The refusal of a pinion that does not fit inside a ring, with its remedy. A pair with less
-/// than the least backlash whose outlines touch but would fit with it is refused on `backlash`,
-/// without a search; otherwise the ring is named for at least that backlash. An undercut pinion
-/// is told first to use automatic profile shift, the ring being the other remedy.
+/// The refusal of a pinion that does not fit inside a ring, with its remedy (the pair has at least
+/// the least backlash: [`check_internal`] refuses less first). An undercut pinion is told first
+/// to use automatic profile shift, the ring being the other remedy.
 ///
 /// The search for that ring may spend [`REFUSAL_WORK`] less `spent` (the check that refused);
 /// past it the refusal says only that the ring is too small (no input may run the plugin out of
 /// fuel: a large near-equal pinion and ring cost the most).
 fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit, spent: u64) -> SpecError {
     let work = Work::limited(REFUSAL_WORK.saturating_sub(spent));
-    let least = least_ring_backlash(ring.module);
-    let short = pinion.print.backlash < least || ring.print.backlash < least;
-    let raise = |s: &GearSpec| {
-        let mut s = s.clone();
-        s.print.backlash = s.print.backlash.max(least);
-        s
-    };
-    let (pinion_b, ring_b) = (raise(pinion), raise(ring));
-    let backlash_too = if short { format!(" and a backlash of at least {least:.3} mm") } else { String::new() };
-    let smallest = || smallest_ring_within(&pinion_b, &ring_b, &work);
-    let larger = format!("this ring is too small for this pinion: use a ring with more teeth{backlash_too}");
+    let smallest = || smallest_ring_within(pinion, ring, &work);
+    let larger = "this ring is too small for this pinion: use a ring with more teeth".to_string();
     let (why, remedy) = match misfit {
         Misfit::Rule(why) => {
             let remedy = match smallest() {
-                Ok(Some(n)) => format!("this pinion needs a ring of at least {n} teeth{backlash_too}"),
+                Ok(Some(n)) => format!("this pinion needs a ring of at least {n} teeth"),
                 Ok(None) => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
                 Err(GaveUp) => larger,
             };
             (why, remedy)
         }
         Misfit::Interferes => {
-            if short && fits_within(&pinion_b, &ring_b, &work) == Ok(true) {
-                return SpecError {
-                    field: "backlash",
-                    reason: format!(
-                        "a ring gear and its pinion need a backlash of at least {least:.3} mm: \
-                         the ring's built flanks may lie up to {:.3} mm outside their exact shape",
-                        ring_flank_fit(ring.module)
-                    ),
-                };
-            }
             let d1 = cyl_dims(pinion);
             let undercut = d1.x < undercut_free_shift(pinion.addendum, pinion.teeth, d1.alpha_t, pinion.helix_rad()) - 1e-9;
             let remedy = match (undercut, smallest()) {
                 (true, Ok(Some(n))) => format!(
                     "the pinion has too little profile shift and is undercut; use automatic profile shift on it, \
-                     or a ring of at least {n} teeth{backlash_too}"
+                     or a ring of at least {n} teeth"
                 ),
                 (true, Ok(None)) => "the pinion has too little profile shift and is undercut; use automatic profile shift on it".into(),
-                (true, Err(GaveUp)) => format!(
-                    "the pinion has too little profile shift and is undercut; use automatic profile shift on it, \
-                     or a ring with more teeth{backlash_too}"
-                ),
-                (false, Ok(Some(n))) => format!("this pinion needs a ring of at least {n} teeth{backlash_too}"),
+                (true, Err(GaveUp)) => "the pinion has too little profile shift and is undercut; use automatic profile shift on it, \
+                                        or a ring with more teeth"
+                    .to_string(),
+                (false, Ok(Some(n))) => format!("this pinion needs a ring of at least {n} teeth"),
                 (false, Ok(None)) => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
                 (false, Err(GaveUp)) => larger,
             };
@@ -789,34 +769,34 @@ mod tests {
 
     #[test]
     fn a_ring_pair_without_enough_backlash_is_refused_on_backlash() {
-        // Without backlash the flanks touch: the backlash is what to change, not the teeth.
+        // The built ring is a little fuller than its exact outline: below four times its flank
+        // fit (0.012 mm at module 2) any backlash is refused, before the fit is checked.
+        assert_eq!((crate::dims::ring_flank_fit(2.0), crate::dims::least_ring_backlash(2.0)), (0.003, 0.012));
+        assert_eq!((crate::dims::ring_flank_fit(0.3), crate::dims::ring_flank_fit(20.0)), (0.001, 0.0075));
         let (z20, z60) = (spur(20, ShiftMode::None, true), straight_ring(60));
         let reason = "a ring gear and its pinion need a backlash of at least 0.012 mm: \
                       the ring's built flanks may lie up to 0.003 mm outside their exact shape";
-        let e = check_internal(&with_backlash(&z20, 0.0), &with_backlash(&z60, 0.0)).unwrap_err();
-        assert_eq!((e.field, e.reason.as_str()), ("backlash", reason));
-        // A little backlash keeps the outlines apart (by about 0.0005 mm): the pair is accepted,
-        // and `create` warns `ring_fit` of such a ring.
-        assert!(check_internal(&with_backlash(&z20, 0.001), &with_backlash(&z60, 0.001)).is_ok());
+        for b in [0.0, 0.001, 0.005, 0.008, 0.011] {
+            let e = check_internal(&with_backlash(&z20, b), &with_backlash(&z60, b)).unwrap_err();
+            assert_eq!((e.field, e.reason.as_str()), ("backlash", reason), "backlash {b}");
+            // Either member's backlash counts.
+            let e = check_internal(&z20, &with_backlash(&z60, b)).unwrap_err();
+            assert_eq!(e.field, "backlash", "ring backlash {b}");
+        }
+        assert!(check_internal(&with_backlash(&z20, 0.012), &with_backlash(&z60, 0.012)).is_ok());
         // At module 20 the fit is capped at 0.0075 mm.
         let big = |s: &GearSpec| GearSpec { module: 20.0, ..with_backlash(s, 0.0) };
         let e = check_internal(&big(&z20), &GearSpec { ring_rim: 20.0, ..big(&straight_ring(60)) }).unwrap_err();
         assert_eq!(e.field, "backlash", "{}", e.reason);
         assert!(e.reason.starts_with("a ring gear and its pinion need a backlash of at least 0.030 mm"), "{}", e.reason);
-        // Enough backlash, even below the usual 0.1, is accepted.
-        assert!(check_internal(&with_backlash(&z20, 0.012), &with_backlash(&z60, 0.012)).is_ok());
-        // A ring too small whatever the backlash is refused on its teeth, the ring named for the
-        // least backlash.
-        let (p, r) = (with_backlash(&z20, 0.0), with_backlash(&straight_ring(28), 0.0));
-        let e = check_internal(&p, &r).unwrap_err();
-        let n = smallest_ring(&with_backlash(&p, 0.012), &with_backlash(&r, 0.012)).unwrap();
-        assert_eq!(
-            (e.field, e.reason),
-            ("teeth", format!("the pinion and ring would interfere: this pinion needs a ring of at least {n} teeth and a backlash of at least 0.012 mm"))
-        );
+        // A ring too small is refused on its backlash first, without a search.
+        let e = check_internal(&with_backlash(&z20, 0.0), &with_backlash(&straight_ring(28), 0.0)).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("backlash", reason));
         // Both ends judged alike.
         let from_ring = pinion_for_ring(&with_backlash(&z60, 0.0), &request(20)).unwrap_err();
-        assert_eq!(from_ring.field, "backlash");
+        assert_eq!((from_ring.field, from_ring.reason.as_str()), ("backlash", reason));
+        let from_pinion = ring_partner(&with_backlash(&z20, 0.005), &request(60), 5.0).unwrap_err();
+        assert_eq!((from_pinion.field, from_pinion.reason.as_str()), ("backlash", reason));
     }
 
     #[test]
@@ -961,13 +941,6 @@ mod tests {
             fit_refusal(&z12, &straight_ring(30), Misfit::Interferes, REFUSAL_WORK).reason,
             "the pinion and ring would interfere: the pinion has too little profile shift and is undercut; \
              use automatic profile shift on it, or a ring with more teeth"
-        );
-        // with backlash too small, the backlash is still named
-        let (p, r) = (with_backlash(&spur(20, ShiftMode::None, true), 0.0), with_backlash(&straight_ring(28), 0.0));
-        assert_eq!(
-            fit_refusal(&p, &r, Misfit::Interferes, REFUSAL_WORK).reason,
-            "the pinion and ring would interfere: this ring is too small for this pinion: use a ring with more teeth \
-             and a backlash of at least 0.012 mm"
         );
         // The heaviest refusal the plugin pins (z300 in z304) names its ring within the work:
         // its check and the search, which meets 308 as the one ring it checks in full.

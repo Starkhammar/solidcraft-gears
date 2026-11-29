@@ -14,8 +14,10 @@ use serde_json::{json, Value};
 /// How closely a fitted spline follows its points, in mm.
 const SPLINE_TOLERANCE: f64 = 0.001;
 
-/// How closely a ring's flank splines follow their points, in mm: 0.0015 module, at least
-/// [`SPLINE_TOLERANCE`] and at most 0.0075. With 0.001 SolidCraft's kernel refuses large rings
+/// How closely a ring's flank splines follow their points, in mm: `gear_math`'s
+/// [`ring_flank_fit`](gear_math::dims::ring_flank_fit), 0.0015 module, at least
+/// [`SPLINE_TOLERANCE`] and at most 0.0075 (the one definition, which the ring check's least
+/// backlash also uses). With 0.001 SolidCraft's kernel refuses large rings
 /// ("Face Loop has bad orientation": module 2 from about 390 teeth, module 1.5 to 5 near 400);
 /// with this fit (3 spline points instead of 5 at module 2, deviation at most about 0.0008 module,
 /// 0.007 mm at the cap) every ring tried builds, a z60 ring measures within 3e-6 of its
@@ -24,7 +26,7 @@ const SPLINE_TOLERANCE: f64 = 0.001;
 /// mathematics uses, so `create` warns of a ring whose backlash is below four times this
 /// (`ring_fit`, [`crate::entries::warnings_reply`]).
 pub(crate) fn ring_spline_tolerance(module: f64) -> f64 {
-    (0.0015 * module).clamp(SPLINE_TOLERANCE, 0.0075)
+    gear_math::dims::ring_flank_fit(module)
 }
 
 /// How far the chamfer's cutting triangle reaches past the gear, so no face of it lies on the

@@ -118,9 +118,30 @@ fn orient(o: P, a: P, b: P) -> f64 {
     (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 }
 
-/// Whether the segments cross at a point inside both (touching does not count).
+/// How close two outlines may come, or how far across each other, and still only touch, mm:
+/// rounding, far below anything a printer makes. Two flanks without backlash meet at a point,
+/// and whether the numbers then put them a hair apart or a hair across is chance.
+pub(crate) const TOUCH: f64 = 1e-9;
+
+/// Whether two placed sections interfere, by the one rule every pair check uses: they cross
+/// (by more than [`TOUCH`]: see [`properly_cross`]) or their least gap is below -[`TOUCH`]. A
+/// least gap of 0 within rounding with no crossing is touching, which is clear: a pair without
+/// backlash touches.
+pub(crate) fn sections_interfere(min_gap: f64, crossed: bool) -> bool {
+    crossed || min_gap < -TOUCH
+}
+
+/// Whether the segments cross at a point inside both: each one's ends lie on opposite sides of
+/// the other's line, each more than [`TOUCH`] from it (an end within it touches the line).
 fn properly_cross(a: P, b: P, c: P, d: P) -> bool {
-    orient(c, d, a) * orient(c, d, b) < 0.0 && orient(a, b, c) * orient(a, b, d) < 0.0
+    let (o1, o2) = (orient(c, d, a), orient(c, d, b));
+    let (o3, o4) = (orient(a, b, c), orient(a, b, d));
+    if !(o1 * o2 < 0.0 && o3 * o4 < 0.0) {
+        return false;
+    }
+    // orient is the distance from the line times the segment's length.
+    let (cd, ab) = ((d[0] - c[0]).hypot(d[1] - c[1]), (b[0] - a[0]).hypot(b[1] - a[1]));
+    o1.abs().min(o2.abs()) > TOUCH * cd && o3.abs().min(o4.abs()) > TOUCH * ab
 }
 
 /// Smallest distance between two placed polylines, and whether any of their segments cross
@@ -333,7 +354,7 @@ pub(crate) fn internal_interferes_within(
 ) -> Option<bool> {
     let how = Sampling { samples, refine_below: Some(refine_threshold(pinion, ring)), periodic: true, stop_at_interference: true };
     let g = internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, how, work);
-    (!work.exhausted()).then_some(g.overlap || g.min_gap <= 0.0)
+    (!work.exhausted()).then_some(sections_interfere(g.min_gap, g.overlap))
 }
 
 /// [`internal_mesh_gap`], sampled as `how` says, its work counted into `work`; once `work` has
@@ -422,7 +443,7 @@ fn sample_pitch(how: Sampling, gap_at: &mut dyn FnMut(f64) -> (f64, bool)) -> Me
     let n = how.samples * per;
     let mut known: Vec<Option<(f64, bool)>> = vec![None; n + 1];
     let mut result = MeshGap { min_gap: f64::INFINITY, max_gap: f64::NEG_INFINITY, overlap: false };
-    let interferes = |v: (f64, bool)| v.1 || v.0 <= 0.0;
+    let interferes = |v: (f64, bool)| sections_interfere(v.0, v.1);
     // The gap at fine position k, worked out once and counted into the result.
     let mut at = |k: usize, result: &mut MeshGap| -> (f64, bool) {
         if let Some(v) = known[k] {
@@ -512,7 +533,7 @@ pub(crate) fn rack_interferes(
 ) -> bool {
     let how = Sampling { samples, refine_below: Some(refine_threshold(pinion, rack)), periodic: false, stop_at_interference: true };
     let g = rack_gap(pinion, rack, pinion_rotation, position_angle, shift, how);
-    g.overlap || g.min_gap <= 0.0
+    sections_interfere(g.min_gap, g.overlap)
 }
 
 /// [`rack_mesh_gap`], sampled as `how` says.
@@ -1557,7 +1578,7 @@ mod tests {
             assert_eq!((pinion.validate(), ring.validate()), (Ok(()), Ok(())), "{what}");
             let (a, phi) = internal_placement(&pinion, &ring, 0.0, 0.0);
             let dense = reference_internal_gap(&pinion, &ring, a, 0.0, phi, 0.0, FINE_PER_PITCH, Search::Grid);
-            assert_eq!(dense.overlap || dense.min_gap <= 0.0, collides, "{what}: {dense:?}");
+            assert_eq!(sections_interfere(dense.min_gap, dense.overlap), collides, "{what}: {dense:?}");
             let regular = internal_mesh_gap(&pinion, &ring, a, 0.0, phi, 0.0, MESH_SAMPLES);
             assert!(!regular.overlap && regular.min_gap > 0.0, "{what}: {regular:?}");
             assert_eq!(internal_interferes(&pinion, &ring, a, 0.0, phi, 0.0, MESH_SAMPLES), collides, "{what}");
@@ -1602,7 +1623,7 @@ mod tests {
                 let phi = phi + turn * 2.0 * PI / ring.teeth as f64;
                 let g = internal_mesh_gap(&pinion, &ring, a, psi, phi, theta, BROAD_SAMPLES);
                 let stops = internal_interferes(&pinion, &ring, a, psi, phi, theta, BROAD_SAMPLES);
-                assert_eq!(stops, g.overlap || g.min_gap <= 0.0, "z{} in z{} turn {turn}: {g:?}", pinion.teeth, ring.teeth);
+                assert_eq!(stops, sections_interfere(g.min_gap, g.overlap), "z{} in z{} turn {turn}: {g:?}", pinion.teeth, ring.teeth);
             }
         }
     }
@@ -1986,7 +2007,7 @@ mod tests {
             assert_eq!(rack.validate(), Ok(()), "{rack:?}");
             let shift = crate::rack_pair::rack_shift(pinion, 0.0, 0.0);
             let reference = reference_rack_gap(pinion, &rack, 0.0, 0.0, shift, dense);
-            let collides = reference.overlap || reference.min_gap <= 0.0;
+            let collides = sections_interfere(reference.min_gap, reference.overlap);
             let what = format!("z{} {:?}: dense {reference:?}", pinion.teeth, pinion.shift);
             assert_eq!(rack_interferes(pinion, &rack, 0.0, 0.0, shift, MESH_SAMPLES), collides, "{what}");
             assert!(reference.min_gap < 0.004, "{what}");

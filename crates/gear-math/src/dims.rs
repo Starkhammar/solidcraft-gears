@@ -73,6 +73,20 @@ pub fn ring_virtual(ring: &GearSpec) -> GearSpec {
     v
 }
 
+/// How far a ring's built tooth flanks may lie outside their exact shape, mm: the tolerance its
+/// flank splines are fitted to, 0.0015 module, at least 0.001 and at most 0.0075. The plugin
+/// fits a ring's splines to this; the mesh mathematics uses the exact outline.
+pub fn ring_flank_fit(module: f64) -> f64 {
+    (0.0015 * module).clamp(0.001, 0.0075)
+}
+
+/// The least backlash of a ring pair, mm: four times the ring's flank fit, so that the built
+/// ring, slightly fuller than its exact outline, cannot bind its pinion. `check_internal` refuses
+/// less, and `create` warns `ring_fit` of a ring with less.
+pub fn least_ring_backlash(module: f64) -> f64 {
+    4.0 * ring_flank_fit(module)
+}
+
 /// The outside radius of a ring gear: its root circle plus the rim.
 pub fn ring_outer_radius(ring: &GearSpec) -> f64 {
     let d = cyl_dims(ring);

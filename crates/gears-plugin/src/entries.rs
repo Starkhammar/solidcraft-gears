@@ -173,7 +173,8 @@ pub(crate) fn dims_reply(dims: &CylDims) -> Value {
 pub(crate) fn warnings_reply(spec: &GearSpec, dims: &CylDims, notes: Vec<Value>) -> Vec<Value> {
     let mut reply: Vec<Value> = warnings(spec, dims).into_iter().map(|w| json!({"code": w.code, "message": w.message})).collect();
     let fit = ring_spline_tolerance(spec.module);
-    if spec.gear_type == GearType::Ring && spec.print.backlash < 4.0 * fit {
+    let least = gear_math::dims::least_ring_backlash(spec.module);
+    if spec.gear_type == GearType::Ring && spec.print.backlash < least {
         // to 0.0001 mm, without trailing zeros
         let mm = |v: f64| format!("{v:.4}").trim_end_matches('0').trim_end_matches('.').to_string();
         let message = format!(
@@ -181,7 +182,7 @@ pub(crate) fn warnings_reply(spec: &GearSpec, dims: &CylDims, notes: Vec<Value>)
              a pinion may bind: use a backlash of at least {} mm",
             mm(fit),
             mm(spec.print.backlash),
-            mm(4.0 * fit)
+            mm(least)
         );
         reply.push(json!({"code": "ring_fit", "message": message}));
     }

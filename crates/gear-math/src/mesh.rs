@@ -173,7 +173,7 @@ pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelP
     // The rules above can miss a collision; the sections through one pitch cannot.
     let partner_rotation = external_phase(picked, partner, 0.0, 0.0);
     let gap = external_mesh_gap(picked, partner, pair.centre_distance, 0.0, partner_rotation, 0.0, MESH_SAMPLES);
-    if gap.overlap || gap.min_gap <= 0.0 {
+    if crate::mesh_check::sections_interfere(gap.min_gap, gap.overlap) {
         return collision_refusal(picked, partner);
     }
     Ok(pair)
