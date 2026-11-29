@@ -254,12 +254,21 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   The check tells a wrong phase apart: the `spur` pair with g2 turned half its pitch (`joint.delete
   {link: 0}`, `joint.drive` of `g2 Axis` to 180/31, `joint.gear` again) collides at every sample,
   183.95 mm³, depth 1.88 mm.
-- **A scripted `mate` must send the controlling fields.** `plugin.run` of `mate {gear_id: "g1",
-  teeth: 31, angle: 25}` built a 20-tooth partner at angle 0: `teeth` is shown only when
-  `size_by` is `teeth` (or `relation` is `same_shaft`) and `angle` only when `relation` is
-  `meshes` or `crossed`, and SolidCraft drops a field whose controller is absent from the params,
-  even though the controller's default would show it. With `relation: "meshes", size_by: "teeth"`
-  added, both apply. Mate cases and scripts send both.
+- **A field shown under its controller's default must also be shown without it.** SolidCraft
+  drops a field whose condition is false, and a missing controller matches neither `eq` nor `in`
+  (plugins.md, "Conditional fields"), so `{"field": "size_by", "eq": "teeth"}` hid `teeth` from a
+  script that left `size_by` out. Before (on `spur-base.sc`, `run --results`): `plugin.run` of
+  `mate {gear_id: "g1", teeth: 40}` built `Spur m2 z20 (g2)` at 40 mm (the default 20 teeth), and
+  `create {pos_x: -100, tooth_chamfer: 0.5, keyway: true}` made a gear without them (12050.863
+  mm³). The manifest now writes such conditions over the other values (`teeth`: `{"any":
+  [{"field": "relation", "eq": "same_shaft"}, {"not": {"field": "size_by", "eq": "ratio"}}]}`;
+  `angle`: `{"not": {"field": "relation", "eq": "same_shaft"}}`; create's `keyway`: `{"not":
+  {"field": "bore_type", "in": ["none", "d", "hex"]}}` and `tooth_chamfer`: `{"not": {"field":
+  "type", "in": ["helical", "herringbone", "double_helical"]}}`). After, the same script: `Spur m2
+  z40 (g2)` at 60 mm, and the create gear 12021.944 mm³ (keyway and chamfer applied). The test
+  `fields_under_a_default_are_shown_without_their_controller` checks every entry's conditions;
+  case `mate-teeth-only`. A field under a non-default value (`ratio`, `side`, ...) still needs its
+  controller sent.
 - `run --results --json-out FILE` writes a plain JSON array of the steps' results; with
   `--timings` too it writes `{"results": [...], "timings": [...], "total_ms"}`. A
   `motion.interference` that finds a collision does not fail the run (exit 0, `clear: false`), so

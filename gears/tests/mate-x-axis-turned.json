@@ -1,0 +1,75 @@
+{
+  "description": "x-turned-d-spur.sc (g1: spur with an 8 mm D bore, flat 1.5, backlash 0, no fillet, axis X at pos_x 50, its joint driven to 30 degrees). A 20-tooth partner with the same bore at a position angle of 90 degrees from g1's reference x (+Y on an X axis) sits on +Z at 40 mm, both faces x 50..60. The phase is 90 + 180 + 9 - (30 - 90) = 339 = 15 degrees (mod 18): the partner's D bore puts its centre of mass 0.018001 mm off its axis towards its local x, turned 15 degrees about +X from +Y, so (55, 0.018001 cos 15, 40 + 0.018001 sin 15) = (55, 0.017388, 40.004659); its bbox is that of a fresh such gear turned 15 degrees (measured: +-21.995253; at 9 degrees, without the picked rotation, +-21.826991 and centre of mass (55, 0.017780, 40.002816)). g1 at 30 degrees: (55, 0.015589, 0.0090006), bbox +-21.941191.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "teeth": 20,
+    "angle": 90,
+    "bore_type": "same",
+    "root_fillet": false
+  },
+  "design": "x-turned-d-spur.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "centre_distance": 40,
+        "phase": 15
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 23598.543
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear",
+          "center_of_mass": [
+            55,
+            0.015589,
+            0.0090006
+          ],
+          "bbox": {
+            "min": [
+              50,
+              -21.941191,
+              -21.941191
+            ],
+            "max": [
+              60,
+              21.941191,
+              21.941191
+            ]
+          }
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            55,
+            0.017388,
+            40.004659
+          ],
+          "bbox": {
+            "min": [
+              50,
+              -21.995253,
+              18.004747
+            ],
+            "max": [
+              60,
+              21.995253,
+              61.995253
+            ]
+          }
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

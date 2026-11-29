@@ -284,11 +284,16 @@ mod tests {
     #[test]
     fn meshes_on_an_x_axis_gear() {
         let mut host = with_g1(json!({"axis": "X", "pos_x": 50, "pos_y": 10}));
-        execute(&mut host, "mate", &json!({"gear_id": "g1", "teeth": 20, "angle": 90})).unwrap();
+        let reply = execute(&mut host, "mate", &json!({"gear_id": "g1", "teeth": 20, "angle": 90})).unwrap();
         let plane = &profile(&host, "g2")["plane"];
         assert!(close(&plane["origin"], &[50.0, 10.0, 40.0]), "{plane}");
         assert_eq!((&plane["x_dir"], &plane["y_dir"]), (&json!([0.0, 1.0, 0.0]), &json!([0.0, 0.0, 1.0])));
         assert!(close(&find(&host, "joint.as_built")[0]["at"]["z"], &[1.0, 0.0, 0.0]));
+        // phase 90 + 180 + 9 + 90 = 369, which is 9 in a pitch of 18; turned about +X through the centre
+        assert!(near(&reply["phase"], 9.0), "{reply}");
+        let built = Frame::new([50.0, 10.0, 40.0], Axis::X);
+        let expected = placement_matrix(&built, &built.turned(9f64.to_radians()));
+        assert!(close(&find(&host, "occurrence.move")[0]["to_matrix"], &expected), "{:?}", find(&host, "occurrence.move"));
         let placement = Store::load(&mut host).unwrap().gears["g2"].placement.clone();
         assert_eq!(placement.axis, Axis::X);
         assert!((0..3).all(|i| (placement.origin[i] - [50.0, 10.0, 40.0][i]).abs() < 1e-9), "{placement:?}");
@@ -342,6 +347,26 @@ mod tests {
         let mut host = with_g1(json!({}));
         let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "ratio", "ratio": 1.53})));
         assert!(e.reason.contains("1.55 (31 teeth)"), "{}", e.reason);
+    }
+
+    #[test]
+    fn meshes_refuses_an_unreadable_gear() {
+        let mut host = with_g1(json!({}));
+        execute(&mut host, "create", &json!({"pos_x": 50})).unwrap();
+        host.document["gears"]["g2"]["spec"]["teeth"] = json!("many");
+        host.calls.clear();
+        let reason = "the saved data of gear g2 cannot be read";
+        let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g2", "teeth": 30})));
+        assert_eq!((e.field, e.reason.as_str()), ("gear_id", reason));
+        let e = invalid(execute(&mut host, "mate", &json!({"gear": [{"type": "body", "name": "g2 Gear"}], "teeth": 30})));
+        assert_eq!((e.field, e.reason.as_str()), ("gear", reason));
+        let built: Vec<&str> = host
+            .calls
+            .iter()
+            .map(|(c, _)| c.as_str())
+            .filter(|c| c.starts_with("solid.") || c.starts_with("sketch.") || *c == "component.create" || *c == "storage.set")
+            .collect();
+        assert!(built.is_empty(), "{built:?}");
     }
 
     #[test]

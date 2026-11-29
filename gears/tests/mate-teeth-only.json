@@ -1,0 +1,43 @@
+{
+  "description": "spur-base.sc: mate with only gear_id and teeth 40, no relation or size_by. The fields shown under the controllers' defaults are shown when the controllers are left out (plugin.json), so SolidCraft keeps teeth: the same partner as mate-spur-teeth (Spur m2 z40 at 60 mm). The partner keeps the default root fillet here, so only the volume differs from that case.",
+  "entry": "mate",
+  "params": {
+    "gear_id": "g1",
+    "teeth": 40
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Spur m2 z40 (g2)",
+        "joint": "g2 Axis",
+        "relation": "meshes",
+        "centre_distance": 60,
+        "ratio": 2,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "gear"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            60,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

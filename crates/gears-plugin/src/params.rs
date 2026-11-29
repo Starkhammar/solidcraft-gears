@@ -647,6 +647,61 @@ mod tests {
         );
     }
 
+    /// A visibility condition as SolidCraft evaluates it (plugins.md, "Conditional fields"): a
+    /// controller that is missing, or itself hidden, matches neither `eq` nor `in`.
+    fn visible(condition: &Value, values: &serde_json::Map<String, Value>) -> bool {
+        if let Some(all) = condition.get("all") {
+            return all.as_array().unwrap().iter().all(|c| visible(c, values));
+        }
+        if let Some(any) = condition.get("any") {
+            return any.as_array().unwrap().iter().any(|c| visible(c, values));
+        }
+        if let Some(not) = condition.get("not") {
+            return !visible(not, values);
+        }
+        let value = values.get(condition["field"].as_str().unwrap());
+        match (condition.get("eq"), condition.get("in")) {
+            (Some(eq), None) => value == Some(eq),
+            (None, Some(options)) => value.is_some_and(|v| options.as_array().unwrap().contains(v)),
+            _ => panic!("unknown condition form {condition}"),
+        }
+    }
+
+    /// The conditional fields shown when the params hold `given`, a hidden controller counting
+    /// as missing (worked out until nothing changes).
+    fn shown(props: &serde_json::Map<String, Value>, given: &serde_json::Map<String, Value>) -> Vec<String> {
+        let mut values = given.clone();
+        loop {
+            let hidden: Vec<String> = props
+                .iter()
+                .filter(|(k, p)| values.contains_key(*k) && p.get("x-solidcraft-visible-when").is_some_and(|c| !visible(c, &values)))
+                .map(|(k, _)| k.clone())
+                .collect();
+            if hidden.is_empty() {
+                break;
+            }
+            for k in hidden {
+                values.remove(&k);
+            }
+        }
+        props.iter().filter(|(_, p)| p.get("x-solidcraft-visible-when").is_some_and(|c| visible(c, &values))).map(|(k, _)| k.clone()).collect()
+    }
+
+    /// A script that leaves a controlling field out means its default: every conditional field
+    /// of every entry is shown with its controllers absent exactly when it is shown with them at
+    /// their declared defaults (SolidCraft drops the key of a field it does not show).
+    #[test]
+    fn fields_under_a_default_are_shown_without_their_controller() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
+        for entry in manifest["runtime"]["entries"].as_array().unwrap() {
+            let Some(props) = entry["input_schema"]["properties"].as_object() else { continue };
+            let defaults: serde_json::Map<String, Value> =
+                props.iter().filter_map(|(k, p)| Some((k.clone(), p.get("default")?.clone()))).collect();
+            let absent = serde_json::Map::new();
+            assert_eq!(shown(props, &absent), shown(props, &defaults), "entry {}", entry["name"]);
+        }
+    }
+
     #[test]
     fn integers_may_be_written_with_a_zero_fraction() {
         assert_eq!(parse(json!({"teeth": 24.0})).unwrap().spec.teeth, 24);
