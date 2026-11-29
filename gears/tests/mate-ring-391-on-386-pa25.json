@@ -1,5 +1,5 @@
 {
-  "description": "spur-386-pa25-base.sc (g1: spur m1 z386 at 25 degrees, fillet, no bore): the smallest ring that fits it, 391 teeth (rim 5), at (391 - 386) / 2 = 2.5 on +x. A heavy accepted check (43.6 million of the 2D check's work, under gear_math::internal::CHECK_WORK's 52 million). Volumes are not asserted; the ring's centre of mass is its axis at mid-face.",
+  "description": "spur-386-pa25-base.sc (g1: spur m1 z386 at 25 degrees, fillet, no bore): the smallest ring that fits it, 391 teeth (rim 5), at (391 - 386) / 2 = 2.5 on +x. A heavy accepted check (43.6 million of the 2D check's work, under gear_math::internal::CHECK_WORK's 52 million). Volumes are not asserted; the ring's centre of mass is its axis at mid-face. What this case can see and what it cannot: a missing, misplaced or wrongly sized partner shows in the body count, the total volume and the partner's centre of mass (and bbox where asserted); its phase number, centre distance and link kind only through the reply. The partner's turn on its axis does not change these values, and the gear link is not visible to a case: the placement matrix and the joint.gear call (internal: true) are proven by the native tests in mate.rs, and the mesh itself on real solids by the scripts in gears/tests/mesh/ring*.json.",
   "entry": "mate",
   "params": {
     "gear": [

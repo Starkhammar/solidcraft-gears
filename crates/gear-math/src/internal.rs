@@ -903,7 +903,7 @@ mod tests {
         for (pinion, ring) in &pairs {
             let accepted = check_internal(pinion, ring).is_ok();
             let a = internal_geometry(pinion, ring).centre_distance;
-            for (psi, theta) in [(0.0, 0.0), (11.0, 37.0), (-7.5, 200.0), (3.3, 123.4), (90.0, 290.0)] {
+            for (psi, theta) in [(0.0, 0.0), (11.0, 37.0), (-7.5, 200.0), (3.3, 123.4), (91.3, 290.0)] {
                 let what = format!("z{} {:?} in z{} at psi {psi} theta {theta}", pinion.teeth, pinion.shift, ring.teeth);
                 // the pinion picked
                 let phi = internal_phase(pinion, ring, r(psi), r(theta));

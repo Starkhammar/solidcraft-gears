@@ -1,5 +1,5 @@
 {
-  "description": "ring-400-pa25-base.sc: a 394-tooth pinion at 25 degrees fits the 400-tooth ring and is accepted after a 2D check of 11.9 million work (of gear_math::internal::CHECK_WORK's 52 million): at (400 - 394) / 2 = 3 on +x, root fillet, no bore. The component name does not carry the pressure angle.",
+  "description": "ring-400-pa25-base.sc: a 394-tooth pinion at 25 degrees fits the 400-tooth ring and is accepted after a 2D check of 11.9 million work (of gear_math::internal::CHECK_WORK's 52 million): at (400 - 394) / 2 = 3 on +x, root fillet, no bore. The component name does not carry the pressure angle. What this case can see and what it cannot: a missing, misplaced or wrongly sized partner shows in the body count, the total volume and the partner's centre of mass (and bbox where asserted); its phase number, centre distance and link kind only through the reply. The partner's turn on its axis does not change these values, and the gear link is not visible to a case: the placement matrix and the joint.gear call (internal: true) are proven by the native tests in mate.rs, and the mesh itself on real solids by the scripts in gears/tests/mesh/ring*.json.",
   "entry": "mate",
   "params": {
     "gear": [

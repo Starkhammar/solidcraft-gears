@@ -1,0 +1,78 @@
+{
+  "description": "x-turned-spur.sc (g1: spur m2 z20 on axis X at (50, 10, 0), no bore, no fillet, its joint driven to 7 degrees). A ring of 50 teeth, rim 5, at angle 90: an axis-X gear's reference axes are x = +Y, y = +Z (Frame::new), so the position direction at 90 degrees is +Z and the ring's centre lies a = (50 - 20) 2 / 2 = 30 along it, at (50, 10, 30), on axis X with the pinion's lower face (equal widths: its mid-plane is the pinion's). The ring's rim circle is 2 x (52.5 + 5) = 115 across, so its bbox is x 50 .. 60, y 10 +/- 57.5, z 30 +/- 57.5 and its centre of mass (55, 10, 30); the pinion keeps its own (55, 10, 0). Volumes: 12216.615 + 10 x (pi 57.5^2 - virtual outline 7891.9542) = 12216.615 + 24949.365 = 37165.980. What this case can see: the ring's existence, size, axis and position (body count, volume, bbox, centre of mass, which are the same at any turn of the ring about its own axis) and through the reply its centre distance, link kind and phase number. It cannot see the ring's turn (phase) on the body or that the gear link was made: the placement matrix and the joint.gear call are proven natively (mate.rs tests) and the mesh by gears/tests/mesh/ring-x-turned.json.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 50,
+    "ring_rim": 5,
+    "angle": 90
+  },
+  "design": "x-turned-spur.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Ring m2 z50 (g2)",
+        "relation": "meshes",
+        "centre_distance": 30,
+        "ratio": 2.5,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "internal"
+        },
+        "partner": {
+          "axis": "X",
+          "pos_x": 50,
+          "pos_y": 10,
+          "pos_z": 30
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 37165.98
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear",
+          "center_of_mass": [
+            55,
+            10,
+            0
+          ]
+        },
+        {
+          "name": "g2 Gear",
+          "bbox": {
+            "min": [
+              50,
+              -47.5,
+              -27.5
+            ],
+            "max": [
+              60,
+              67.5,
+              87.5
+            ]
+          },
+          "center_of_mass": [
+            55,
+            10,
+            30
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "description": "herringbone-base.sc (g1: herringbone R z20 beta 20, kept: one body). A herringbone ring of 60 teeth (half sweep and mirror, kept as one body: about 20 s for its union) at 42.567111 on +x. Volumes as mate-ring-helical: a herringbone has the helical section at every height, so 13896.745 + 31324.944 = 45221.689 in two bodies.",
+  "description": "herringbone-base.sc (g1: herringbone R z20 beta 20, kept: one body). A herringbone ring of 60 teeth (half sweep and mirror, kept as one body: about 20 s for its union) at 42.567111 on +x. Volumes as mate-ring-helical: a herringbone has the helical section at every height, so 13896.745 + 31324.944 = 45221.689 in two bodies. What this case can see and what it cannot: a missing, misplaced or wrongly sized partner shows in the body count, the total volume and the partner's centre of mass (and bbox where asserted); its phase number, centre distance and link kind only through the reply. The partner's turn on its axis does not change these values, and the gear link is not visible to a case: the placement matrix and the joint.gear call (internal: true) are proven by the native tests in mate.rs, and the mesh itself on real solids by the scripts in gears/tests/mesh/ring*.json.",
   "entry": "mate",
   "params": {
     "gear": [

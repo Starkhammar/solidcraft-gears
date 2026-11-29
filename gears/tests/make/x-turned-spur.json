@@ -1,0 +1,4 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "spur", "axis": "X", "pos_x": 50, "pos_y": 10, "bore_type": "none", "root_fillet": false}}},
+  {"command": "joint.drive", "params": {"joint": "g1 Axis", "value": 7.0}}
+]}

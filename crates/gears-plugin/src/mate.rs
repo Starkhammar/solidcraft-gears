@@ -168,6 +168,19 @@ fn in_plane(reference: &Frame, angle: f64) -> [f64; 3] {
     std::array::from_fn(|i| angle.cos() * reference.x[i] + angle.sin() * reference.y[i])
 }
 
+/// Where a partner on the picked gear's parallel axis stands: its centre `distance` from the
+/// picked gear's at `angle` (radians) from its reference x, its mid-plane in the picked gear's
+/// (the phase of a helical pair is worked out there), its face turned by `phase` in the same
+/// reference.
+fn beside(picked: &Picked, partner: &GearSpec, distance: f64, angle: f64, phase: f64) -> Frame {
+    let (reference, current) = (&picked.reference, &picked.current);
+    let towards = in_plane(reference, angle);
+    let rise = (picked.record.spec.face_width - partner.face_width) / 2.0;
+    let origin = std::array::from_fn(|i| current.origin[i] + distance * towards[i] + rise * current.z[i]);
+    let x = in_plane(reference, phase);
+    Frame { origin, x, y: cross(current.z, x), z: current.z }
+}
+
 /// Meshes with, on a parallel axis.
 fn plan_meshes(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
     let spec = &picked.record.spec;
@@ -177,16 +190,9 @@ fn plan_meshes(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plann
     let partner = mesh_partner(spec, &params.request(spec, teeth)).map_err(shown)?;
     let pair = parallel_geometry(spec, &partner);
 
-    // The partner's centre sits at the position angle from the picked gear's reference x, its
-    // mid-plane in the picked gear's, and its face turned by the phase in the same reference.
-    let (reference, current) = (&picked.reference, &picked.current);
     let angle = params.angle_deg.to_radians();
-    let towards = in_plane(reference, angle);
     let phase = external_phase(spec, &partner, picked.rotation, angle);
-    let rise = (spec.face_width - partner.face_width) / 2.0;
-    let origin = std::array::from_fn(|i| current.origin[i] + pair.centre_distance * towards[i] + rise * current.z[i]);
-    let x = in_plane(reference, phase);
-    let placed = Frame { origin, x, y: cross(current.z, x), z: current.z };
+    let placed = beside(picked, &partner, pair.centre_distance, angle, phase);
     let numbers = vec![
         ("centre_distance", json!(pair.centre_distance)),
         ("ratio", json!(pair.ratio)),
@@ -214,12 +220,7 @@ fn on_ring_field(e: SpecError, params: &MateParams, picked: &Picked) -> SpecErro
 /// reference plane, its mid-plane in the picked gear's (both of `pair`), its face turned by
 /// `phase` in the same reference, with the reply's numbers.
 fn internal_planned(picked: &Picked, partner: GearSpec, pair: &InternalPair, angle: f64, phase: f64) -> Planned {
-    let (reference, current) = (&picked.reference, &picked.current);
-    let towards = in_plane(reference, angle);
-    let rise = (picked.record.spec.face_width - partner.face_width) / 2.0;
-    let origin = std::array::from_fn(|i| current.origin[i] + pair.centre_distance * towards[i] + rise * current.z[i]);
-    let x = in_plane(reference, phase);
-    let placed = Frame { origin, x, y: cross(current.z, x), z: current.z };
+    let placed = beside(picked, &partner, pair.centre_distance, angle, phase);
     let numbers = vec![
         ("centre_distance", json!(pair.centre_distance)),
         ("ratio", json!(partner.teeth as f64 / picked.record.spec.teeth as f64)),
@@ -1255,7 +1256,7 @@ mod tests {
     /// taken as overlapping everything: a partner made far from a rack, or an edit beside one,
     /// raises no `overlaps_gear` warning.
     #[test]
-    fn a_rack_raises_no_overlap_warning_until_it_is_bounded() {
+    fn a_rack_far_from_other_gears_raises_no_overlap_warning() {
         let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 10}));
         execute(&mut host, "create", &json!({"pos_x": 200})).unwrap();
         let reply = execute(&mut host, "mate", &json!({"gear_id": "g2", "relation": "meshes", "size_by": "teeth", "teeth": 20, "angle": 0})).unwrap();
@@ -1392,8 +1393,11 @@ mod tests {
         assert_eq!(Store::load(&mut host).unwrap().gears["g2"].spec.centre, GearSpec::default().centre);
     }
 
-    /// A pinion for a picked ring: at a = 40 from the ring's centre, linked ring first; with the
-    /// ring turned 3 degrees and the pinion at 70 degrees its phase is 13 (gear-math's reference).
+    /// A pinion for a picked ring: at a = 40 from the ring's centre, linked ring first. With the
+    /// ring turned ψ and the pinion at θ = 70 degrees its phase is θ + (60/20)(ψ − θ) = 3ψ − 2θ,
+    /// brought into one 18 degree pinion pitch: 6 − 140 = −134 → 10 for ψ = +2, −146 → 16 for
+    /// ψ = −2. (A turn of 3 degrees, half the ring's 6 degree pitch, would give 13 either way and
+    /// could not tell the sign.)
     #[test]
     fn pinion_in_a_picked_ring() {
         let ring = json!({"type": "ring", "form": "straight", "teeth": 60});
@@ -1409,18 +1413,20 @@ mod tests {
         // the ring has no bore, so a pinion with `bore_type` same has none
         assert_eq!(reply["partner"]["bore_type"], "none");
 
-        let mut host = with_g1(ring);
-        let (s, c) = 3f64.to_radians().sin_cos();
-        host.parts[0].transform = Some([[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
         let mut turned = params.clone();
         turned["angle"] = json!(70);
-        let reply = execute(&mut host, "mate", &turned).unwrap();
-        assert!((reply["phase"].as_f64().unwrap() - 13.0).abs() < 1e-6, "{reply}");
-        let (s, c) = 70f64.to_radians().sin_cos();
-        assert!(close(&profile(&host, "g2")["plane"]["origin"], &[40.0 * c, 40.0 * s, 0.0]), "{}", profile(&host, "g2"));
-        let built = Frame::new([40.0 * c, 40.0 * s, 0.0], Axis::Z);
-        let expected = placement_matrix(&built, &built.turned(13f64.to_radians()));
-        assert!(close_to(&find(&host, "occurrence.move")[0]["to_matrix"], &expected, 1e-9), "{:?}", find(&host, "occurrence.move"));
+        for (psi, expected_phase) in [(2.0f64, 10.0), (-2.0, 16.0)] {
+            let mut host = with_g1(ring.clone());
+            let (s, c) = psi.to_radians().sin_cos();
+            host.parts[0].transform = Some([[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+            let reply = execute(&mut host, "mate", &turned).unwrap();
+            assert!((reply["phase"].as_f64().unwrap() - expected_phase).abs() < 1e-6, "ring at {psi}: {reply}");
+            let (s, c) = 70f64.to_radians().sin_cos();
+            assert!(close(&profile(&host, "g2")["plane"]["origin"], &[40.0 * c, 40.0 * s, 0.0]), "{}", profile(&host, "g2"));
+            let built = Frame::new([40.0 * c, 40.0 * s, 0.0], Axis::Z);
+            let expected = placement_matrix(&built, &built.turned(expected_phase.to_radians()));
+            assert!(close_to(&find(&host, "occurrence.move")[0]["to_matrix"], &expected, 1e-9), "{:?}", find(&host, "occurrence.move"));
+        }
     }
 
     /// Planets in a ring: a second pinion opposite the first overlaps nothing; one 30 degrees
@@ -1530,5 +1536,17 @@ mod tests {
             assert!(built_nothing(&host), "{g1} {params}");
             assert!(field == "gear_id" || shown_in_mate(&params, field), "{field} is not shown for {params}");
         }
+    }
+
+    /// A ring too large by its teeth alone (module 20, ring of 99 teeth: root diameter 2030 mm)
+    /// is refused on the size field, the module being the picked pinion's.
+    #[test]
+    fn a_ring_too_large_by_its_teeth_is_refused_on_teeth() {
+        let mut host = with_g1(json!({"module": 20, "teeth": 20, "bore_type": "none"}));
+        let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "ring", "teeth": 99, "ring_rim": 20});
+        let e = invalid(execute(&mut host, "mate", &params));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert_eq!(e.reason, "the ring is larger than 2000 mm across (with gear g1's module): choose another tooth count");
+        assert!(built_nothing(&host));
     }
 }

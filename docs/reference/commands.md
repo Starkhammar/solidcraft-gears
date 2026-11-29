@@ -468,6 +468,13 @@ guest compute only):
 | `mate-ring-301-names-308` (m1 z300 in z301, refused, names 308; gave up at the old limit) | 9.5 million | 5e9 | |
 | `mate-400-on-400` (external m1 z400 with z400, accepted; no work count) | | 5e9 | |
 | `mate-pinion-392-in-400` (accepted, the largest pinion at 20 deg) | 8.8 million | 3.5e9 (Task 7) | |
+| `mate-ring-on-300` (m1 z300 in z400, accepted; the 400-tooth ring built) | 2.4 million | 5e8 (Task 7) | 2.5e8 (Task 7) |
+
+Run times (`plugin test`, wall time of the whole case, mostly SolidCraft building the bodies):
+`mate-ring-on-300` 17.6 to 19.8 s (the ring m1 z400 takes about 15 s to build; its 2D check
+about 10 ms natively), `mate-pinion-392-in-400` 64.6 to 74.7 s (the m1 z392 pinion with its
+fillet), `mate-ring` 2.1 to 3.1 s, `mate-ring-helical` 8.9 to 16.1 s, `mate-ring-herringbone`
+23.7 s (one kept union).
 
 About 230 to 260 fuel a unit of work: the limit case needs about 1.2e10 to 1.35e10, so 2e10
 leaves the margin Task 7 had (3.25e9 of 5e9). Guest time, with `fuel` 2e10: every case passes
@@ -487,22 +494,30 @@ defaults, ring z50 at 30 deg, phase 3.6) is `clear: true` (3.96 s), while the mo
 false` with one collision of `volume_mm3: 0.0`, depth 0.0552 mm, at steps 0-7 and 17-18 (40.5 s):
 touching contact, no shared volume, with the ring's looser flank fit at that module (0.0075 mm).
 `ring-half-pitch` (the `ring` pair with g2 turned 3.6 deg, half its pitch, and linked again)
-collides at all 19 samples, 306.45 mm³, depth 2.255 mm. So `mesh-check` passes a script whose
-results are all clear or complete with collisions of volume exactly 0, and a control only on a
-collision whose volume is not 0.
+collides at all 19 samples, 306.45 mm³, depth 2.255 mm. The volume rule is also sensitive at a
+large module, whose backlash window is narrow (about ±0.023 deg at m5 z50):
+`control/ring-module-5-past-backlash` (`ring-module-5` with g2 turned a further 0.1 deg and linked
+again) reports `clear: false` with 11.32 mm³, depth 0.2625 mm, at all 19 samples (24.8 s). So
+`mesh-check` passes a script whose results are all clear, or complete (not truncated) with
+collisions of volume exactly 0. A control passes only when some result is `clear: false` with a
+collision of a measured volume above 0 or, when SolidCraft could not measure the volume (`null`),
+of a depth above 0.5 mm: touching contact is at most about 0.09 mm deep (the ring scripts below),
+the controls' collisions 0.26 mm with a volume, 1.89 mm or more without one.
 
 `just mesh-check` (2026-11-29, the plugin of this task; dialog defaults unless stated):
 
 | Script | Pair | Centre distance | Phase (deg) | Result |
 |---|---|---|---|---|
 | `ring` | spur z20 + ring z50 at 30 deg | 30 | 3.6 | clear |
-| `ring-picked` | ring z60 driven to 3 deg + pinion z20 at 70 deg (study of `g1 Axis` 3 -> 9) | 40 | 13 | volume 0, depth 0.0896 |
+| `ring-picked` | ring z60 driven to 2 deg + pinion z20 at 70 deg (study of `g1 Axis` 2 -> 8; phase 3ψ − 2θ = −134 → 10; −2 deg would give 16: 3 deg, half the ring's pitch, would give 13 either way) | 40 | 10 | volume 0, depth 0.0896 |
+| `ring-x-turned` | spur z20 on axis X at (50, 10, 0), driven to 7 deg, + ring z50 at 90 deg (centre (50, 10, 30)) | 30 | 6.4 | clear |
 | `ring-helical` | helical R z18 Auto driven to 11 deg + ring R z45 | 28.7328 | 0.4 | volume 0, depth 0.0776 |
 | `ring-helical-wide` | helical R z20 (10 wide) driven to 4 deg + ring R z60 16 wide at 200 deg (mid-planes aligned) | 42.567111 | 1.686851 | volume 0, depth 0.0422 |
 | `ring-herringbone-kept` | herringbone z20 driven to 7 deg + herringbone ring z60, both kept | 42.567111 | 2.333333 | volume 0, depth 0.0766 |
 | `ring-shifted` | spur z12 Auto + ring z40 (standard distance 28) | 27.339115 | 0 | volume 0, depth 0.0141 |
 | `ring-module-5` | spur m5 z20 (no bore) + ring z50 rim 10 at 30 deg | 75 | 3.6 | volume 0, depth 0.0552 |
 | `control/ring-half-pitch` | `ring`, g2 turned 3.6 deg and linked again | | | 306.45 mm³, depth 2.255, all 19 samples |
+| `control/ring-module-5-past-backlash` | `ring-module-5`, g2 turned 0.1 deg past its phase and linked again | | | 11.32 mm³, depth 0.2625, all 19 samples |
 | `control/ring-wrong-hand` | helical R z20 + a left-hand ring z60 at 42.567111, turned 3.266052 deg (its mid-plane phase), linked | | | collides at all 19 samples, depth 1.891 mm, `volume_mm3: null` (not measured) |
 
 ## Racks (stage 2b)

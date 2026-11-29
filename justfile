@@ -72,11 +72,12 @@ test-designs: build
     mkdir -p target/test-designs
     fill() { sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "gears/tests/make/$1.json" > "target/test-designs/$1.json"; }
     # --save keeps a .bak of a file it replaces, so each design is removed first
-    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc
+    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc
     fill one-spur && solidcraft-cli run target/test-designs/one-spur.json --quiet --save gears/tests/one-spur.sc
     fill turned-d-spur && solidcraft-cli run target/test-designs/turned-d-spur.json --quiet --save gears/tests/turned-d-spur.sc
     fill turned-double-helical && solidcraft-cli run target/test-designs/turned-double-helical.json --quiet --save gears/tests/turned-double-helical.sc
     fill x-turned-d-spur && solidcraft-cli run target/test-designs/x-turned-d-spur.json --quiet --save gears/tests/x-turned-d-spur.sc
+    fill x-turned-spur && solidcraft-cli run target/test-designs/x-turned-spur.json --quiet --save gears/tests/x-turned-spur.sc
     for d in deleted-spur renamed-body-spur same-named-spur; do fill $d && solidcraft-cli run target/test-designs/$d.json --in gears/tests/one-spur.sc --quiet --save gears/tests/$d.sc; done
     for d in spur-base helical-base herringbone-base double-helical-base spur-300-base helical-z12-none ring-base rack-base rack-x-slid ring-400-base ring-400-pa25-base spur-386-pa25-base helical-398-short-base spur-400-base; do fill $d && solidcraft-cli run target/test-designs/$d.json --quiet --save gears/tests/$d.sc; done
     fill spur-pair && solidcraft-cli run target/test-designs/spur-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/spur-pair.sc
@@ -95,8 +96,10 @@ test-designs: build
 # motion.interference result is clear, or is complete (not truncated) with collisions that all
 # have a volume_mm3 of exactly 0 (a ring pair touches its pinion through the contact meshes of its
 # concave hole and is reported clear: false with volume 0). A control (a partner turned half a
-# pitch off, a wrong hand) passes only when some collision has a volume that is not 0: above 0,
-# or null (not measured). `run --json-out` writes the step results as a JSON array (an object
+# pitch off, a wrong hand, a ring turned past its backlash) passes only when some result is
+# clear: false with a collision of a measured volume above 0, or, when SolidCraft could not
+# measure the volume (null), of a depth above 0.5 mm: touching contact is at most about 0.09 mm
+# deep, the controls' collisions 1.89 mm or more. `run --json-out` writes the step results as a JSON array (an object
 # with `results` under --timings), and a collision does not fail the run, so the results are
 # read from the file.
 mesh-check: build
@@ -126,7 +129,7 @@ mesh-check: build
         name=control-$(basename "$script" .json)
         sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "$script" > "target/mesh/$name.json"
         if solidcraft-cli run "target/mesh/$name.json" --results --json-out "target/mesh/$name.out" --quiet \
-            && jq -e "$results | length > 0 and any(.collisions // [] | any(.[]; .volume_mm3 != 0))" "target/mesh/$name.out" > /dev/null; then
+            && jq -e "$results | length > 0 and any((.clear | not) and any(.collisions[]?; ((.volume_mm3 | type) == \"number\" and .volume_mm3 > 0) or (.volume_mm3 == null and .depth_mm > 0.5)))" "target/mesh/$name.out" > /dev/null; then
             echo "$name: collides, as it must"
         else
             echo "$name: DID NOT COLLIDE (target/mesh/$name.out)"

@@ -1,7 +1,7 @@
 {"commands": [
   {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5}}},
-  {"command": "joint.drive", "params": {"joint": "g1 Axis", "value": 3.0}},
+  {"command": "joint.drive", "params": {"joint": "g1 Axis", "value": 2.0}},
   {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 20, "angle": 70}}},
-  {"command": "motion.study", "params": {"name": "pitch", "steps": 18, "keys": [{"joint": "g1 Axis", "points": [[0, 3.0], [18, 9.0]]}]}},
+  {"command": "motion.study", "params": {"name": "pitch", "steps": 18, "keys": [{"joint": "g1 Axis", "points": [[0, 2.0], [18, 8.0]]}]}},
   {"command": "motion.interference", "params": {"study": "pitch", "budget_s": 600}}
 ]}

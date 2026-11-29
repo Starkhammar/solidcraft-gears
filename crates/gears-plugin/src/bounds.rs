@@ -4,7 +4,7 @@
 use crate::frame::{cross, dot, Frame};
 use crate::mate::hub_height;
 use gear_math::dims::{cyl_dims, ring_outer_radius};
-use gear_math::rack::rack_length;
+use gear_math::rack::{rack_length, rack_shear};
 use gear_math::spec::{GearSpec, GearType};
 
 /// A gear's shape across its axis, in its frame's x and y.
@@ -14,8 +14,8 @@ pub enum Shape {
     Disc { r: f64 },
     /// A ring gear: from the circle of its tooth tips to its outside radius.
     Annulus { inner: f64, outer: f64 },
-    /// A rack: x from 0 to `length`, y from its back (`low`) to its tooth tips (`high`).
-    Strip { length: f64, low: f64, high: f64 },
+    /// A rack: x from `from` to `to`, y from its back (`low`) to its tooth tips (`high`).
+    Strip { from: f64, to: f64, low: f64, high: f64 },
 }
 
 /// A gear's bounds in its frame: `shape` across its z, `height` along it from its lower face up.
@@ -27,8 +27,8 @@ pub struct Bounds {
 
 /// The bounds of `spec`: a wheel's tip disc, as high as its face width and hub; a ring's annulus
 /// from its tooth tips to its rim, its face width high; a rack's strip along its length from its
-/// back (ha·m − H) to its tips (ha·m), its face width high. A helical rack's teeth lean along x by
-/// its shear over the width: the strip holds its lower section.
+/// back (ha·m − H) to its tips (ha·m), its face width high; a helical rack's teeth lean along x by
+/// its shear over the width, so its strip runs from min(0, shear) to length + max(0, shear).
 pub fn bounds(spec: &GearSpec) -> Bounds {
     match spec.gear_type {
         GearType::Ring => Bounds {
@@ -37,7 +37,9 @@ pub fn bounds(spec: &GearSpec) -> Bounds {
         },
         GearType::Rack => {
             let tips = spec.addendum * spec.module;
-            Bounds { shape: Shape::Strip { length: rack_length(spec), low: tips - spec.rack_height, high: tips }, height: spec.face_width }
+            let shear = rack_shear(spec);
+            let (from, to) = (shear.min(0.0), rack_length(spec) + shear.max(0.0));
+            Bounds { shape: Shape::Strip { from, to, low: tips - spec.rack_height, high: tips }, height: spec.face_width }
         }
         GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => {
             Bounds { shape: Shape::Disc { r: cyl_dims(spec).tip_r }, height: spec.face_width + hub_height(spec) }
@@ -99,9 +101,9 @@ impl Placed {
 
     /// A strip's four corners, in order round it.
     fn corners(&self) -> Option<[[f64; 2]; 4]> {
-        let Shape::Strip { length, low, high } = self.shape else { return None };
+        let Shape::Strip { from, to, low, high } = self.shape else { return None };
         let at = |u: f64, w: f64| [self.origin[0] + u * self.x[0] + w * self.y[0], self.origin[1] + u * self.x[1] + w * self.y[1]];
-        Some([at(0.0, low), at(length, low), at(length, high), at(0.0, high)])
+        Some([at(from, low), at(to, low), at(to, high), at(from, high)])
     }
 }
 
@@ -173,8 +175,9 @@ fn sphere(frame: &Frame, b: &Bounds) -> ([f64; 3], f64) {
     let h = b.height;
     match b.shape {
         Shape::Disc { r } | Shape::Annulus { outer: r, .. } => (frame.point([0.0, 0.0, h / 2.0]), (r * r + h * h / 4.0).sqrt()),
-        Shape::Strip { length, low, high } => {
-            let centre = frame.point([length / 2.0, (low + high) / 2.0, h / 2.0]);
+        Shape::Strip { from, to, low, high } => {
+            let length = to - from;
+            let centre = frame.point([(from + to) / 2.0, (low + high) / 2.0, h / 2.0]);
             (centre, (length * length + (high - low) * (high - low) + h * h).sqrt() / 2.0)
         }
     }
@@ -232,8 +235,8 @@ mod tests {
         assert!((inner - 58.0).abs() < 1e-9 && (outer - 67.5).abs() < 1e-9, "{inner} {outer}");
         let b = bounds(&rack(10));
         assert_eq!(b.height, 10.0);
-        let Shape::Strip { length, low, high } = b.shape else { panic!("{b:?}") };
-        assert!((length - 62.831853).abs() < 1e-6 && (low + 10.0).abs() < 1e-12 && (high - 2.0).abs() < 1e-12, "{length} {low} {high}");
+        let Shape::Strip { from, to, low, high } = b.shape else { panic!("{b:?}") };
+        assert!(from == 0.0 && (to - 62.831853).abs() < 1e-6 && (low + 10.0).abs() < 1e-12 && (high - 2.0).abs() < 1e-12, "{from} {to} {low} {high}");
     }
 
     #[test]
@@ -265,6 +268,24 @@ mod tests {
         assert!(!shapes_overlap(&turned, &z10, &at(-10.0, 0.0), &GearSpec { ring_rim: 10.0, ..ring(200) }));
         assert!(!shapes_overlap(&turned, &z10, &at(31.0, -40.0), &z10));
         assert!(shapes_overlap(&turned, &z10, &at(0.0, 0.0), &z10));
+        // a helical rack's teeth lean along x by its shear over the width (left hand: +3.64 mm
+        // at the top, right hand -3.64): its strip takes that in, at both ends
+        let left = GearSpec { form: gear_math::spec::Form::Helical, hand: gear_math::spec::Hand::Left, helix_angle_deg: 20.0, ..rack(10) };
+        let right = GearSpec { hand: gear_math::spec::Hand::Right, ..left.clone() };
+        let Shape::Strip { from, to, .. } = bounds(&left).shape else { panic!() };
+        assert!((from - 0.0).abs() < 1e-12 && (to - 70.503964).abs() < 1e-6, "{from} {to}");
+        let Shape::Strip { from, to, .. } = bounds(&right).shape else { panic!() };
+        assert!((from + 3.639702).abs() < 1e-6 && (to - 66.864261).abs() < 1e-6, "{from} {to}");
+        // a disc 24 beyond the lower section's end (x 62.83 + 24) reaches the left rack's top teeth
+        let beyond = at(62.831853 + 22.0 + 2.0, -5.0);
+        assert!(shapes_overlap(&at(0.0, 0.0), &left, &beyond, &spur) && !shapes_overlap(&at(0.0, 0.0), &z10, &beyond, &spur));
+        let before = at(-22.0 - 2.0, -5.0);
+        assert!(shapes_overlap(&at(0.0, 0.0), &right, &before, &spur) && !shapes_overlap(&at(0.0, 0.0), &left, &before, &spur));
+        // and its bounding sphere is of the whole box
+        // (left: centre (35.25, -4, 5), radius 36.10; straight: (31.42, -4, 5), 32.37; the tilted
+        // disc's sphere 22.56 about (90, -4, 5))
+        let tilted_far = Frame::new([85.0, -4.0, 5.0], Axis::X);
+        assert!(shapes_overlap(&at(0.0, 0.0), &left, &tilted_far, &spur) && !shapes_overlap(&at(0.0, 0.0), &z10, &tilted_far, &spur));
         // above a rack's width, nothing
         assert!(!shapes_overlap(&turned, &z10, &Frame::new([0.0, 0.0, 10.0], Axis::Z), &spur));
         // crossed axes: bounding spheres; a rack's of its whole box
