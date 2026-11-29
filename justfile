@@ -59,7 +59,14 @@ ring-hand-check: build
 
 zip: build
     rm -f gears.zip
-    cd gears && zip -r ../gears.zip plugin.json gears.wasm icons
+    cd gears && zip -r ../gears.zip plugin.json gears.wasm icons pictures
+
+# Redraw the labelled gear pictures of the Create dialog's type choice (gears/pictures/*.png,
+# committed: the package ships them) from the plugin's own tooth mathematics. The same input gives
+# the same bytes on one machine; the labels use the system's sans-serif font. The SVG and a 400
+# pixel copy, to judge how a picture reads when drawn small, go to target/pictures/.
+pictures:
+    cargo run -q -p gear-pictures -- gears/pictures target/pictures
 
 # Remake the .sc designs the plugin cases start from (gears/tests/make/README.md). The stage 1
 # fixtures stage1-spur.sc and stage1-same-named.sc are designs of an old format, kept as they were

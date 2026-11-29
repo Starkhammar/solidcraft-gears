@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gear-math", "crates/gears-plugin"]
+members = ["crates/gear-math", "crates/gears-plugin", "crates/gear-pictures"]
 
 [profile.release]
 opt-level = "s"
