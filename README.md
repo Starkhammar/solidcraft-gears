@@ -205,7 +205,7 @@ A linked gear or shaft neighbour whose placement cannot be found in the design m
 
 Lists the gears in the design with their ids and settings, and the links between them. It changes nothing.
 
-- `gears`: each gear's `gear` (id), `component`, `body`, `joint` and `spec` (its Create Gear parameters, as saved). A gear on a shaft lists the shared axis joint (the base gear's) as its `joint`. Each gear also gives where it stands now, read from its placement: `axis_now` (its axis direction, `[x, y, z]`) and `origin_now` (the centre of its lower face). It also gives `shaft_of`, the id of the gear that owns the axis joint it names: its own id for a gear without a lock, and for a gear whose lock is gone (it is on no shaft), the base gear's id for a gear stacked on a shaft (`null` if no gear owns that joint any more). Turning a gear on its joint changes neither `axis_now` nor `origin_now`. A crossed partner's `axis_now` is its real, tilted axis. When a gear's placement cannot be found, `axis_now` and `origin_now` are `null`; `list` still answers. The scripted `edit` reply still returns the saved Create Gear fields (`spec`), not these.
+- `gears`: each gear's `gear` (id), `component`, `body`, `joint` and `spec` (its Create Gear parameters, as saved). A gear on a shaft lists the shared axis joint (the base gear's) as its `joint`. Each gear also gives where it stands now, read from its placement: `axis_now` (its axis direction, `[x, y, z]`) and `origin_now` (the centre of its lower face). It also gives `shaft_of`, the id of the gear whose axis joint turns it: its own id for a gear with its own axis joint, and also for a stacked gear whose lock is gone (it is on no shaft any more); the base gear's id for a gear stacked on a shaft; `null` if no gear owns that joint any more. Turning a gear on its joint changes neither `axis_now` nor `origin_now`. A crossed partner's `axis_now` is its real, tilted axis. When a gear's placement cannot be found, `axis_now` and `origin_now` are `null`; `list` still answers. The scripted `edit` reply still returns the saved Create Gear fields (`spec`), not these.
 - `links`: each link `{a, b, kind}`, where `kind` is `gear` (meshing on parallel axes), `crossed` (meshing on crossed axes) or `shaft` (`b` is on `a`'s shaft). A `gear` link also gives `ratio` (teeth of b / teeth of a) and `centre_distance`; a `crossed` link gives `ratio`, `centre_distance` and `shaft_angle` (degrees). A `shaft` link has nothing more. The numbers are left out when either gear's saved data cannot be read. A `gear` link's `centre_distance` is `null` when the saved pair has no working distance (profile shifts too large or too negative to mesh without play).
 - `lost_links` (only when there are some): links the design no longer holds. A `gear` or `crossed` link is lost when SolidCraft's gear link between the two joints is gone, and a `shaft` link when the gear's lock joint is gone. The next Create, Mate or Edit saves the design without them.
 - `dropped`: gears whose component or body is gone. Their links go with them.
@@ -316,8 +316,8 @@ You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `j
 ```
 just build         # compile and make gears/gears.wasm
 just check         # solidcraft-cli plugin check gears
-just test          # cargo test --workspace and the plugin test cases
-just mesh-check    # turn every mated pair through a pitch on real solids
+just test          # cargo test --workspace, the plugin test cases and the 0.1.0-design check
+just mesh-check    # turn a sample of mated pairs through a pitch on real solids
 just test-designs  # remake the .sc designs the test cases start from
 just zip           # build, then make gears.zip for Install plugin...
 ```

@@ -102,7 +102,7 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
         let other = if u.joints[0] == *joint { 1 } else { 0 };
         format!(
             "gear {id}'s axis joint {joint} has a gear link to {} (gear {}) that Gears does not track, so its {} cannot change: \
-             delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear and mate again",
+             delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again",
             u.joints[other],
             u.gears[other],
             field.replace('_', " ")
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(
             e.reason,
             "gear g3's axis joint g3 Axis has a gear link to g1 Axis (gear g1) that Gears does not track, so its teeth cannot \
-             change: delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear and mate again"
+             change: delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again"
         );
         assert!(built_nothing(&host));
         let e = refused(edit(&mut host, "g1", json!({"teeth": 21})));
