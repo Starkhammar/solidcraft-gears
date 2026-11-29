@@ -1,0 +1,15 @@
+{
+  "description": "A rack its slider has moved 7 mm (rack-moved.sc: rack-base's z10 rack, g1 Slide driven to 7) rebuilt with 14 teeth: it is rebuilt where it stands (its frame carried by the placement's translation (7, 0, 0)), keeps its slider and is renamed Rack m2 z14. Volume = 10 x the z14 outline area 865.96987 = 8659.6987; bbox x from 7 to 7 + 14 x 2 pi = 94.964594 (at x 0 .. 87.96 had it been rebuilt at the stored placement); centre of mass x = 7 + 43.982297.",
+  "entry": "create",
+  "design": "rack-moved.sc",
+  "params": {"gear_id": "g1", "type": "rack", "form": "straight", "teeth": 14, "rack_height": 12},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Rack m2 z14", "joint": "g1 Slide", "warnings": []}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 8659.6987},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [7, -10, 0], "max": [94.964594, 2, 10]}, "center_of_mass": [50.982297, -4.910435, 5]}]
+    },
+    "tolerance": 0.0001
+  }
+}

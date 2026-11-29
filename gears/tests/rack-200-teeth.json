@@ -1,0 +1,14 @@
+{
+  "description": "The longest rack: module 1, 200 teeth (the most), height 12, width 10. Still one sketch.line (805 points) and one extrude: the commands do not grow with the tooth count. Length 200 pi = 628.318531; area = 628.318531 x (12 - 2.25) + 200 x 2.25 x (pi/2 - 0.05 + 0.25 tan 20) = 6126.105677 + 725.304986 = 6851.4107, volume 68514.107 (without teeth 61261.057). Centroid (314.159265, -5.509997); centre of mass at mid-width.",
+  "entry": "create",
+  "params": {"type": "rack", "form": "straight", "module": 1, "teeth": 200, "rack_height": 12},
+  "expect": {
+    "reply": {"result": {"component": "Rack m1 z200", "joint": "g1 Slide", "dims": {"length": 628.318531}}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 68514.107},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [0, -11, 0], "max": [628.318531, 1, 10]}, "center_of_mass": [314.159265, -5.509997, 5]}]
+    },
+    "tolerance": 0.0001
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "description": "Straight rack, module 2, 10 teeth, height 12, width 10, backlash 0.1 (dialog defaults; a rack has no shift, fillet, chamfer or centre). The whole outline is one sketch.line of 45 points: along +x from the origin, teeth towards +y (tips at y = 1 x 2 = 2, roots at -1.25 x 2 = -2.5), the back at 2 - 12 = -10, a tooth space centred at x = k x pi x 2 (k = 0..10, half spaces at both ends); extruded 10 along +z. Outline area = length 62.831853 x (12 - 4.5) + 10 x 4.5 x (tooth thickness pi - 0.05 - (1 - 1.25) x 2 x tan 20) = 471.238898 + 147.311007 = 618.5499, so volume 6185.499 (without teeth: 62.831853 x 7.5 x 10 = 4712.389; the tooth band alone is 1473.110). Centre of mass: the outline's centroid (31.415927, -4.910435) at mid-width. Rides a slider along +x named g1 Slide.",
+  "entry": "create",
+  "params": {"type": "rack", "form": "straight", "teeth": 10, "rack_height": 12},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Rack m2 z10", "body": "g1 Gear", "joint": "g1 Slide", "dims": {"length": 62.831853, "height": 12, "pitch_line_height": 10}}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 6185.499},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [0, -10, 0], "max": [62.831853, 2, 10]}, "center_of_mass": [31.415927, -4.910435, 5]}]
+    },
+    "tolerance": 0.0001
+  }
+}

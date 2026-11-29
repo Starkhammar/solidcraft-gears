@@ -1,0 +1,14 @@
+{
+  "description": "Helical rack, left hand, helix 20, module 2 (normal), 10 teeth, height 12, width 10. Transverse pitch pi x 2 / cos 20 = 6.686426, length 66.864261; the outline (45 points, area 658.3915, centroid (33.432131, -4.909412)) is swept 10 up +z along the line from (0, 0) to (10 tan 20 = 3.639702, 10), kept parallel: a left-hand rack's teeth move +x going up. Volume = 10 x 658.3915 = 6583.915 (a straight rack of the same pitch would be the same, so the skew is shown by the bbox and centre of mass, which differ from the right hand's: case rack-helical-right). bbox x from 0 to 66.864261 + 3.639702 = 70.503963; centre of mass x = 33.432131 + 3.639702 / 2 = 35.251982.",
+  "entry": "create",
+  "params": {"type": "rack", "form": "helical", "helix_angle": 20, "hand": "left", "teeth": 10, "rack_height": 12},
+  "expect": {
+    "reply": {"result": {"component": "Rack m2 z10 β20", "joint": "g1 Slide", "dims": {"length": 66.864261}}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 6583.915},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [0, -10, 0], "max": [70.503963, 2, 10]}, "center_of_mass": [35.251982, -4.909412, 5]}]
+    },
+    "tolerance": 0.0001
+  }
+}

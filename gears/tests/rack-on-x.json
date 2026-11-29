@@ -1,0 +1,14 @@
+{
+  "description": "rack-teeth's rack with axis X at pos_x 5. A rack's axis is its width direction, as a gear's: the frame for axis X has x = +Y (the rack's length and the slider's travel), y = +Z (towards the tips), z = +X (the width). So the bbox is x 5..15 (width), y 0..62.831853 (length), z -10..2 (back to tips), and the centre of mass (5 + 5, 31.415927, -4.910435). The slider runs along +Y through (5, 0, 0).",
+  "entry": "create",
+  "params": {"type": "rack", "form": "straight", "teeth": 10, "rack_height": 12, "axis": "X", "pos_x": 5},
+  "expect": {
+    "reply": {"result": {"component": "Rack m2 z10", "joint": "g1 Slide"}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 6185.499},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [5, 0, -10], "max": [15, 62.831853, 2]}, "center_of_mass": [10, 31.415927, -4.910435]}]
+    },
+    "tolerance": 0.0001
+  }
+}

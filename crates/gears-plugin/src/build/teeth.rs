@@ -7,11 +7,13 @@ use crate::frame::Frame;
 use crate::host::{Host, HostError, HostErrorKind};
 use gear_math::dims::{cyl_dims, ring_outer_radius, ring_virtual};
 use gear_math::outline::{tooth_segments, Seg};
-use gear_math::spec::{GearSpec, GearType};
+use gear_math::rack::{rack_length, rack_points, rack_shear};
+use gear_math::spec::{Form, GearSpec, GearType};
 use serde_json::{json, Value};
 
 /// How closely a fitted spline follows its points, in mm.
 const SPLINE_TOLERANCE: f64 = 0.001;
+
 /// How far the chamfer's cutting triangle reaches past the gear, so no face of it lies on the
 /// gear's own faces, in mm.
 const CHAMFER_OVERREACH: f64 = 1.0;
@@ -40,9 +42,8 @@ pub struct Built {
 /// helical preview saves only about 1.2 s, as the mirror itself is the slow part) and the tooth
 /// chamfer is not cut.
 pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame, preview: bool) -> Result<Built, HostError> {
-    // Stage 2b: the rack builder of Task 4 replaces this refusal.
     if spec.gear_type == GearType::Rack {
-        return Err(HostError { kind: HostErrorKind::CommandFailed, message: format!("gear {id}: racks are not built yet") });
+        return build_rack(host, id, spec, frame);
     }
     let ring = spec.gear_type == GearType::Ring;
     let shape = if ring { ring_virtual(spec) } else { spec.clone() };
@@ -78,17 +79,20 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
     let (row, twist_deg) = (d.row_width, d.row_twist_rad.to_degrees());
     match shape.gear_type {
         GearType::Spur => {
-            host.run(
+            solid(
+                host,
+                id,
+                spec,
                 "solid.extrude",
                 json!({"sketch": profile, "distance": width, "operation": "new", "name": teeth_feature, "body_name": body}),
             )?;
         }
         GearType::Helical => {
-            sweep(host, id, frame, &mut built, row, twist_deg)?;
+            sweep(host, id, spec, frame, &mut built, row, twist_deg)?;
         }
-        GearType::Ring | GearType::Rack => unreachable!("a ring is built as its virtual gear; a rack is refused above"),
+        GearType::Ring | GearType::Rack => unreachable!("a ring is built as its virtual gear; a rack returns above"),
         GearType::Herringbone | GearType::DoubleHelical => {
-            sweep(host, id, frame, &mut built, row, twist_deg)?;
+            sweep(host, id, spec, frame, &mut built, row, twist_deg)?;
             if shape.gear_type == GearType::DoubleHelical {
                 // The lower half of the groove; the mirror makes the upper half with the upper row,
                 // so the union is between two flat discs in the mid-plane (commands.md).
@@ -118,7 +122,7 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
             if preview {
                 params["body_name"] = json!(format!("{id} Gear Upper"));
             }
-            host.run("solid.mirror", params)?;
+            solid(host, id, spec, "solid.mirror", params)?;
             if preview {
                 built.extra_bodies = vec![format!("{id} Gear Upper")];
             }
@@ -131,6 +135,88 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
         chamfer(host, id, frame, &mut built, d.tip_r, width, shape.print.tooth_chamfer)?;
     }
     Ok(built)
+}
+
+/// A rack: its whole outline ([`rack_points`]: along +x from the frame's origin, teeth towards
+/// +y, a tooth space centred at x = k·p on the lower face) as one `sketch.line` on the frame's x-y
+/// plane, whatever its tooth count. Straight: extruded the face width along the frame's z.
+/// Helical: swept along the line from the origin to (`rack_shear`, w) in the frame's x-z plane,
+/// kept parallel to itself (`orientation: "parallel"`), so each section is the lower one moved
+/// along x (V-R4).
+fn build_rack(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame) -> Result<Built, HostError> {
+    let profile = format!("{id} Profile");
+    let mut built =
+        Built { body: format!("{id} Gear"), extra_bodies: Vec::new(), features: vec![format!("{id} Teeth")], sketches: vec![profile.clone()] };
+    host.run("sketch.create", json!({"plane": plane(frame.origin, frame.x, frame.y), "name": profile}))?;
+    created_curves(id, "sketch.line", &host.run("sketch.line", json!({"points": rack_points(spec)}))?)?;
+    host.run("sketch.finish", json!({}))?;
+    let width = spec.face_width;
+    let params = match spec.form {
+        Form::Straight => {
+            json!({"sketch": profile, "distance": width, "operation": "new", "name": built.features[0], "body_name": built.body})
+        }
+        Form::Helical => {
+            let path = format!("{id} Path");
+            host.run("sketch.create", json!({"plane": axial_plane(frame), "name": path}))?;
+            let points = json!([[0.0, 0.0], [rack_shear(spec), width]]);
+            let line = created_curves(id, "sketch.line", &host.run("sketch.line", json!({"points": points}))?)?;
+            host.run("sketch.finish", json!({}))?;
+            built.sketches.push(path.clone());
+            json!({
+                "sketch": profile,
+                "path_sketch": path,
+                "path": line,
+                "orientation": "parallel",
+                "operation": "new",
+                "name": built.features[0],
+                "body_name": built.body,
+            })
+        }
+        // Refused by GearSpec::validate; an error rather than a panic all the same.
+        Form::Herringbone => {
+            return Err(HostError { kind: HostErrorKind::CommandFailed, message: format!("gear {id}: a rack is straight or helical") })
+        }
+    };
+    let command = if spec.form == Form::Straight { "solid.extrude" } else { "solid.sweep" };
+    solid(host, id, spec, command, params)?;
+    Ok(built)
+}
+
+/// Runs `command`, which makes the gear's solid (its extrude, sweep or mirror). SolidCraft's
+/// kernel refuses some valid large gears (rings from about 390 teeth at module 2, commands.md),
+/// so a refusal is reported in the user's words: what could not be built, that the run changed
+/// nothing (a failed command discards it), and what to try, then SolidCraft's own message.
+fn solid(host: &mut dyn Host, id: &str, spec: &GearSpec, command: &str, params: Value) -> Result<Value, HostError> {
+    host.run(command, params).map_err(|e| match e.kind {
+        HostErrorKind::CommandFailed => {
+            let (z, m) = (spec.teeth, spec.module);
+            let tip = || format!("tip diameter {} mm", mm(2.0 * cyl_dims(spec).tip_r));
+            let (what, size) = match spec.gear_type {
+                GearType::Spur => ("spur gear this large", tip()),
+                GearType::Helical => ("helical gear this large", tip()),
+                GearType::Herringbone => ("herringbone gear this large", tip()),
+                GearType::DoubleHelical => ("double helical gear this large", tip()),
+                GearType::Ring => ("ring gear this large", format!("outside diameter {} mm", mm(2.0 * ring_outer_radius(spec)))),
+                GearType::Rack => ("rack this long", format!("length {} mm", mm(rack_length(spec)))),
+            };
+            let what = format!("a {what} ({z} teeth, module {m}, {size})");
+            HostError {
+                kind: HostErrorKind::CommandFailed,
+                message: format!(
+                    "gear {id}: SolidCraft could not build {what}, so nothing was changed: try a slightly different tooth count or a \
+                     smaller module. SolidCraft said: {}",
+                    e.message
+                ),
+            }
+        }
+        _ => e,
+    })
+}
+
+/// A length for a message: to 0.01 mm, without trailing zeros (44, 46.57, 62.83).
+fn mm(v: f64) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// Copies one tooth's curves round the sketch origin until there are `teeth` of them, with plain
@@ -187,12 +273,23 @@ pub(super) fn created_curves(id: &str, command: &str, reply: &Value) -> Result<V
 
 /// Sweeps the profile along the axis for `length`, turning it `twist_deg` (counter-clockwise seen
 /// from +axis when positive, as `solid.sweep` turns it).
-fn sweep(host: &mut dyn Host, id: &str, frame: &Frame, built: &mut Built, length: f64, twist_deg: f64) -> Result<(), HostError> {
+fn sweep(
+    host: &mut dyn Host,
+    id: &str,
+    spec: &GearSpec,
+    frame: &Frame,
+    built: &mut Built,
+    length: f64,
+    twist_deg: f64,
+) -> Result<(), HostError> {
     let path = format!("{id} Path");
     host.run("sketch.create", json!({"plane": axial_plane(frame), "name": path}))?;
     let line = created_curves(id, "sketch.line", &host.run("sketch.line", json!({"points": [[0.0, 0.0], [0.0, length]]}))?)?;
     host.run("sketch.finish", json!({}))?;
-    host.run(
+    solid(
+        host,
+        id,
+        spec,
         "solid.sweep",
         json!({
             "sketch": built.sketches[0],
@@ -672,13 +769,133 @@ mod tests {
         assert_eq!(host.calls.len(), before);
     }
 
+    /// A rack as `create` reads it (module 2, height 12, width 10, backlash 0.1; no fillet,
+    /// chamfer or centre).
+    fn rack(json: Value) -> GearSpec {
+        let mut params = serde_json::json!({"type": "rack", "rack_height": 12});
+        params.as_object_mut().unwrap().extend(json.as_object().unwrap().clone());
+        crate::params::parse_create(&params).unwrap().spec
+    }
+
+    fn near(v: &Value, expected: &[[f64; 2]]) -> bool {
+        let points = v.as_array().unwrap();
+        points.len() == expected.len()
+            && points.iter().zip(expected).all(|(p, e)| (0..2).all(|i| (p[i].as_f64().unwrap() - e[i]).abs() < 1e-6))
+    }
+
+    /// z10: the whole outline (4 points per tooth, the two ends of the root line, the back's two
+    /// corners and the start repeated: 45) is one `sketch.line` in the profile sketch on the
+    /// frame's x-y plane, extruded 10 along the frame's z. No copies, no sweep, no chamfer.
     #[test]
-    fn a_rack_is_refused_until_it_is_built() {
-        let rack = GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, ..GearSpec::default() };
-        let mut host = FakeHost::default();
-        let e = build_teeth(&mut host, "g1", &rack, &origin_z(), false).unwrap_err();
-        assert_eq!((e.kind, e.message.as_str()), (HostErrorKind::CommandFailed, "gear g1: racks are not built yet"));
-        assert!(host.calls.is_empty());
+    fn straight_rack_is_one_polyline_extruded() {
+        let spec = rack(serde_json::json!({"form": "straight", "teeth": 10}));
+        let (built, calls) = run(&spec, &Frame::new([5.0, 0.0, 0.0], Axis::X));
+        let sketches = find(&calls, "sketch.create");
+        assert_eq!(sketches.len(), 1);
+        assert_eq!(sketches[0], &serde_json::json!({"plane": plane([5.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), "name": "g1 Profile"}));
+        let lines = find(&calls, "sketch.line");
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["points"], serde_json::json!(gear_math::rack::rack_points(&spec)));
+        assert_eq!(lines[0]["points"].as_array().unwrap().len(), 45);
+        assert!(find(&calls, "sketch.move").is_empty() && find(&calls, "solid.sweep").is_empty() && find(&calls, "solid.revolve").is_empty());
+        let extrude = find(&calls, "solid.extrude");
+        assert_eq!(extrude, [&serde_json::json!({"sketch": "g1 Profile", "distance": 10.0, "operation": "new", "name": "g1 Teeth", "body_name": "g1 Gear"})]);
+        assert_eq!(built, Built { body: "g1 Gear".into(), extra_bodies: vec![], features: vec!["g1 Teeth".into()], sketches: vec!["g1 Profile".into()] });
+    }
+
+    /// A helical rack's teeth slant along x by `rack_shear` over the width (10 tan 20 = 3.639702;
+    /// +x going up for a left hand, -x for a right hand): the profile is swept along that slanted
+    /// line in the frame's x-z plane, kept parallel to itself (no twist).
+    #[test]
+    fn helical_rack_sweeps_parallel_along_a_slanted_line() {
+        for (hand, shear) in [("left", 3.639702), ("right", -3.639702)] {
+            let spec = rack(serde_json::json!({"form": "helical", "helix_angle": 20, "hand": hand, "teeth": 10}));
+            let (built, calls) = run(&spec, &origin_z());
+            assert!(find(&calls, "solid.extrude").is_empty());
+            let path = find(&calls, "sketch.create")[1];
+            assert_eq!(path, &serde_json::json!({"plane": plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), "name": "g1 Path"}));
+            let lines = find(&calls, "sketch.line");
+            assert_eq!(lines.len(), 2);
+            assert!(near(&lines[1]["points"], &[[0.0, 0.0], [shear, 10.0]]), "{hand}: {}", lines[1]);
+            let sweep = find(&calls, "solid.sweep");
+            assert_eq!(
+                sweep,
+                [&serde_json::json!({"sketch": "g1 Profile", "path_sketch": "g1 Path", "path": ["l1"], "orientation": "parallel",
+                                     "operation": "new", "name": "g1 Teeth", "body_name": "g1 Gear"})],
+                "{hand}"
+            );
+            assert_eq!(built.sketches, vec!["g1 Profile", "g1 Path"]);
+            assert_eq!(built.features, vec!["g1 Teeth"]);
+        }
+    }
+
+    /// The outline is one command whatever the tooth count: a 10- and a 200-tooth rack make the
+    /// same calls, straight or helical (the 200-tooth outline is 805 points).
+    #[test]
+    fn rack_command_count_is_independent_of_teeth() {
+        for form in [serde_json::json!({"form": "straight"}), serde_json::json!({"form": "helical", "helix_angle": 20, "hand": "left"})] {
+            let names = |teeth: u32| {
+                let mut params = form.clone();
+                params["teeth"] = serde_json::json!(teeth);
+                params["module"] = serde_json::json!(1);
+                run(&rack(params), &origin_z()).1.into_iter().map(|(c, _)| c).collect::<Vec<_>>()
+            };
+            assert_eq!(names(10), names(200), "{form}");
+            assert!(names(200).len() <= 7, "{form}");
+        }
+        let long = rack(serde_json::json!({"form": "straight", "module": 1, "teeth": 200}));
+        assert_eq!(find(&run(&long, &origin_z()).1, "sketch.line")[0]["points"].as_array().unwrap().len(), 805);
+    }
+
+    /// A host that fails `failing` as SolidCraft's kernel does (Task 3: large rings).
+    struct KernelRefuses(FakeHost, &'static str);
+
+    impl Host for KernelRefuses {
+        fn run(&mut self, command: &str, params: Value) -> Result<Value, HostError> {
+            if command == self.1 {
+                return Err(HostError {
+                    kind: HostErrorKind::CommandFailed,
+                    message: format!("{command}: SMLib's check refuses the result: Face Loop has bad orientation"),
+                });
+            }
+            self.0.run(command, params)
+        }
+        fn open_form(&mut self, _: &str, _: Value) -> Result<(), HostError> {
+            Ok(())
+        }
+    }
+
+    /// When the command that makes the solid fails, the user is told in their words what could
+    /// not be built (its tooth count, module and size), that nothing changed and what to try,
+    /// then SolidCraft's own message. (A helical ring z60's roots are at 66.350666, its rim at
+    /// 71.350666; a helical rack's transverse pitch is 6.686426.)
+    #[test]
+    fn a_solid_the_kernel_refuses_is_reported_in_the_users_words() {
+        use gear_math::spec::Form;
+        let big_ring = GearSpec { teeth: 400, ..ring(400, Form::Straight) };
+        let cases = [
+            (big_ring.clone(), "solid.extrude", "SolidCraft could not build a ring gear this large (400 teeth, module 2, outside diameter 815 mm)"),
+            (ring(60, Form::Helical), "solid.sweep", "SolidCraft could not build a ring gear this large (60 teeth, module 2, outside diameter 142.7 mm)"),
+            (ring(60, Form::Herringbone), "solid.mirror", "SolidCraft could not build a ring gear this large (60 teeth, module 2, outside diameter 142.7 mm)"),
+            (rack(serde_json::json!({"form": "straight", "teeth": 10})), "solid.extrude", "SolidCraft could not build a rack this long (10 teeth, module 2, length 62.83 mm)"),
+            (rack(serde_json::json!({"form": "helical", "hand": "left", "teeth": 10})), "solid.sweep", "SolidCraft could not build a rack this long (10 teeth, module 2, length 66.86 mm)"),
+            (GearSpec::default(), "solid.extrude", "SolidCraft could not build a spur gear this large (20 teeth, module 2, tip diameter 44 mm)"),
+            (of_type(GearType::Helical), "solid.sweep", "SolidCraft could not build a helical gear this large (20 teeth, module 2, tip diameter 46.57 mm)"),
+        ];
+        for (spec, command, says) in cases {
+            let mut host = KernelRefuses(FakeHost::default(), command);
+            let e = build_teeth(&mut host, "g1", &spec, &origin_z(), false).unwrap_err();
+            assert_eq!(e.kind, HostErrorKind::CommandFailed);
+            let expected = format!(
+                "gear g1: {says}, so nothing was changed: try a slightly different tooth count or a smaller module. \
+                 SolidCraft said: {command}: SMLib's check refuses the result: Face Loop has bad orientation"
+            );
+            assert_eq!(e.message, expected);
+        }
+        // a failure of another kind, or of another command, is passed on unchanged
+        let mut host = KernelRefuses(FakeHost::default(), "sketch.finish");
+        let e = build_teeth(&mut host, "g1", &GearSpec::default(), &origin_z(), false).unwrap_err();
+        assert_eq!(e.message, "sketch.finish: SMLib's check refuses the result: Face Loop has bad orientation");
     }
 
     #[test]

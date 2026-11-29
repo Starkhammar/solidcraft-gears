@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "joint.drive", "params": {"joint": "g1 Slide", "value": 7}}
+]}

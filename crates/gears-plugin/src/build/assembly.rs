@@ -1,5 +1,6 @@
 //! Each gear is its own component, placed in the root and turning on a revolute joint about its
-//! axis. The gear's features are made while its component is active, so they land in it.
+//! axis (a rack slides on a slider joint along its length). The gear's features are made while
+//! its component is active, so they land in it.
 
 use crate::frame::{placement_matrix, Frame};
 use crate::host::{Host, HostError, HostErrorKind};
@@ -46,6 +47,20 @@ pub fn finish_partner(host: &mut dyn Host, id: &str, occurrence: &str, built: &F
     let reply = host.run(
         "joint.as_built",
         json!({"type": "revolute", "a": 0, "b": occurrence, "at": {"point": placed.origin, "z": placed.z}, "name": name}),
+    )?;
+    Ok(joint_name(&reply, name))
+}
+
+/// [`finish_partner`] for a rack, which slides instead of turning: the placement is moved to
+/// `placed`, then joined to the root by a slider along `placed.x` (the rack's length) through
+/// `placed.origin`; a positive slider value moves it along that x (V-R1). Returns the joint's
+/// name as the reply gives it (asked for as `<id> Slide`).
+pub fn finish_rack(host: &mut dyn Host, id: &str, occurrence: &str, built: &Frame, placed: &Frame) -> Result<String, HostError> {
+    place(host, occurrence, built, placed)?;
+    let name = format!("{id} Slide");
+    let reply = host.run(
+        "joint.as_built",
+        json!({"type": "slider", "a": 0, "b": occurrence, "at": {"point": placed.origin, "z": placed.x}, "name": name}),
     )?;
     Ok(joint_name(&reply, name))
 }
@@ -310,6 +325,31 @@ mod tests {
         assert_eq!(host.calls[3].1, json!({"type": "rigid", "a": 3, "b": "P3:1", "name": "g2 Shaft"}));
         assert_eq!(host.joints.len(), 1);
         assert_eq!(host.joints[0].kind, "rigid");
+    }
+
+    /// A rack built at (20, -31.415927, 0) and turned +90 degrees about its z there, so its frame's
+    /// x (its length, the slider's travel) is +Y: moved first, then a slider along that x through
+    /// its origin; no revolute joint.
+    #[test]
+    fn finish_rack_makes_a_slider_along_x() {
+        let built = Frame::new([20.0, -31.415927, 0.0], Axis::Z);
+        let placed = built.turned(std::f64::consts::FRAC_PI_2);
+        let mut host = parts(&["P1", "P2"]);
+        let joint = finish_rack(&mut host, "g2", "P2:1", &built, &placed).unwrap();
+        assert_eq!(joint, "g2 Slide");
+        assert_eq!(names(&host), ["component.activate.parent", "occurrence.ground", "occurrence.move", "joint.as_built"]);
+        let slider = &host.calls[3].1;
+        assert_eq!((&slider["type"], &slider["a"], &slider["b"], &slider["name"]), (&json!("slider"), &json!(0), &json!("P2:1"), &json!("g2 Slide")));
+        assert_eq!(slider["at"]["point"], json!([20.0, -31.415927, 0.0]));
+        let z: Vec<f64> = slider["at"]["z"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+        assert!(z.iter().zip([0.0, 1.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-12), "{z:?}");
+        assert_eq!(slider.as_object().unwrap().len(), 5, "{slider}");
+        assert_eq!(host.joints.iter().map(|j| j.kind.as_str()).collect::<Vec<_>>(), ["slider"]);
+
+        // not moved when built where it stands; the name comes from the reply
+        let mut host = Naming(parts(&["P1", "P2"]), Some("g2 Slide 2"));
+        assert_eq!(finish_rack(&mut host, "g2", "P2:1", &built, &built).unwrap(), "g2 Slide 2");
+        assert!(host.0.calls.iter().all(|(c, _)| c != "occurrence.move"));
     }
 
     /// A host whose `joint.as_built` names the joint `renamed` (none: leaves the name out).

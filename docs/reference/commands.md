@@ -373,6 +373,72 @@ scripts outside the repository, and `plugin.run` of the built plugin).
   rule of size, tooth count or copy pattern separates the two columns; the plugin does not refuse
   these rings yet.
 
+## Racks (stage 2b)
+
+Verified for stage 2b Task 4 (`solidcraft-cli` 0.51.2, `run --results` of scratch scripts outside
+the repository and `plugin.run` of the built plugin; V-R1 and V-R4 of the plan's appendix hold).
+
+- **The slider** (`joint.as_built {type: "slider", a: 0, b: "<component>:1", at: {point, z}, name:
+  "<id> Slide"}`): reply `{"joint": 4, "name": "g1 Slide", "dof": [{"occurrence": 0, "dof": 0},
+  {"occurrence": 2, "dof": 1}], "errors": [], "conflicts": [], "fixed": [0]}`, the same keys as a
+  revolute's. `joint.list` gives it as `{"id", "name", "type": "slider", "a": 0, "b": 2, "frame_a":
+  {"origin", "z"}, "frame_b", "flip", "offset", "offset_xy", "suppressed", "visible", "values":
+  [{"name": "distance", "unit": "mm", "value": 0.0, "limits": null, "dynamics": null}]}` (a
+  revolute's value is `{"name": "angle", "unit": "deg"}`). Without `at` a slider runs along +Z
+  through the origin; an unknown `type` is refused ("`type` must be rigid, revolute, slider,
+  cylindrical, ..."). `joint.drive {joint: "g1 Slide", value: 7}` replies `values: [{name:
+  "distance", unit: "mm", value: 7.0}]`, `moved: true`, and `component.list` then gives the
+  placement the translation along `at.z` (a slider along +Y driven to 7: `[0, 7, 0]`). The fake
+  test host lists a slider with `type: "slider"` as SolidCraft does and refuses an unknown type;
+  the plugin reads only the reply's `name` and `joint.list`'s `id`, `name`, `type`, `a`, `b`.
+- **The rack's conventions, on built bodies** (`plugin.run` of `create {type: "rack", form:
+  "straight", teeth: 10, rack_height: 12}`, `gears/tests/make/rack-base.json`, then
+  `rack-moved.json`: `joint.drive g1 Slide 7`). A rack is built in its frame (`Frame::new` of its
+  `pos_*` and `axis`): it lies along the frame's +x from the origin, its teeth towards +y (tips at
+  y = ha m = 2, roots at -2.5, back at ha m - H = -10), its width along +z; `axis` therefore names
+  its width direction, as it names a gear's axis (case `rack-on-x`: axis X puts the length along
+  +Y, the tips towards +Z). Its slider `<id> Slide` runs along the frame's +x through its origin.
+  After the drive to 7, `component.list` gives `Rack m2 z10:1` the transform `[[1, 0, 0, 0], [0,
+  1, 0, 0], [0, 0, 1, 0], [7, 0, 0, 1]]`: a positive slider value moves the rack +x. Tooth space 0
+  at x = 0: two thin boxes 1 x 1.9 x 0.01 at y 0..1.9 (between the pitch line and the tips), z
+  0.001, then `inspect.interference {bodies: ["g1 Gear", "Space0", "Tooth0"]}` on the moved
+  rack: the box at x 7..8 (over space 0, now at x 7) touches nothing, the box at x 9.64..10.64
+  (over tooth 0, centred at 7 + p/2 = 10.141593) overlaps it fully (0.019 mm³). A helical rack's
+  section is the lower one moved along x by `rack_shear` going up: case `rack-helical-left`
+  (left hand) has its bbox x 0..70.503963 and centre of mass x 35.251982 (+half the shear), case
+  `rack-helical-right` x -3.639702..66.864261 and 31.612280: a left-hand rack's teeth move +x
+  going up, a right-hand rack's -x. With a pinion of the opposite hand the tooth lines agree (a
+  right-hand pinion's bottom tooth moves +x going up; V-R5: the left rack under a right pinion is
+  clear, the right one collides; mated pairs: Task 8's scripts). This is what `gear-math` assumes.
+- **Built racks** (`plugin.run` of `create`, height 12, width 10, dialog defaults; `run
+  --timings`, then `inspect.measure`). One `sketch.line` of the whole outline (4 points per tooth
+  + 5: 805 points at 200 teeth, the most) and one extrude or sweep, whatever the tooth count: the
+  teeth take 4 host calls straight and 7 helical. No point limit was met at 805 points.
+
+  | Rack | `plugin.run` ms (kept / preview) | Volume mm³ |
+  |---|---|---|
+  | straight m2 z10 (case `rack-teeth`) | about 80 (case) | 6185.499 (calculated 6185.499) |
+  | helical L β20 m2 z10 (case `rack-helical-left`) | about 150 (case) | 6583.915 |
+  | straight m1 z200 (case `rack-200-teeth`) | 785 / 775 | 68514.107 (calculated 68514.107) |
+  | helical L β20 m1 z200 | 1659 / 1665 | 72925.629 |
+  | straight m3 z200 (1885 mm long) | 772 / 771 | 165587.618 |
+  | helical L β20 m2.9 z200 (1939 mm) | 1498 | 172437.797 |
+  | helical L β20 m3 z200 | refused: "teeth: the rack is longer than 2000 mm" | |
+
+  A rack makes no slow step, so a preview builds the same body.
+- **Rebuild of a slid rack** (case `edit-rack-slid` on `rack-moved.sc`): `create {gear_id: "g1",
+  type: "rack", teeth: 14}` rebuilds it where its slider put it (bbox x 7..94.964594), keeps
+  `g1 Slide` and renames the component `Rack m2 z14`.
+- **Overlap warnings**: until stage 2b Task 7 bounds a rack as a strip, `cylinders_overlap` takes
+  a rack as overlapping nothing (its radii are infinite: as a cylinder it would overlap every
+  gear), so a rack neither raises nor receives `overlaps_gear` warnings.
+- **A solid the kernel refuses** (the extrude, sweep or mirror that makes any gear's solid) is
+  reported as `gear <id>: SolidCraft could not build a ring gear this large (<z> teeth, module
+  <m>, outside diameter <d> mm), so nothing was changed: try a slightly different tooth count or a
+  smaller module. SolidCraft said: <its message>` (a rack: `a rack this long (... length <L> mm)`;
+  a wheel: `a spur gear this large (... tip diameter <d> mm)`). A failed command discards the
+  whole run (plugin-runtime.md), so nothing was changed.
+
 ## Mating (stage 2a)
 
 Verified for the stage 2a plan (its Appendix A, V1-V17, `solidcraft-cli` 0.51.2, `run --results`

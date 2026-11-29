@@ -443,8 +443,13 @@ pub(crate) fn build_partner(
 /// overlap and the shapes meet across it (closer than the two outer radii summed, and each
 /// reaching past the other's inner radius, less 1e-6). Other axes: the bounding spheres of the
 /// two cylinders (outer radius) overlap, which never misses an overlap of the cylinders.
+/// A rack is not a cylinder (its radii are infinite): until it has bounds of its own it is taken
+/// as overlapping nothing, so it raises no warning rather than one against every gear.
 /// (Stage 2b Task 7 replaces this with the bounds of every gear type.)
 pub(crate) fn cylinders_overlap(fa: &Frame, a: &GearSpec, fb: &Frame, b: &GearSpec) -> bool {
+    if a.gear_type == GearType::Rack || b.gear_type == GearType::Rack {
+        return false;
+    }
     let ((ia, ra), (ib, rb)) = (radial_span(a), radial_span(b));
     let (ha, hb) = (a.face_width + hub_height(a), b.face_width + hub_height(b));
     let v: [f64; 3] = std::array::from_fn(|i| fb.origin[i] - fa.origin[i]);
@@ -1181,6 +1186,46 @@ mod tests {
             assert_eq!(e.field, field, "{params}: {e:?}");
             assert!(built_nothing(&host), "{params}");
         }
+    }
+
+    /// Until racks are mated (stage 2b Task 8), a picked rack is refused before any build for
+    /// every relation, as a picked ring is. On the same shaft the refusal names `rack_height`
+    /// (the partner copies the rack's type with no height), a field mate does not show: carried
+    /// to Task 7/8 with the ring's.
+    #[test]
+    fn a_picked_rack_is_refused_before_building() {
+        let rack = json!({"type": "rack", "form": "straight", "teeth": 10});
+        let cases = [
+            (json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20}), "type"),
+            (json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "type"),
+            (json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20, "face_width": 10}), "rack_height"),
+        ];
+        for (params, field) in cases {
+            let mut host = with_g1(rack.clone());
+            let e = invalid(execute(&mut host, "mate", &params));
+            assert_eq!(e.field, field, "{params}: {e:?}");
+            assert!(built_nothing(&host), "{params}");
+        }
+    }
+
+    /// A rack's radii are infinite; until Task 7 bounds it as a strip, a rack is not taken as
+    /// overlapping anything (rather than everything): a partner made far from a rack, or an
+    /// edit beside one, raises no `overlaps_gear` warning.
+    #[test]
+    fn a_rack_raises_no_overlap_warning_until_it_is_bounded() {
+        let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 10}));
+        execute(&mut host, "create", &json!({"pos_x": 200})).unwrap();
+        let reply = execute(&mut host, "mate", &json!({"gear_id": "g2", "relation": "meshes", "size_by": "teeth", "teeth": 20, "angle": 0})).unwrap();
+        assert_eq!(reply["warnings"], json!([]));
+        let reply = execute(&mut host, "create", &json!({"gear_id": "g2", "face_width": 12})).unwrap();
+        assert_eq!(reply["warnings"], json!([]));
+        let reply = execute(&mut host, "create", &json!({"gear_id": "g1", "type": "rack", "form": "straight", "teeth": 12})).unwrap();
+        assert_eq!(reply["warnings"], json!([]));
+        let rack = GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, ..GearSpec::default() };
+        let f = Frame::new([0.0; 3], Axis::Z);
+        assert!(!cylinders_overlap(&f, &rack, &f.moved([500.0, 0.0, 0.0]), &GearSpec::default()));
+        assert!(!cylinders_overlap(&f.moved([500.0, 0.0, 0.0]), &GearSpec::default(), &f, &rack));
+        assert!(!cylinders_overlap(&f, &rack, &f.moved([0.0, 0.0, 500.0]), &rack));
     }
 
     #[test]

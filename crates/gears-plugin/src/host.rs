@@ -215,6 +215,11 @@ impl Host for FakeHost {
                 json!({"component": n, "occurrence": n + 1, "grounded": self.components == 1, "name": params["name"], "parent": 0})
             }
             "joint.as_built" => {
+                // The types the plugin makes; SolidCraft takes more, and refuses an unknown one.
+                if !matches!(params["type"].as_str(), Some("revolute" | "slider" | "rigid")) {
+                    let message = format!("invalid parameters: `type` must be rigid, revolute, slider, ...: {}", params["type"]);
+                    return self.refuse(command, params, message);
+                }
                 let (Some(a), Some(b)) = (self.occurrence_id(&params["a"]), self.occurrence_id(&params["b"])) else {
                     let message = format!("no placement {} or {}", params["a"], params["b"]);
                     return self.refuse(command, params, message);
@@ -390,6 +395,21 @@ mod tests {
         let list = host.run("joint.list", json!({})).unwrap();
         let ends: Vec<(Value, Value)> = list["joints"].as_array().unwrap().iter().map(|j| (j["a"].clone(), j["b"].clone())).collect();
         assert_eq!(ends, [(json!(0), json!(3)), (json!(0), json!(5)), (json!(3), json!(5))]);
+    }
+
+    /// A slider is made and listed as SolidCraft lists it (`type: "slider"`, the placement ids);
+    /// a joint type SolidCraft does not know is refused.
+    #[test]
+    fn a_slider_is_listed_and_an_unknown_joint_type_refused() {
+        let mut host = FakeHost::default();
+        host.run("component.create", json!({"name": "Rack", "parent": "root", "activate": true})).unwrap();
+        let at = json!({"point": [0.0, 0.0, 0.0], "z": [1.0, 0.0, 0.0]});
+        let reply = host.run("joint.as_built", json!({"type": "slider", "a": 0, "b": "Rack:1", "at": at, "name": "g1 Slide"})).unwrap();
+        assert_eq!(reply["name"], "g1 Slide");
+        let list = host.run("joint.list", json!({})).unwrap();
+        assert_eq!(list["joints"], json!([{"id": 1, "name": "g1 Slide", "type": "slider", "a": 0, "b": 3}]));
+        failed(host.run("joint.as_built", json!({"type": "sliding", "a": 0, "b": "Rack:1", "at": at, "name": "X"})));
+        assert_eq!(host.joints.len(), 1);
     }
 
     #[test]

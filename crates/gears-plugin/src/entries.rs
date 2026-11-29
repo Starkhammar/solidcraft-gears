@@ -1,8 +1,8 @@
 //! The plugin's entries, against any host.
 
 use crate::build::assembly::{
-    begin_component, component_frame_from, component_ref, find_component, finish_component, placement_id, remove_geometry,
-    rename_component,
+    begin_component, component_frame_from, component_ref, find_component, finish_component, finish_rack, placement_id,
+    remove_geometry, rename_component,
 };
 use crate::edit_rules::{check_edit, gear_frames};
 use crate::build::centre::build_centre;
@@ -59,9 +59,10 @@ pub fn execute(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value
     }
 }
 
-/// Create Gear: builds the gear in its own component on a revolute joint and saves its
-/// specification in the design. With `gear_id` it rebuilds that gear in place instead. The
-/// parameters are checked before any host call.
+/// Create Gear: builds the gear in its own component on a revolute joint (a rack on a slider
+/// along its length) and saves its specification in the design. With `gear_id` it rebuilds that
+/// gear in place instead (a turned gear or a slid rack where it stands). The parameters are
+/// checked before any host call.
 fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let params = parse_create(raw).map_err(EntryError::Invalid)?;
     let spec = &params.spec;
@@ -82,7 +83,11 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
             let (component, occurrence, occurrence_id) = begin_component(host, &id, &unique_component_name(&store, spec, &id))?;
             let mut built = build_teeth(host, &id, spec, &frame, preview)?;
             build_centre(host, &id, spec, &dims, &frame, &mut built, preview)?;
-            let joint = finish_component(host, &id, &occurrence, &frame)?;
+            let joint = if spec.gear_type == GearType::Rack {
+                finish_rack(host, &id, &occurrence, &frame, &frame)?
+            } else {
+                finish_component(host, &id, &occurrence, &frame)?
+            };
             let record = GearRecord {
                 spec: spec.clone(),
                 placement,
@@ -479,17 +484,61 @@ pub(crate) mod tests {
         assert_eq!(reply_dims(&spur), dims_reply(&cyl_dims(&spur)));
     }
 
+    /// A rack is its own component like any gear, but slides: a slider joint along its frame's x
+    /// (its length) through its origin, named `<id> Slide`, and no revolute. It has no centre
+    /// features and no circle.
     #[test]
-    fn racks_are_refused_until_they_are_built() {
+    fn create_rack_rides_a_slider() {
         let mut host = FakeHost::default();
-        match execute(&mut host, "create", &json!({"type": "rack", "teeth": 10})) {
-            Err(EntryError::Host(e)) => {
-                assert_eq!(e.kind, HostErrorKind::CommandFailed);
-                assert_eq!(e.message, "gear g1: racks are not built yet");
-            }
-            other => panic!("{other:?}"),
-        }
-        assert!(find(&host, "sketch.create").is_empty());
+        let reply = execute(&mut host, "create", &json!({"type": "rack", "teeth": 10})).unwrap();
+        assert_eq!(
+            find(&host, "joint.as_built"),
+            [&json!({"type": "slider", "a": 0, "b": "Rack m2 z10:1", "at": {"point": [0.0, 0.0, 0.0], "z": [1.0, 0.0, 0.0]}, "name": "g1 Slide"})]
+        );
+        assert_eq!((&reply["component"], &reply["body"], &reply["joint"]), (&json!("Rack m2 z10"), &json!("g1 Gear"), &json!("g1 Slide")));
+        assert!((reply["dims"]["length"].as_f64().unwrap() - 62.831853).abs() < 1e-6, "{reply}");
+        assert_eq!(reply["warnings"], json!([]));
+        assert!(find(&host, "sketch.circle.center").is_empty());
+        assert_eq!(find(&host, "sketch.create").len(), 1);
+        assert_eq!(host.joints.iter().map(|j| j.kind.as_str()).collect::<Vec<_>>(), ["slider"]);
+        let record = &Store::load(&mut host).unwrap().gears["g1"];
+        assert_eq!(record.joint, "g1 Slide");
+        assert_eq!((record.features.clone(), record.sketches.clone()), (vec!["g1 Teeth".to_string()], vec!["g1 Profile".to_string()]));
+        assert_eq!(record.spec.gear_type, GearType::Rack);
+        // far inside the 256 host calls of a run, for 200 teeth as for 10
+        assert!(host.calls.len() <= 20, "{}", host.calls.len());
+    }
+
+    /// A rack its slider has moved 7 mm rebuilds where it now stands (its frame carried by the
+    /// placement's transform), keeps its slider and takes the name of its new tooth count.
+    #[test]
+    fn a_slid_rack_rebuilds_where_it_stands() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "rack", "teeth": 10})).unwrap();
+        host.parts[0].transform = Some([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [7.0, 0.0, 0.0, 1.0]]);
+        host.calls.clear();
+        let reply = execute(&mut host, "create", &json!({"gear_id": "g1", "type": "rack", "teeth": 14})).unwrap();
+        let profile = find(&host, "sketch.create")[0];
+        assert_eq!(profile["plane"], json!({"origin": [7.0, 0.0, 0.0], "x_dir": [1.0, 0.0, 0.0], "y_dir": [0.0, 1.0, 0.0]}));
+        assert!(find(&host, "joint.as_built").is_empty());
+        assert_eq!(host.joints.iter().map(|j| (j.name.as_str(), j.kind.as_str())).collect::<Vec<_>>(), [("g1 Slide", "slider")]);
+        assert_eq!((&reply["component"], &reply["joint"]), (&json!("Rack m2 z14"), &json!("g1 Slide")));
+        let record = &Store::load(&mut host).unwrap().gears["g1"];
+        assert_eq!((record.component.as_str(), record.occurrence.as_str(), record.joint.as_str()), ("Rack m2 z14", "Rack m2 z14:1", "g1 Slide"));
+        assert_eq!(record.placement, Placement { origin: [0.0; 3], axis: Axis::Z });
+    }
+
+    /// `list` gives a rack where it stands (its frame's z is its width direction, as a gear's
+    /// axis) and on no other gear's shaft.
+    #[test]
+    fn a_rack_is_listed_where_it_stands() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "rack", "teeth": 10, "axis": "X", "pos_x": 5})).unwrap();
+        host.parts[0].transform = Some([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 3.0, 0.0, 1.0]]);
+        let listed = execute(&mut host, "list", &json!({})).unwrap();
+        let rack = &listed["gears"][0];
+        assert_eq!((&rack["joint"], &rack["axis_now"], &rack["origin_now"], &rack["shaft_of"]), (&json!("g1 Slide"), &json!([1.0, 0.0, 0.0]), &json!([5.0, 3.0, 0.0]), &json!("g1")));
+        assert_eq!((&listed["links"], &listed["untracked_links"]), (&json!([]), &json!([])));
     }
 
     /// A ring is created as any gear (component, revolute joint, record), with no centre

@@ -1,0 +1,14 @@
+{
+  "description": "Helical rack, right hand, otherwise rack-helical-left: the outline is swept along the line from (0, 0) to (-3.639702, 10), so its teeth move -x going up. Volume 6583.915 as the left hand's; bbox x from -3.639702 to 66.864261; centre of mass x = 33.432131 - 1.819851 = 31.612280 (left hand: 35.251982).",
+  "entry": "create",
+  "params": {"type": "rack", "form": "helical", "helix_angle": 20, "hand": "right", "teeth": 10, "rack_height": 12},
+  "expect": {
+    "reply": {"result": {"component": "Rack m2 z10 β20", "joint": "g1 Slide"}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 6583.915},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [-3.639702, -10, 0], "max": [66.864261, 2, 10]}, "center_of_mass": [31.612280, -4.909412, 5]}]
+    },
+    "tolerance": 0.0001
+  }
+}
