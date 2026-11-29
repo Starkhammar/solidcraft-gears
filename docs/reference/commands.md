@@ -224,7 +224,10 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
 - **On the same shaft** (`mate` with `relation: "same_shaft"`): the new gear is built in the
   picked gear's reference axes on its axis, offset s = w1 + hub height 1 + gap (above, beyond the
   picked gear's hub) or −(gap + w2 + hub height 2) (below, its own hub towards the picked gear),
-  then locked to the picked gear's placement by the rigid joint `<id> Shaft`; it has no revolute
+  then locked by the rigid joint `<id> Shaft` to the placement of the gear that owns the shaft's
+  revolute joint (the picked gear, or the base of the shaft when the picked gear is itself on a
+  shaft, so one deleted lock strands no other gear); a gear whose lock is gone is refused as a
+  pick ("gear <id> has lost its lock <lock>"); it has no revolute
   joint, its record's `joint` is the picked gear's (the shared axis joint) and its `lock` the
   rigid one. A gear meshing with it is linked to that shared joint. Checked on real bodies
   (`run --results`, dialog defaults unless stated): g1 spur z20, g2 on its shaft (spur m1.5 z18,

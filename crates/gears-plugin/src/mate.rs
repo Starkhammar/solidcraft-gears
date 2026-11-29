@@ -92,11 +92,57 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     for (key, value) in numbers {
         reply[key] = value;
     }
+    finish(host, store, id, record, link, reply)
+}
+
+/// Saves the new gear `id` and its link, fits the view and returns `reply`: the end of every
+/// relation.
+fn finish(host: &mut dyn Host, mut store: Store, id: String, record: GearRecord, link: Link, reply: Value) -> Result<Value, EntryError> {
     store.gears.insert(id, record);
     store.links.push(link);
     store.save(host)?;
     host.run("view.fit", json!({}))?;
     Ok(reply)
+}
+
+/// A refusal of a value copied from gear `picked_id` (`picked`), put on the field the dialog
+/// shows for it, saying what was copied and what to choose instead: a copied bore or keyway on
+/// `bore_type`; a groove copied with type `same` (same shaft) on `face_width`; for the relations
+/// that mesh, a copied face width on `own_face_width` and a copied tooth value (module, pressure
+/// angle, addendum, dedendum, backlash, the frozen shift, groove, and on a parallel axis helix
+/// angle and hand) on the size field, the only tooth value chosen. Any other refusal is unchanged.
+fn on_shown_field(e: SpecError, params: &MateParams, picked_id: &str, picked: &GearSpec) -> SpecError {
+    let same_shaft = params.relation == Relation::SameShaft;
+    let copied = |what: String, choose: &str| format!("gear {picked_id}'s {what} does not fit this gear ({}): {choose}", e.reason);
+    let (field, reason) = match e.field {
+        "bore_diameter" | "d_flat_depth" if params.bore_same => ("bore_type", copied("bore".into(), "choose a bore type of its own")),
+        "keyway_width" | "keyway_depth" if params.bore_same => ("bore_type", copied("keyway".into(), "choose a bore type of its own")),
+        "groove_width" if same_shaft && params.gear_type.is_none() => {
+            ("face_width", copied(format!("{} mm groove", picked.groove_width), "choose a wider face width, or a type of its own"))
+        }
+        "face_width" if !same_shaft && params.face_width.is_none() => {
+            ("own_face_width", copied("face width".into(), "give it a face width of its own"))
+        }
+        "module" | "pressure_angle" | "addendum" | "dedendum" | "backlash" | "profile_shift" | "groove_width" if !same_shaft => {
+            (size_field(params), copied_tooth(&e, picked_id))
+        }
+        "helix_angle" | "hand" if params.relation == Relation::Meshes => (size_field(params), copied_tooth(&e, picked_id)),
+        _ => return e,
+    };
+    SpecError { field, reason }
+}
+
+/// The field that sizes the partner: `ratio` when sized by ratio, else `teeth`.
+fn size_field(params: &MateParams) -> &'static str {
+    if matches!(params.size, Size::Ratio(_)) {
+        "ratio"
+    } else {
+        "teeth"
+    }
+}
+
+fn copied_tooth(e: &SpecError, picked_id: &str) -> String {
+    format!("{} (with gear {picked_id}'s {}): choose another tooth count", e.reason, e.field.replace('_', " "))
 }
 
 /// The direction at `angle` (radians) from `reference`'s x, in its plane.
@@ -109,7 +155,8 @@ fn plan_meshes(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plann
     let spec = &picked.record.spec;
     // mesh_partner refuses a pair that check_external refuses, its 2D mesh check included; the
     // pair's geometry is then read without running that check a second time.
-    let partner = mesh_partner(spec, &params.request(spec, teeth)).map_err(EntryError::Invalid)?;
+    let shown = |e| EntryError::Invalid(on_shown_field(e, params, &picked.id, spec));
+    let partner = mesh_partner(spec, &params.request(spec, teeth)).map_err(shown)?;
     let pair = parallel_geometry(spec, &partner);
 
     // The partner's centre sits at the position angle from the picked gear's reference x, its
@@ -144,7 +191,7 @@ fn plan_crossed(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plan
     let request = params.request(spec, teeth);
     let named = |mut e: SpecError| {
         e.reason = e.reason.replace("the picked gear", &format!("gear {}", picked.id));
-        EntryError::Invalid(e)
+        EntryError::Invalid(on_shown_field(e, params, &picked.id, spec))
     };
     let partner = crossed_partner(spec, &request, params.helix_angle_deg, params.hand.clone()).map_err(named)?;
     let pair = check_crossed(spec, &partner).map_err(named)?;
@@ -171,7 +218,8 @@ fn plan_crossed(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Plan
 /// `same` takes the picked gear's type, helix angle, hand and groove; a type of its own takes
 /// them from the fields. Teeth, width and print settings are the fields', the bore the picked
 /// gear's unless one is chosen.
-fn shaft_spec(picked: &GearSpec, params: &MateParams, teeth: u32) -> Result<GearSpec, EntryError> {
+fn shaft_spec(picked: &Picked, params: &MateParams, teeth: u32, face_width: f64) -> Result<GearSpec, EntryError> {
+    let (picked_id, picked) = (&picked.id, &picked.record.spec);
     let free = &params.free;
     let (gear_type, helix_angle_deg, hand, groove_width) = match &params.gear_type {
         None => (picked.gear_type.clone(), picked.helix_angle_deg, picked.hand.clone(), picked.groove_width),
@@ -188,7 +236,7 @@ fn shaft_spec(picked: &GearSpec, params: &MateParams, teeth: u32) -> Result<Gear
         module: free.module,
         teeth,
         pressure_angle_deg: free.pressure_angle_deg,
-        face_width: params.face_width.unwrap_or(picked.face_width),
+        face_width,
         helix_angle_deg,
         hand,
         groove_width,
@@ -203,7 +251,7 @@ fn shaft_spec(picked: &GearSpec, params: &MateParams, teeth: u32) -> Result<Gear
             root_fillet: params.root_fillet,
         },
     };
-    spec.validate().map_err(EntryError::Invalid)?;
+    spec.validate().map_err(|e| EntryError::Invalid(on_shown_field(e, params, picked_id, picked)))?;
     Ok(spec)
 }
 
@@ -224,19 +272,25 @@ fn same_shaft(
     params: &MateParams,
     preview: bool,
 ) -> Result<Value, EntryError> {
-    // parse_mate sizes a same-shaft gear by teeth
-    let Size::Teeth(teeth) = params.size else {
-        return Err(refuse("size_by", "a gear on the same shaft is sized by its teeth".into()));
+    // parse_mate sizes a same-shaft gear by teeth and gives it a face width of its own
+    let (Size::Teeth(teeth), Some(face_width)) = (params.size, params.face_width) else {
+        return Err(refuse("size_by", "a gear on the same shaft is sized by its teeth and has a face width of its own".into()));
     };
     let spec = &picked.record.spec;
-    let partner = shaft_spec(spec, params, teeth)?;
+    let partner = shaft_spec(picked, params, teeth, face_width)?;
     let offset = match params.side {
         Side::Above => spec.face_width + hub_height(spec) + params.gap,
         Side::Below => -(params.gap + partner.face_width + hub_height(&partner)),
     };
     let placed = picked.reference.moved(picked.current.z.map(|c| offset * c));
 
-    let base = picked.record.occurrence_id.map_or_else(|| json!(picked.record.occurrence), |id| json!(id));
+    // Every gear of a shaft is locked to the gear that owns its axis joint, so one broken lock
+    // strands no other gear. A picked gear on a shaft whose owner cannot be read: to the picked.
+    let owner = match picked.record.lock {
+        None => &picked.record,
+        Some(_) => store.gears.values().find(|r| r.joint == picked.record.joint && r.lock.is_none()).unwrap_or(&picked.record),
+    };
+    let base = owner.occurrence_id.map_or_else(|| json!(owner.occurrence), |id| json!(id));
     let joining = Joining::Locked { base, shared: picked.record.joint.clone() };
     let axis = picked.record.placement.axis;
     let (id, record) = build_partner(host, &mut store, &partner, &placed, axis, joining, preview)?;
@@ -257,11 +311,7 @@ fn same_shaft(
         "dims": dims_reply(&dims),
         "warnings": warnings_reply(&partner, &dims, notes),
     });
-    store.gears.insert(id, record);
-    store.links.push(link);
-    store.save(host)?;
-    host.run("view.fit", json!({}))?;
-    Ok(reply)
+    finish(host, store, id, record, link, reply)
 }
 
 /// The gear `target` names, with where it stands. A pick of a body of another placement of the
@@ -287,6 +337,11 @@ pub(crate) fn pick(store: &Store, joints: &Joints, target: &Target, list: &Value
     if !joints.ids.contains_key(&record.joint) {
         let reason = format!("gear {id} has lost its axis joint {}, so nothing can be linked to it", record.joint);
         return Err(refuse("gear", reason));
+    }
+    // A gear on a shaft turns with the shared axis only through its own rigid joint.
+    if let Some(lock) = record.lock.as_ref().filter(|lock| !joints.ids.contains_key(*lock)) {
+        let field = if matches!(target, Target::Id(_)) { "gear_id" } else { "gear" };
+        return Err(refuse(field, format!("gear {id} has lost its lock {lock}")));
     }
     let current = component_frame_from(list, id, &record)?;
     let built = Frame::new(record.placement.origin, record.placement.axis);
@@ -380,6 +435,7 @@ mod tests {
     use crate::host::FakeHost;
     use crate::params::Placement;
     use crate::store::{Link, Store};
+    use gear_math::spec::SpecError;
     use serde_json::json;
 
     fn find<'a>(host: &'a FakeHost, command: &str) -> Vec<&'a Value> {
@@ -710,15 +766,138 @@ mod tests {
         execute(&mut host, "mate", &shaft("g1", json!({"teeth": 30}))).unwrap();
         host.calls.clear();
         let reply = execute(&mut host, "mate", &shaft("g2", json!({"teeth": 40, "gap": 1}))).unwrap();
-        // above g2 (z 10..20), locked to g2's placement (5), turning on g1 Axis
+        // above g2 (z 10..20), turning on g1 Axis
         assert_eq!(profile(&host, "g3")["plane"]["origin"], json!([0.0, 0.0, 21.0]));
-        assert_eq!(find(&host, "joint.as_built"), [&json!({"type": "rigid", "a": 5, "b": "Spur m2 z40 (g3):1", "name": "g3 Shaft"})]);
+        // locked to the base of the shaft, g1's placement (3), not chained to g2's
+        assert_eq!(find(&host, "joint.as_built"), [&json!({"type": "rigid", "a": 3, "b": "Spur m2 z40 (g3):1", "name": "g3 Shaft"})]);
         assert_eq!((&reply["joint"], &reply["lock"]), (&json!("g1 Axis"), &json!("g3 Shaft")));
         assert_eq!(reply["link"], json!({"a": "g2", "b": "g3", "kind": "shaft"}));
         let store = Store::load(&mut host).unwrap();
         assert_eq!(store.gears["g3"].joint, "g1 Axis");
         let joints = crate::store::read_joints(&mut host).unwrap();
         assert!(store.clone().check_links(&joints).is_empty());
+    }
+
+    /// Whether `host` was sent no command that builds or saves.
+    fn built_nothing(host: &FakeHost) -> bool {
+        host.calls.iter().all(|(c, _)| !c.starts_with("solid.") && !c.starts_with("sketch.") && c != "component.create" && c != "storage.set")
+    }
+
+    #[test]
+    fn a_shaft_gear_that_lost_its_lock_is_refused() {
+        for relation in [json!({}), json!({"relation": "crossed", "helix_angle": 25, "hand": "right", "teeth": 15}), json!({"relation": "same_shaft"})] {
+            let mut host = with_g1(json!({"type": "helical", "bore_type": "none"}));
+            execute(&mut host, "mate", &shaft("g1", json!({"teeth": 20}))).unwrap();
+            // the user deleted g2's rigid joint: g2 floats free of g1 Axis
+            host.joints.retain(|j| j.name != "g2 Shaft");
+            host.calls.clear();
+            let mut by_id = json!({"gear_id": "g2"});
+            by_id.as_object_mut().unwrap().extend(relation.as_object().unwrap().clone());
+            let e = invalid(execute(&mut host, "mate", &by_id));
+            assert_eq!((e.field, e.reason.as_str()), ("gear_id", "gear g2 has lost its lock g2 Shaft"), "{relation}");
+            let mut by_pick = relation.clone();
+            by_pick["gear"] = json!([{"type": "body", "name": "g2 Gear"}]);
+            let e = invalid(execute(&mut host, "mate", &by_pick));
+            assert_eq!((e.field, e.reason.as_str()), ("gear", "gear g2 has lost its lock g2 Shaft"), "{relation}");
+            assert!(built_nothing(&host), "{relation}: {:?}", host.calls);
+        }
+    }
+
+    #[test]
+    fn same_shaft_refuses_a_pick_it_cannot_use() {
+        let mut host = with_g1(json!({}));
+        let e = invalid(execute(&mut host, "mate", &json!({"gear": [{"type": "body", "name": "Body1"}], "relation": "same_shaft"})));
+        assert_eq!((e.field, e.reason.as_str()), ("gear", "Body1 was not made by Gears"));
+        assert!(built_nothing(&host));
+        // an unreadable record
+        execute(&mut host, "create", &json!({"pos_x": 50})).unwrap();
+        host.document["gears"]["g2"]["spec"]["teeth"] = json!("many");
+        host.calls.clear();
+        let e = invalid(execute(&mut host, "mate", &shaft("g2", json!({}))));
+        assert_eq!((e.field, e.reason.as_str()), ("gear_id", "the saved data of gear g2 cannot be read"));
+        assert!(built_nothing(&host));
+        // a gear whose axis joint is gone
+        host.joints.retain(|j| j.name != "g1 Axis");
+        let e = invalid(execute(&mut host, "mate", &shaft("g1", json!({}))));
+        assert_eq!((e.field, e.reason.as_str()), ("gear", "gear g1 has lost its axis joint g1 Axis, so nothing can be linked to it"));
+        assert!(built_nothing(&host));
+    }
+
+    #[test]
+    fn a_copied_bore_or_keyway_that_does_not_fit_names_bore_type() {
+        // g1's round 5 mm bore (5.2 cut) on a module 1, 8-tooth gear on its shaft
+        let mut host = with_g1(json!({}));
+        let e = invalid(execute(&mut host, "mate", &shaft("g1", json!({"module": 1, "teeth": 8}))));
+        assert_eq!(e.field, "bore_type", "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1's bore does not fit this gear (bore must leave"), "{}", e.reason);
+        assert!(e.reason.ends_with("choose a bore type of its own"), "{}", e.reason);
+        assert!(built_nothing(&host));
+        // its own bore: refused on the bore's own field
+        let e = invalid(execute(&mut host, "mate", &shaft("g1", json!({"module": 1, "teeth": 8, "bore_type": "round", "bore_diameter": 5}))));
+        assert_eq!(e.field, "bore_diameter");
+        // a copied keyway
+        let mut host = with_g1(json!({"keyway": true}));
+        let e = invalid(execute(&mut host, "mate", &shaft("g1", json!({"module": 1, "teeth": 10}))));
+        assert_eq!(e.field, "bore_type", "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1's keyway does not fit this gear (the keyway must end"), "{}", e.reason);
+        // meshes: a 20.2 mm bore cut in a 13-tooth partner
+        let mut host = with_g1(json!({"teeth": 40, "bore_diameter": 20}));
+        let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 13})));
+        assert_eq!(e.field, "bore_type", "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1's bore does not fit this gear"), "{}", e.reason);
+        assert!(built_nothing(&host));
+    }
+
+    #[test]
+    fn a_copied_groove_that_does_not_fit_names_face_width() {
+        let mut host = with_g1(json!({"type": "double_helical"}));
+        let e = invalid(execute(&mut host, "mate", &shaft("g1", json!({"face_width": 4}))));
+        assert_eq!(e.field, "face_width", "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1's 3 mm groove does not fit this gear (each tooth row"), "{}", e.reason);
+        assert!(e.reason.ends_with("choose a wider face width, or a type of its own"), "{}", e.reason);
+        assert!(built_nothing(&host));
+        // a double helical type of its own: its own groove field
+        let e = invalid(execute(&mut host, "mate", &shaft("g1", json!({"face_width": 4, "type": "double_helical"}))));
+        assert_eq!(e.field, "groove_width");
+    }
+
+    #[test]
+    fn a_copied_face_width_that_does_not_fit_names_own_face_width() {
+        // 100 wide at 45 degrees: g1's teeth turn 1.9 times, a 10-tooth partner's 7.5 times
+        let mut host = with_g1(json!({"type": "helical", "module": 0.3, "teeth": 40, "helix_angle": 45, "face_width": 100, "bore_type": "none"}));
+        let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 10})));
+        assert_eq!(e.field, "own_face_width", "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1's face width does not fit this gear (the gear is too wide"), "{}", e.reason);
+        assert!(e.reason.ends_with("give it a face width of its own"), "{}", e.reason);
+        assert!(built_nothing(&host));
+    }
+
+    #[test]
+    fn copied_tooth_values_are_refused_on_the_size_field() {
+        let params = |extra: Value| {
+            let mut p = json!({"gear_id": "g1"});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            parse_mate(&p).unwrap()
+        };
+        let picked = GearSpec::default();
+        let e = |field| SpecError { field, reason: "the teeth come to a point".into() };
+        for field in ["module", "pressure_angle", "addendum", "dedendum", "backlash", "profile_shift", "helix_angle", "hand", "groove_width"] {
+            let shown = on_shown_field(e(field), &params(json!({})), "g1", &picked);
+            assert_eq!(shown.field, "teeth", "{field}");
+            assert!(shown.reason.starts_with("the teeth come to a point (with gear g1's "), "{}", shown.reason);
+            assert!(shown.reason.ends_with("): choose another tooth count"), "{}", shown.reason);
+            assert_eq!(on_shown_field(e(field), &params(json!({"size_by": "ratio", "ratio": 2})), "g1", &picked).field, "ratio");
+        }
+        // crossed: helix angle and hand are the partner's own fields
+        for field in ["helix_angle", "hand", "teeth", "type", "gear", "angle"] {
+            assert_eq!(on_shown_field(e(field), &params(json!({"relation": "crossed"})), "g1", &picked).field, field);
+        }
+        // on the same shaft every tooth value is a field of its own
+        for field in ["module", "pressure_angle", "addendum", "dedendum", "backlash", "profile_shift", "face_width"] {
+            assert_eq!(on_shown_field(e(field), &params(json!({"relation": "same_shaft"})), "g1", &picked).field, field);
+        }
+        // a face width of its own is shown
+        assert_eq!(on_shown_field(e("face_width"), &params(json!({"own_face_width": true})), "g1", &picked).field, "face_width");
     }
 
     fn close_to(a: &Value, b: &[f64], tol: f64) -> bool {
