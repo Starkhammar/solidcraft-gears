@@ -1,0 +1,14 @@
+{
+  "description": "The largest ring by tooth count: module 1, 400 teeth, rim 5, width 10, backlash 0.1 (pitch diameter 400, inner tip diameter 398, root diameter 402.5, outside 412.5). The tooth is copied round by 10 sketch.move copies (8 doublings, then 128 and 16 teeth), so the teeth take 18 host calls (at most 15 copies for any ring). Volume = 10 x (pi 206.25^2 - virtual outline area 125781.1264) = 78592.798; measured 78601.117 (1.06e-4): the same 8.3 mm3 shows, with the other sign, on a spur m1 z400 without fillet (1255398.662 measured against 10 x its outline area 125540.70385), so it is the outline's fit at this size, not the ring; a thin ring makes it relatively large, so this case takes a tolerance of 2e-4 (far tighter than anything missing: one tooth space of the ring is 10 x 314.45 = 3144.5 mm3, 4% of the volume). bbox the rim, centre of mass on the axis. Kept run about 15 s.",
+  "entry": "create",
+  "params": {"type": "ring", "form": "straight", "module": 1, "teeth": 400, "ring_rim": 5},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Ring m1 z400", "dims": {"pitch_diameter": 400, "tip_diameter": 398, "root_diameter": 402.5, "outside_diameter": 412.5}}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 78592.798},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [-206.25, -206.25, 0], "max": [206.25, 206.25, 10]}, "center_of_mass": [0, 0, 5]}]
+    },
+    "tolerance": 0.0002
+  }
+}

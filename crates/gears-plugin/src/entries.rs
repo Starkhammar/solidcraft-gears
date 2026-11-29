@@ -480,18 +480,40 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rings_and_racks_are_refused_until_they_are_built() {
-        for params in [json!({"type": "ring", "teeth": 60}), json!({"type": "rack", "teeth": 10})] {
-            let mut host = FakeHost::default();
-            match execute(&mut host, "create", &params) {
-                Err(EntryError::Host(e)) => {
-                    assert_eq!(e.kind, HostErrorKind::CommandFailed);
-                    assert_eq!(e.message, "gear g1: ring gears and racks are built from stage 2b Tasks 3 and 4 on");
-                }
-                other => panic!("{other:?}"),
+    fn racks_are_refused_until_they_are_built() {
+        let mut host = FakeHost::default();
+        match execute(&mut host, "create", &json!({"type": "rack", "teeth": 10})) {
+            Err(EntryError::Host(e)) => {
+                assert_eq!(e.kind, HostErrorKind::CommandFailed);
+                assert_eq!(e.message, "gear g1: racks are not built yet");
             }
-            assert!(find(&host, "sketch.create").is_empty());
+            other => panic!("{other:?}"),
         }
+        assert!(find(&host, "sketch.create").is_empty());
+    }
+
+    /// A ring is created as any gear (component, revolute joint, record), with no centre
+    /// feature; it can be rebuilt by `gear_id` and listed.
+    #[test]
+    fn a_ring_is_created_rebuilt_and_listed() {
+        let mut host = FakeHost::default();
+        let reply = execute(&mut host, "create", &json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5})).unwrap();
+        assert_eq!((&reply["component"], &reply["body"], &reply["joint"]), (&json!("Ring m2 z60"), &json!("g1 Gear"), &json!("g1 Axis")));
+        assert_eq!(reply["dims"]["outside_diameter"], 135.0);
+        assert_eq!(find(&host, "sketch.circle.center").len(), 1);
+        let record = &Store::load(&mut host).unwrap().gears["g1"];
+        assert_eq!(record.features, vec!["g1 Teeth"]);
+        assert_eq!(record.sketches, vec!["g1 Profile"]);
+        assert_eq!(record.spec.gear_type, GearType::Ring);
+
+        host.calls.clear();
+        let reply = execute(&mut host, "create", &json!({"gear_id": "g1", "type": "ring", "form": "helical", "teeth": 60, "ring_rim": 5})).unwrap();
+        assert_eq!(reply["component"], "Ring m2 z60 β20");
+        assert_eq!(find(&host, "timeline.delete").len(), 1);
+        assert_eq!(find(&host, "solid.sweep")[0]["twist"], "3.266052 deg");
+
+        let listed = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(listed["gears"][0]["spec"]["type"], "ring", "{listed}");
     }
 
     #[test]

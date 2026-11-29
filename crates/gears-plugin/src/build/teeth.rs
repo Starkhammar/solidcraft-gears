@@ -1,10 +1,11 @@
 //! The toothed body: the tooth outline sketched once, patterned round the axis, then extruded
 //! (spur) or swept with a twist (helical; herringbone mirrors a half-width sweep; double helical
-//! mirrors one row with half the groove on it).
+//! mirrors one row with half the groove on it). A ring gear is its virtual gear's outline inside
+//! a rim circle, built as that gear's family.
 
 use crate::frame::Frame;
 use crate::host::{Host, HostError, HostErrorKind};
-use gear_math::dims::cyl_dims;
+use gear_math::dims::{cyl_dims, ring_outer_radius, ring_virtual};
 use gear_math::outline::{tooth_segments, Seg};
 use gear_math::spec::{GearSpec, GearType};
 use serde_json::{json, Value};
@@ -30,20 +31,22 @@ pub struct Built {
 /// Builds the toothed body of `spec` in `frame`, naming everything `<id> <role>`.
 /// One tooth is drawn and copied round the sketch by doubling (see [`copy_round`]), so the number
 /// of SolidCraft commands grows only with log2 of the tooth count. Assumes `spec` is valid.
+/// A ring is drawn as its virtual gear ([`ring_virtual`]: its teeth are the ring's spaces) and the
+/// rim circle; the sketch's one region, the annulus, is extruded or swept as that gear's family,
+/// with no chamfer.
 ///
 /// In `preview` the slow steps are left out: a herringbone's halves and a double helical gear's
 /// rows are not joined (the union takes about 17 s and 1.4 s for the default gears; a double
 /// helical preview saves only about 1.2 s, as the mirror itself is the slow part) and the tooth
 /// chamfer is not cut.
 pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame, preview: bool) -> Result<Built, HostError> {
-    // Stage 2b: the ring and rack builders of Tasks 3 and 4 replace this refusal.
-    if matches!(spec.gear_type, GearType::Ring | GearType::Rack) {
-        return Err(HostError {
-            kind: HostErrorKind::CommandFailed,
-            message: format!("gear {id}: ring gears and racks are built from stage 2b Tasks 3 and 4 on"),
-        });
+    // Stage 2b: the rack builder of Task 4 replaces this refusal.
+    if spec.gear_type == GearType::Rack {
+        return Err(HostError { kind: HostErrorKind::CommandFailed, message: format!("gear {id}: racks are not built yet") });
     }
-    let d = cyl_dims(spec);
+    let ring = spec.gear_type == GearType::Ring;
+    let shape = if ring { ring_virtual(spec) } else { spec.clone() };
+    let d = cyl_dims(&shape);
     let profile = format!("{id} Profile");
     let teeth_feature = format!("{id} Teeth");
     let body = format!("{id} Gear");
@@ -56,7 +59,7 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
 
     host.run("sketch.create", json!({"plane": plane(frame.origin, frame.x, frame.y), "name": profile}))?;
     let mut entities = Vec::new();
-    for seg in tooth_segments(&d, spec.teeth, spec.print.root_fillet) {
+    for seg in tooth_segments(&d, shape.teeth, shape.print.root_fillet) {
         let (command, params) = match seg {
             Seg::Spline { points } => ("sketch.spline.fit_tolerance", json!({"points": points, "tolerance": SPLINE_TOLERANCE})),
             Seg::Arc { centre, from, to } => ("sketch.arc.center_point", json!({"center": centre, "start": from, "end": to})),
@@ -64,13 +67,16 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
         };
         entities.extend(created_curves(id, command, &host.run(command, params)?)?);
     }
-    copy_round(host, id, entities, spec.teeth)?;
+    copy_round(host, id, entities, shape.teeth)?;
+    if ring {
+        host.run("sketch.circle.center", json!({"center": [0.0, 0.0], "diameter": 2.0 * ring_outer_radius(spec)}))?;
+    }
     host.run("sketch.finish", json!({}))?;
 
     let width = spec.face_width;
     // One sweep makes one row: the whole width, a herringbone's half or a double helical row.
     let (row, twist_deg) = (d.row_width, d.row_twist_rad.to_degrees());
-    match spec.gear_type {
+    match shape.gear_type {
         GearType::Spur => {
             host.run(
                 "solid.extrude",
@@ -80,10 +86,10 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
         GearType::Helical => {
             sweep(host, id, frame, &mut built, row, twist_deg)?;
         }
-        GearType::Ring | GearType::Rack => unreachable!("refused above"),
+        GearType::Ring | GearType::Rack => unreachable!("a ring is built as its virtual gear; a rack is refused above"),
         GearType::Herringbone | GearType::DoubleHelical => {
             sweep(host, id, frame, &mut built, row, twist_deg)?;
-            if spec.gear_type == GearType::DoubleHelical {
+            if shape.gear_type == GearType::DoubleHelical {
                 // The lower half of the groove; the mirror makes the upper half with the upper row,
                 // so the union is between two flat discs in the mid-plane (commands.md).
                 let groove = format!("{id} Groove");
@@ -120,8 +126,9 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
         }
     }
 
-    if spec.print.tooth_chamfer > 0.0 && !preview {
-        chamfer(host, id, frame, &mut built, d.tip_r, width, spec.print.tooth_chamfer)?;
+    // A ring has none (its virtual gear's chamfer is 0).
+    if shape.print.tooth_chamfer > 0.0 && !preview {
+        chamfer(host, id, frame, &mut built, d.tip_r, width, shape.print.tooth_chamfer)?;
     }
     Ok(built)
 }
@@ -542,6 +549,136 @@ mod tests {
         let e = build_teeth(&mut NoCurves(FakeHost::default()), "g7", &GearSpec::default(), &origin_z(), false).unwrap_err();
         assert_eq!(e.kind, HostErrorKind::CommandFailed);
         assert!(e.message.contains("gear g7") && e.message.contains("sketch.arc.center_point"), "{}", e.message);
+    }
+
+    /// A ring as `create` reads it: no fillet, chamfer or centre, a 5 mm rim.
+    fn ring(teeth: u32, form: gear_math::spec::Form) -> GearSpec {
+        let mut s = GearSpec { gear_type: GearType::Ring, teeth, form, ring_rim: 5.0, ..GearSpec::default() };
+        s.print.root_fillet = false;
+        s
+    }
+
+    fn position(calls: &[(String, Value)], command: &str) -> Vec<usize> {
+        calls.iter().enumerate().filter(|(_, (c, _))| c == command).map(|(i, _)| i).collect()
+    }
+
+    /// Ring z60, module 2, rim 5: the virtual tooth (a space of the ring) is 2 involute splines
+    /// and 2 arcs (tip and root), copied round by doubling (floor(log2 60) + popcount(60) - 1 =
+    /// 5 + 4 - 1 = 8 copies), then the rim circle of diameter 2 x (60 + 1.25 x 2 + 5) = 135 (root
+    /// radius 62.5 plus the rim); one profile region, the annulus, extruded 10.
+    #[test]
+    fn ring_profile_is_the_virtual_tooth_and_a_rim_circle() {
+        use gear_math::dims::ring_virtual;
+        let spec = ring(60, gear_math::spec::Form::Straight);
+        let (built, calls) = run(&spec, &origin_z());
+        let moves = position(&calls, "sketch.move");
+        assert_eq!(moves.len(), 8);
+        let before: Vec<&str> = calls[..moves[0]].iter().map(|(c, _)| c.as_str()).collect();
+        assert_eq!(before.iter().filter(|c| **c == "sketch.spline.fit_tolerance").count(), 2, "{before:?}");
+        assert_eq!(before.iter().filter(|c| **c == "sketch.arc.center_point").count(), 2, "{before:?}");
+        assert!(!before.contains(&"sketch.line"), "{before:?}");
+        let per_tooth = tooth_segments(&cyl_dims(&ring_virtual(&spec)), 60, false).len();
+        assert_eq!(per_tooth, 4);
+        assert_eq!(placed_teeth(&calls, 60, per_tooth), (0..60).collect::<Vec<_>>());
+        let circle = position(&calls, "sketch.circle.center");
+        assert_eq!(circle.len(), 1);
+        assert!(circle[0] > *moves.last().unwrap() && circle[0] < position(&calls, "sketch.finish")[0]);
+        let c = &calls[circle[0]].1;
+        assert_eq!(c["center"], serde_json::json!([0.0, 0.0]));
+        assert!((c["diameter"].as_f64().unwrap() - 135.0).abs() < 1e-9, "{c}");
+        assert!(find(&calls, "solid.sweep").is_empty());
+        let extrude = find(&calls, "solid.extrude");
+        assert_eq!(extrude.len(), 1);
+        assert_eq!(extrude[0]["distance"], 10.0);
+        assert_eq!(extrude[0]["sketch"], "g1 Profile");
+        assert_eq!(extrude[0]["operation"], "new");
+        assert_eq!(extrude[0]["name"], "g1 Teeth");
+        assert_eq!(extrude[0]["body_name"], "g1 Gear");
+        assert!(find(&calls, "solid.revolve").is_empty());
+        assert_eq!(built, Built { body: "g1 Gear".into(), extra_bodies: vec![], features: vec!["g1 Teeth".into()], sketches: vec!["g1 Profile".into()] });
+    }
+
+    /// The ring's spaces are the virtual gear's teeth, so the sweep twists them as that helical
+    /// gear: 10 tan 20 / 63.850676 rad = 3.266052 deg (right hand, counter-clockwise going up);
+    /// a herringbone ring sweeps half the width with half the twist and mirrors it.
+    #[test]
+    fn helical_ring_sweeps_with_the_virtual_twist() {
+        use gear_math::spec::{Form, Hand};
+        let helical = ring(60, Form::Helical);
+        let (built, calls) = run(&helical, &origin_z());
+        assert!(find(&calls, "solid.extrude").is_empty());
+        let sweep = find(&calls, "solid.sweep");
+        assert_eq!(sweep.len(), 1);
+        assert_eq!(sweep[0]["twist"], "3.266052 deg");
+        assert_eq!(find(&calls, "sketch.line").last().unwrap()["points"], serde_json::json!([[0.0, 0.0], [0.0, 10.0]]));
+        assert_eq!(built.sketches, vec!["g1 Profile", "g1 Path"]);
+        assert_eq!(find(&calls, "sketch.circle.center").len(), 1);
+        let left = GearSpec { hand: Hand::Left, ..helical.clone() };
+        assert_eq!(find(&run(&left, &origin_z()).1, "solid.sweep")[0]["twist"], "-3.266052 deg");
+
+        let herringbone = ring(60, Form::Herringbone);
+        let (built, calls) = run(&herringbone, &origin_z());
+        assert_eq!(find(&calls, "solid.sweep")[0]["twist"], "1.633026 deg");
+        assert_eq!(find(&calls, "sketch.line").last().unwrap()["points"], serde_json::json!([[0.0, 0.0], [0.0, 5.0]]));
+        let mirror = find(&calls, "solid.mirror");
+        assert_eq!(mirror.len(), 1);
+        assert_eq!(mirror[0]["combine"], true);
+        assert_eq!(mirror[0]["bodies"], serde_json::json!(["g1 Gear"]));
+        assert_eq!(mirror[0]["plane"]["origin"], serde_json::json!([0.0, 0.0, 5.0]));
+        assert_eq!(built.features, vec!["g1 Teeth", "g1 Mirror"]);
+        assert!(built.extra_bodies.is_empty());
+
+        let (built, calls) = run_with(&herringbone, &origin_z(), true);
+        let mirror = find(&calls, "solid.mirror");
+        assert_eq!(mirror[0]["combine"], false);
+        assert_eq!(mirror[0]["body_name"], "g1 Gear Upper");
+        assert_eq!(built.extra_bodies, ["g1 Gear Upper"]);
+    }
+
+    /// The copies grow with log2 of the teeth: 30 = 11110b, 4 doublings and 3 more copies (7);
+    /// 400 = 110010000b, 8 doublings and 2 more (10). The whole ring stays far inside the 256
+    /// host calls of a run.
+    /// The most host calls a ring's teeth take: a herringbone ring of 383 teeth (4 segments, 15
+    /// copies, the rim circle, the path sketch, the sweep and the mirror).
+    const MAX_RING_CALLS: usize = 27;
+
+    #[test]
+    fn ring_command_count_grows_with_log2_of_teeth() {
+        use gear_math::spec::Form;
+        let copies = |teeth| find(&run(&ring(teeth, Form::Straight), &origin_z()).1, "sketch.move").len();
+        assert_eq!(copies(30), 7);
+        assert_eq!(copies(400), 10);
+        for form in [Form::Straight, Form::Helical, Form::Herringbone] {
+            let calls = run(&GearSpec { module: 1.0, ..ring(400, form.clone()) }, &origin_z()).1;
+            assert!(calls.len() <= 25, "{form:?}: {}", calls.len());
+        }
+        for teeth in 10..=400 {
+            let n = copies(teeth) as u32;
+            assert!(n <= 2 * (31 - teeth.leading_zeros()) && n <= 15, "{teeth}: {n}");
+            for form in [Form::Straight, Form::Herringbone] {
+                let calls = run(&ring(teeth, form.clone()), &origin_z()).1.len();
+                assert!(calls <= MAX_RING_CALLS, "{form:?} {teeth}: {calls}");
+            }
+        }
+    }
+
+    #[test]
+    fn ring_has_no_centre_feature_calls() {
+        let spec = ring(60, gear_math::spec::Form::Straight);
+        let mut host = FakeHost::default();
+        let mut built = build_teeth(&mut host, "g1", &spec, &origin_z(), false).unwrap();
+        let before = host.calls.len();
+        crate::build::centre::build_centre(&mut host, "g1", &spec, &cyl_dims(&spec), &origin_z(), &mut built, false).unwrap();
+        assert_eq!(host.calls.len(), before);
+    }
+
+    #[test]
+    fn a_rack_is_refused_until_it_is_built() {
+        let rack = GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, ..GearSpec::default() };
+        let mut host = FakeHost::default();
+        let e = build_teeth(&mut host, "g1", &rack, &origin_z(), false).unwrap_err();
+        assert_eq!((e.kind, e.message.as_str()), (HostErrorKind::CommandFailed, "gear g1: racks are not built yet"));
+        assert!(host.calls.is_empty());
     }
 
     #[test]

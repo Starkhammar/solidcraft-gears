@@ -283,6 +283,96 @@ One closed tooth (root closed at root_r - 0.5 mm) on a `solid.cylinder` of the r
 
 The union of the teeth with the cylinder is the cost.
 
+## Ring gears (stage 2b)
+
+Verified for stage 2b Task 3 (`solidcraft-cli` 0.51.2, `run --results --timings` of scratch
+scripts outside the repository, and `plugin.run` of the built plugin).
+
+- **One sketch, two loops, one body.** A sketch holding `sketch.circle.center {center: [0, 0],
+  diameter: 135}` and `sketch.polygon.circumscribed {center: [0, 0], diameter: 100, sides: 6}`:
+  `sketch.finish` gives `profiles: 2`; `solid.extrude {distance: 10}` makes one body, the region
+  between the loops (56536.275 mm³ = 10 x (pi 67.5² - 8660.254), bbox ±67.5), and the same
+  sketch swept 10 mm with `twist: "30 deg"` one body of the same volume (56536.275; its bbox
+  ±90.787 is not tight). So `build_teeth` sketches a ring as its virtual gear's outline
+  (`tooth_segments(&cyl_dims(&ring_virtual(spec)), z, false)`, copied round by doubling) plus the
+  rim circle (`sketch.circle.center`, diameter 2 `ring_outer_radius`), and extrudes it (straight),
+  sweeps it with the virtual gear's row twist (helical) or sweeps half and mirrors it
+  (herringbone), exactly as that family's wheel. The fallback (a rim cylinder cut by the teeth)
+  was not needed.
+- **Built rings** (`plugin.run` of `create`, rim 5, dialog defaults; `plugin.run` ms, then
+  `inspect.measure`):
+
+  | Ring | Run | Volume (calculated) | Area (calculated) | Faces |
+  |---|---|---|---|---|
+  | straight m2 z60 | 1663 (kept) | 29564.177 (29563.997) | 17695.112 (17695.083) | 243 |
+  | helical R β20 m2 z60 | 6137 (kept) | 31325.126 (31324.944) | 18773.762 (18773.731) | 244 |
+  | helical L β20 m2 z60 | 6181 (kept) | 31325.126 | 18773.762 | 244 |
+  | herringbone R β20 m2 z60 | 19944 (kept, one body), 10856 (preview, two bodies of 15662.563) | 31325.126 (31324.944) | | 486 |
+  | straight m1 z400 (10 copies) | 15280 (kept), 15357 (preview) | 78601.117 (78592.798, 1.06e-4) | | 1603 |
+  | straight m1 z383 (15 copies, the most) | 25704 (kept), 25697 (preview) | 75314.242 | | 1535 |
+  | helical R β20 m1 z400 | 31809 (kept) | 83586.389 | | 1604 |
+  | herringbone R β20 m1 z400 | 108413 (kept, one body), 55283 (preview, two of 41793.194) | 83586.389 | | 3206 |
+
+  The area is 2 x the annulus + width x (arcs + involute flanks x sqrt(1 + k² b²) + 2 pi R_o), k
+  the twist per mm, b the base radius (r dr/ds = b on an involute): a missing twist gives 18448.014
+  for the helical ring. A left- and a right-hand ring measure the same in every value (the outline
+  is symmetric under a turn of one pitch), so the hand is shown only by the probe below. At m1
+  z400 the measured volume is 8.3 mm³ above the calculated one; a spur m1 z400 without fillet
+  measures 8.4 mm³ below its own (1255398.662 against 1255407.039), so it is the outline at that
+  size, not the ring (case `ring-400-teeth` takes a tolerance of 2e-4). Host time does not count
+  toward the guest deadline; the teeth are 18 host calls at m1 z400 and at most 27 for any ring
+  (herringbone z383: 15 copies), the whole `create` of that ring 37 (fake host count).
+- **Space 0 and the twist, on real bodies** (`plugin.run` of `create {type: "ring", form, teeth:
+  60, ring_rim: 5, helix_angle: 20, hand: "right"}`, then two thin boxes as new bodies,
+  `solid.box {length: 15, width: 6, height: 0.01, corner: [55, -3, z]}` at z 0.001 (`Low`) and
+  9.989 (`High`), and `inspect.interference {bodies: ["g1 Gear", "Low", "High"]}` after each
+  `joint.drive` of `g1 Axis`; half a pitch is 3 deg). The box covers radius 55..70 across one
+  pitch; a space centred on +x leaves less ring in it than a tooth does:
+
+  | Ring, `g1 Axis` | `Low`: centre y, volume mm³ | `High`: centre y, volume mm³ |
+  |---|---|---|
+  | straight, 0 | 0.0000, 0.43869 (a space centred on +x) | 0.0000, 0.43869 |
+  | straight, 3 | 0.0000, 0.45250 (a tooth centred on +x) | 0.0000, 0.45250 |
+  | straight, 1 | -0.3079, 0.43916 | -0.3079, 0.43916 |
+  | helical R, 0 | -0.0009, 0.34993 (a space on +x) | +0.1244, 0.38172 (a tooth at +0.27 deg) |
+  | helical R, 3 | +0.0009, 0.38190 (a tooth on +x) | -0.1179, 0.34993 (a space at +0.27 deg) |
+  | helical R, 1 | -0.4177, 0.35283 | +0.4633, 0.36700 |
+
+  So a fresh ring has its space 0 (its virtual gear's tooth 0) centred on its frame's +x at the
+  lower face, a positive joint value turns it counter-clockwise seen from +axis (at 1 deg the space
+  is at +1 deg and the ring left in the box lies at y < 0), and a right-hand ring's spaces turn
+  counter-clockwise going up: the twist over the width is 3.266 deg, so at the top the space is at
+  +3.266 deg and the nearest tooth at +0.266 deg, where `High`'s ring lies at y > 0 (a left hand
+  would put it at y < 0). This is the convention the internal phase rests on.
+- **Overlap warnings** (until stage 2b Task 7 gives every type its bounds): `cylinders_overlap`
+  takes a ring as the annulus from its tip circle to its outside radius (a gear in its hole does
+  not overlap it, one over its rim does), with bounding spheres of the outside radius on crossed
+  axes.
+- **Known limit: large rings fail in SolidCraft.** A valid straight ring with rim 5 fails to build
+  at these sizes: `solid.extrude failed: ... SMLib extrude: SMLib's check refuses the result: 2
+  failed tests: SmTrimmingTools::Test #3 Loop Orientation: Face Loop has bad orientation`:
+
+  | Module | Built | Fails |
+  |---|---|---|
+  | 0.5 | z400 | |
+  | 1 | z60, z399, z400 | |
+  | 1.25 | z384, z400 | |
+  | 1.5 | z383 | z400 |
+  | 2 | z60, z100, z200, z300, z350, z383, z384 | z390, z399, z400 |
+  | 3 | z300 | z400 |
+  | 4 | z250, z383 | z400 |
+
+  The virtual outline alone (m2 z400, no circle) extrudes to one body (5030344.645 mm³ = 10 x its
+  outline area 503034.4495), and a spur m2 z400 wheel builds (5022527.744 mm³). Tried at m2 z400,
+  all failing: the rim circle drawn before the teeth (same error); the rim as two arcs (same); a
+  sweep with twist 0.000001 deg (`SMLib sweep`, same check); the teeth copied by halving (200,
+  then all 200 copied 180 deg; same); a rim `solid.cylinder` cut by the virtual outline's
+  `solid.extrude {operation: "cut"}` ("SMLib export: the mapped B-rep does not validate: portable
+  B-rep: a closed shell bounds two regions and encloses one"); the outline extruded as a new body
+  and cut from the rim cylinder by `solid.combine {operation: "cut"}` (the same export error). No
+  rule of size, tooth count or copy pattern separates the two columns; the plugin does not refuse
+  these rings yet.
+
 ## Mating (stage 2a)
 
 Verified for the stage 2a plan (its Appendix A, V1-V17, `solidcraft-cli` 0.51.2, `run --results`

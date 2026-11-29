@@ -1,0 +1,14 @@
+{
+  "description": "Ring gear, module 2, 60 teeth, rim 5, width 10, backlash 0.1 (dialog defaults; a ring has no shift, fillet, chamfer or centre). Built as its virtual gear (addendum 1.25, dedendum 1, backlash -0.1: its teeth are the ring's spaces): the virtual outline (2 involute splines and 2 arcs per tooth, copied round by 8 sketch.move copies) inside the rim circle of diameter 2 x (62.5 + 5) = 135; one region, the annulus, extruded 10. Volume = 10 x (pi 67.5^2 - virtual outline area 11357.4818) = 29563.997 (measured 29564.177, 6e-6). Area = 2 x that annulus + 10 x (60 x (tip and root arcs 2.951049 + both flanks (62.5^2 - 58^2) / base_r 56.381557 = 9.617507) + 2 pi 67.5) = 17695.083 (measured 17695.112): no teeth gives 2 x pi 67.5^2 + 10 x 2 pi 67.5 = 32869.4 and a missing rim circle no body. The ring's inner (tip) diameter 116, root diameter 125, outside 135; bbox the rim; centre of mass on the axis at mid-width.",
+  "entry": "create",
+  "params": {"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Ring m2 z60", "joint": "g1 Axis", "dims": {"tip_diameter": 116, "root_diameter": 125, "outside_diameter": 135}}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 29563.997, "area_mm2": 17695.083},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [-67.5, -67.5, 0], "max": [67.5, 67.5, 10]}, "center_of_mass": [0, 0, 5]}]
+    },
+    "tolerance": 0.0001
+  }
+}

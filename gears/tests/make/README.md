@@ -33,6 +33,7 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `spur-300-base.sc` | `spur-300-base.json`: `create` of a spur, module 1, 300 teeth, `bore_type: "none"`, root fillet on (the default) (g1, `Spur m1 z300`) | an empty design |
 | `x-turned-d-spur.sc` | `x-turned-d-spur.json`: `turned-d-spur`'s gear (8 mm D bore, flat 1.5, backlash 0, no fillet) on `axis: "X"` at `pos_x: 50`, its joint driven to 30 degrees | an empty design |
 | `train-deleted-shaft-gear.sc` | `train-deleted-shaft-gear.json`: a native delete of the body `g2 Gear` (g2's component, its lock `g2 Shaft` and SolidCraft's gear link `g1 Axis`–`g3 Axis` stay; the gears data still holds g2 until a plugin run drops it) | `shaft-below-train.sc` |
+| `ring-base.sc` | `ring-base.json`: `create` of a straight ring gear, module 2, 60 teeth, rim 5 (g1, `Ring m2 z60`, at the origin; no centre features: a ring has none) | an empty design |
 
 ## Stage 1 fixtures (not remade)
 

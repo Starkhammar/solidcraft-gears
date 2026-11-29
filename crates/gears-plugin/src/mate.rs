@@ -13,7 +13,7 @@ use crate::mate_params::{parse_mate, MateParams, Relation, Side, Size};
 use crate::params::{to_params, Placement, Target};
 use crate::store::{kinds, read_joints, GearRecord, Joints, Link, Store};
 use gear_math::crossed::{check_crossed, crossed_partner};
-use gear_math::dims::cyl_dims;
+use gear_math::dims::{cyl_dims, ring_outer_radius};
 use gear_math::mesh::{mesh_partner, parallel_geometry, teeth_for_ratio};
 use gear_math::phase::external_phase;
 use gear_math::spec::{Form, GearSpec, GearType, Hand, Print, SpecError};
@@ -437,13 +437,15 @@ pub(crate) fn build_partner(
     Ok((id, record))
 }
 
-/// Whether the bounding cylinders of gear `a` at `fa` and gear `b` at `fb` overlap: the tip
-/// radius, from the lower face up to the top of the hub. Axes parallel (within 1e-9): the spans
-/// along the axis overlap and the centres are closer across it than the two tip radii summed
-/// (less 1e-6). Other axes: the bounding spheres of the two cylinders overlap, which never
-/// misses an overlap of the cylinders.
+/// Whether the bounding cylinders of gear `a` at `fa` and gear `b` at `fb` overlap: across the
+/// axis the tip circle, or for a ring the annulus from its tooth tips to its rim; along it from
+/// the lower face up to the top of the hub. Axes parallel (within 1e-9): the spans along the axis
+/// overlap and the shapes meet across it (closer than the two outer radii summed, and each
+/// reaching past the other's inner radius, less 1e-6). Other axes: the bounding spheres of the
+/// two cylinders (outer radius) overlap, which never misses an overlap of the cylinders.
+/// (Stage 2b Task 7 replaces this with the bounds of every gear type.)
 pub(crate) fn cylinders_overlap(fa: &Frame, a: &GearSpec, fb: &Frame, b: &GearSpec) -> bool {
-    let (ra, rb) = (cyl_dims(a).tip_r, cyl_dims(b).tip_r);
+    let ((ia, ra), (ib, rb)) = (radial_span(a), radial_span(b));
     let (ha, hb) = (a.face_width + hub_height(a), b.face_width + hub_height(b));
     let v: [f64; 3] = std::array::from_fn(|i| fb.origin[i] - fa.origin[i]);
     let c = cross(fa.z, fb.z);
@@ -462,7 +464,17 @@ pub(crate) fn cylinders_overlap(fa: &Frame, a: &GearSpec, fb: &Frame, b: &GearSp
         return false;
     }
     let across: [f64; 3] = std::array::from_fn(|i| v[i] - along * fa.z[i]);
-    dot(across, across).sqrt() < ra + rb - 1e-6
+    let d = dot(across, across).sqrt();
+    d < ra + rb - 1e-6 && d + ra > ib + 1e-6 && d + rb > ia + 1e-6
+}
+
+/// The inner and outer radius of a gear's bounding shape across its axis: 0 and the tip radius,
+/// or for a ring the circle of its tooth tips and its outside radius.
+fn radial_span(spec: &GearSpec) -> (f64, f64) {
+    match spec.gear_type {
+        GearType::Ring => (cyl_dims(spec).tip_r, ring_outer_radius(spec)),
+        _ => (0.0, cyl_dims(spec).tip_r),
+    }
 }
 
 /// An `overlaps_gear` warning for each readable gear, other than `new_id` and those in `skip`,
@@ -1103,6 +1115,72 @@ mod tests {
         let tilted = Frame::new([0.0; 3], Axis::X);
         assert!(cylinders_overlap(&here, &spec, &tilted.moved([35.0, 0.0, 5.0]), &spec));
         assert!(!cylinders_overlap(&here, &spec, &tilted.moved([41.0, 0.0, 5.0]), &spec));
+    }
+
+    /// A ring's bound is the annulus from its tooth tips to its rim (z60 rim 5: 58 .. 67.5, 10
+    /// wide), not the disc of its tip circle: a gear crossing the rim overlaps it, one wholly in
+    /// its hole does not.
+    #[test]
+    fn a_ring_is_bounded_by_its_annulus() {
+        let ring = GearSpec { gear_type: GearType::Ring, teeth: 60, ring_rim: 5.0, ..GearSpec::default() };
+        let spur = GearSpec::default(); // tip radius 22
+        let here = Frame::new([0.0; 3], Axis::Z);
+        let at = |x: f64| Frame::new([x, 0.0, 0.0], Axis::Z);
+        // in the hole: 35 + 22 = 57 < 58
+        assert!(!cylinders_overlap(&here, &ring, &at(35.0), &spur));
+        assert!(!cylinders_overlap(&at(35.0), &spur, &here, &ring));
+        // into the teeth: 37 + 22 > 58
+        assert!(cylinders_overlap(&here, &ring, &at(37.0), &spur));
+        // across the rim, beyond the tip circle's reach (58 + 22 = 80 < 85 < 67.5 + 22)
+        assert!(cylinders_overlap(&here, &ring, &at(85.0), &spur));
+        assert!(cylinders_overlap(&at(85.0), &spur, &here, &ring));
+        assert!(!cylinders_overlap(&here, &ring, &at(90.0), &spur));
+        // two rings side by side: 2 x 67.5 = 135
+        assert!(cylinders_overlap(&here, &ring, &at(134.0), &ring));
+        assert!(!cylinders_overlap(&here, &ring, &at(136.0), &ring));
+        // a crossed axis: bounding spheres of the outside radius (sqrt(67.5^2 + 5^2) = 67.685)
+        let tilted = Frame::new([0.0; 3], Axis::X);
+        assert!(cylinders_overlap(&here, &ring, &tilted.moved([85.0, 0.0, 5.0]), &spur));
+        assert!(!cylinders_overlap(&here, &ring, &tilted.moved([91.0, 0.0, 5.0]), &spur));
+    }
+
+    /// `mate` judges a ring in the design by its annulus: a partner over its rim is warned, one
+    /// in its hole is not.
+    #[test]
+    fn mate_warns_of_a_ring_by_its_annulus() {
+        // ring g1 at the origin; spur g2 at x 130 (108 .. 152, clear of the rim at 67.5)
+        let mut host = with_g1(json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5}));
+        execute(&mut host, "create", &json!({"pos_x": 130})).unwrap();
+        // a 24-tooth partner towards the ring: centre 130 - 44 = 86, tip 26, reaching 60 < 67.5
+        let reply = execute(&mut host, "mate", &json!({"gear_id": "g2", "relation": "meshes", "size_by": "teeth", "teeth": 24, "angle": 180})).unwrap();
+        assert_eq!(reply["warnings"], json!([{"code": "overlaps_gear", "message": "the new gear overlaps gear g1"}]));
+
+        // spur g2 in the ring's hole at the origin; a 15-tooth partner beside it stays inside the
+        // tip circle (about 35.25 + 17.25 = 52.5 < 58)
+        let mut host = with_g1(json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5}));
+        execute(&mut host, "create", &json!({})).unwrap();
+        let reply = execute(&mut host, "mate", &json!({"gear_id": "g2", "relation": "meshes", "size_by": "teeth", "teeth": 15, "angle": 0})).unwrap();
+        assert_eq!(reply["warnings"], json!([]));
+    }
+
+    /// Until rings are mated (stage 2b Task 7), a picked ring is refused before any build for
+    /// every relation; nothing reaches a wheel-only calculation. On the same shaft the refusal
+    /// names `ring_rim` (the partner copies the ring's type with no rim), a field mate does not
+    /// show: carried to Task 7/8, which refuses a ring on a shaft on `relation`.
+    #[test]
+    fn a_picked_ring_is_refused_before_building() {
+        let ring = json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5});
+        let cases = [
+            (json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20}), "type"),
+            (json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "type"),
+            (json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 20, "face_width": 10}), "ring_rim"),
+        ];
+        for (params, field) in cases {
+            let mut host = with_g1(ring.clone());
+            let e = invalid(execute(&mut host, "mate", &params));
+            assert_eq!(e.field, field, "{params}: {e:?}");
+            assert!(built_nothing(&host), "{params}");
+        }
     }
 
     #[test]

@@ -1,0 +1,14 @@
+{
+  "description": "Herringbone ring, module 2, 60 teeth, helix 20 right, rim 5, width 10, backlash 0.1, kept (one body): the lower half swept 5 mm with twist 1.633026 deg, then solid.mirror with combine (the union takes about 17 s). Volume = ring-helical's, 10 x (pi 71.350666^2 - 12861.0949) = 31324.944 (half without the mirror: 15662.5). Area as ring-helical's, 18773.731: both halves twist at the same rate |k| and the mid-plane faces are joined away (an extruded ring of these dimensions: 18448.014).",
+  "entry": "create",
+  "params": {"type": "ring", "form": "herringbone", "helix_angle": 20, "hand": "right", "teeth": 60, "ring_rim": 5},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Herringbone ring m2 z60 β20"}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 31324.944, "area_mm2": 18773.731},
+      "bodies": [{"name": "g1 Gear", "center_of_mass": [0, 0, 5]}]
+    },
+    "tolerance": 0.0001
+  }
+}
