@@ -1,0 +1,502 @@
+//! Mesh rules for a pair of gears on parallel axes, and the specification of a partner gear.
+//! Lengths in mm, angles in radians.
+
+use crate::dims::{cyl_dims, inv, CylDims};
+use crate::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError};
+use std::f64::consts::PI;
+
+/// The angle alpha with tan(alpha) - alpha = `target`, for `target` in [0, inv(85 deg)].
+pub fn inv_inverse(target: f64) -> f64 {
+    if target == 0.0 {
+        return 0.0;
+    }
+    // Newton on f(a) = tan a - a - target, f'(a) = tan^2 a; inv(a) is about a^3 / 3 near 0.
+    let mut alpha = (3.0 * target).cbrt();
+    for _ in 0..50 {
+        let tan = alpha.tan();
+        let step = (tan - alpha - target) / (tan * tan);
+        alpha -= step;
+        if step.abs() < 1e-15 {
+            break;
+        }
+    }
+    alpha
+}
+
+/// The geometry of two external gears meshing on parallel axes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParallelPair {
+    /// The working centre distance a_w, mm.
+    pub centre_distance: f64,
+    /// The sum of the pitch radii, mm.
+    pub standard_centre_distance: f64,
+    /// The working transverse pressure angle alpha_wt, radians.
+    pub working_pressure_angle: f64,
+    /// The transverse contact ratio.
+    pub contact_ratio: f64,
+    /// The overlap ratio of one tooth row; 0 for spur gears.
+    pub overlap_ratio: f64,
+    /// The smaller gap between one gear's tip circle and the other's root circle, mm.
+    pub tip_clearance: f64,
+    /// Partner teeth / picked teeth.
+    pub ratio: f64,
+}
+
+fn helix(spec: &GearSpec) -> f64 {
+    match spec.gear_type {
+        GearType::Spur => 0.0,
+        GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => spec.helix_angle_deg.to_radians(),
+    }
+}
+
+/// The pair's geometry, without checking that the two can mesh (both share m_t and alpha_t).
+pub fn parallel_geometry(picked: &GearSpec, partner: &GearSpec) -> ParallelPair {
+    let d1 = cyl_dims(picked);
+    let d2 = cyl_dims(partner);
+    let (z1, z2) = (picked.teeth as f64, partner.teeth as f64);
+    let alpha_n = picked.pressure_angle_deg.to_radians();
+    let alpha_t = d1.alpha_t;
+    let alpha_wt = inv_inverse(2.0 * alpha_n.tan() * (d1.x + d2.x) / (z1 + z2) + inv(alpha_t));
+    let standard = d1.pitch_r + d2.pitch_r;
+    let a_w = standard * alpha_t.cos() / alpha_wt.cos();
+    let path = |d: &CylDims| (d.tip_r * d.tip_r - d.base_r * d.base_r).sqrt();
+    let contact_ratio = (path(&d1) + path(&d2) - a_w * alpha_wt.sin()) / (PI * d1.m_t * alpha_t.cos());
+    let row = d1.row_width.min(d2.row_width);
+    let overlap_ratio = row * helix(picked).sin() / (PI * d1.m_n);
+    let tip_clearance = (a_w - d1.tip_r - d2.root_r).min(a_w - d2.tip_r - d1.root_r);
+    ParallelPair {
+        centre_distance: a_w,
+        standard_centre_distance: standard,
+        working_pressure_angle: alpha_wt,
+        contact_ratio,
+        overlap_ratio,
+        tip_clearance,
+        ratio: z2 / z1,
+    }
+}
+
+fn type_name(gear_type: &GearType) -> &'static str {
+    match gear_type {
+        GearType::Spur => "spur",
+        GearType::Helical => "helical",
+        GearType::Herringbone => "herringbone",
+        GearType::DoubleHelical => "double helical",
+    }
+}
+
+fn refuse<T>(field: &'static str, reason: impl Into<String>) -> Result<T, SpecError> {
+    Err(SpecError { field, reason: reason.into() })
+}
+
+fn type_refusal<T>(picked: &GearType) -> Result<T, SpecError> {
+    let name = type_name(picked);
+    refuse("type", format!("a {name} gear meshes on a parallel axis only with another {name} gear"))
+}
+
+fn face_width_refusal<T>() -> Result<T, SpecError> {
+    refuse("face_width", "a double helical partner has the picked gear's face width and groove")
+}
+
+/// Checks that `partner` meshes externally with `picked` on a parallel axis.
+// `!(total >= 1.0)` is meant: it also refuses NaN.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelPair, SpecError> {
+    const SAME: f64 = 1e-12;
+    if picked.gear_type != partner.gear_type {
+        return type_refusal(&picked.gear_type);
+    }
+    if (picked.module - partner.module).abs() > SAME {
+        return refuse("module", "a partner on a parallel axis needs the picked gear's module");
+    }
+    if (picked.pressure_angle_deg - partner.pressure_angle_deg).abs() > SAME {
+        return refuse("pressure_angle", "a partner on a parallel axis needs the picked gear's pressure angle");
+    }
+    if picked.gear_type != GearType::Spur {
+        if (picked.helix_angle_deg - partner.helix_angle_deg).abs() > SAME {
+            return refuse("helix_angle", "a partner on a parallel axis needs the picked gear's helix angle");
+        }
+        if picked.hand == partner.hand {
+            return refuse("hand", "a partner on a parallel axis needs the opposite hand");
+        }
+    }
+    if picked.gear_type == GearType::DoubleHelical
+        && ((picked.groove_width - partner.groove_width).abs() > SAME
+            || (picked.face_width - partner.face_width).abs() > SAME)
+    {
+        return face_width_refusal();
+    }
+    let pair = parallel_geometry(picked, partner);
+    if pair.tip_clearance <= 1e-9 {
+        return refuse(
+            "teeth",
+            format!(
+                "the tips of one gear would reach into the other's root (tip clearance {:.3} mm)",
+                pair.tip_clearance
+            ),
+        );
+    }
+    let total = pair.contact_ratio + pair.overlap_ratio;
+    if !(total >= 1.0) {
+        return refuse(
+            "teeth",
+            format!(
+                "this pair would mesh with a contact ratio of {total:.2}, under 1: use more teeth or less profile shift"
+            ),
+        );
+    }
+    Ok(pair)
+}
+
+/// What the user asks of a partner gear; the rest comes from the picked gear.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartnerRequest {
+    /// None: the picked gear's type.
+    pub gear_type: Option<GearType>,
+    pub teeth: u32,
+    /// None: the picked gear's face width.
+    pub face_width: Option<f64>,
+    pub centre: Centre,
+    pub bore_oversize: f64,
+    /// Used for a spur partner only.
+    pub tooth_chamfer: f64,
+    pub root_fillet: bool,
+}
+
+/// The specification of a gear that meshes externally with `picked` on a parallel axis.
+pub fn mesh_partner(picked: &GearSpec, req: &PartnerRequest) -> Result<GearSpec, SpecError> {
+    let gear_type = req.gear_type.clone().unwrap_or_else(|| picked.gear_type.clone());
+    if gear_type != picked.gear_type {
+        return type_refusal(&picked.gear_type);
+    }
+    let face_width = req.face_width.unwrap_or(picked.face_width);
+    if gear_type == GearType::DoubleHelical && face_width != picked.face_width {
+        return face_width_refusal();
+    }
+    let hand = match (&gear_type, &picked.hand) {
+        (GearType::Spur, _) => Hand::Right,
+        (_, Hand::Right) => Hand::Left,
+        (_, Hand::Left) => Hand::Right,
+    };
+    let tooth_chamfer = if gear_type == GearType::Spur { req.tooth_chamfer } else { 0.0 };
+    let mut partner = GearSpec {
+        gear_type,
+        teeth: req.teeth,
+        face_width,
+        hand,
+        centre: req.centre.clone(),
+        ..picked.clone()
+    };
+    partner.print.bore_oversize = req.bore_oversize;
+    partner.print.tooth_chamfer = tooth_chamfer;
+    partner.print.root_fillet = req.root_fillet;
+    partner.shift = frozen_auto_shift(&partner);
+    partner.validate()?;
+    check_external(picked, &partner)?;
+    Ok(partner)
+}
+
+/// The shift the Auto rule gives `spec`, frozen: `Manual(x)` when x > 0, else `None`.
+pub fn frozen_auto_shift(spec: &GearSpec) -> ShiftMode {
+    let x = cyl_dims(&GearSpec { shift: ShiftMode::Auto, ..spec.clone() }).x;
+    if x > 0.0 {
+        ShiftMode::Manual(x)
+    } else {
+        ShiftMode::None
+    }
+}
+
+/// The partner's tooth count for `ratio` = partner teeth / picked teeth, accepted within 0.01 tooth
+/// of a whole number.
+pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> {
+    if !(ratio.is_finite() && ratio > 0.0) {
+        return refuse("ratio", "ratio must be a number above 0");
+    }
+    let z1 = picked_teeth as f64;
+    let n = ratio * z1;
+    let whole = n.round();
+    if (n - whole).abs() > 0.01 {
+        let (floor, ceil) = (n.floor(), n.ceil());
+        return refuse(
+            "ratio",
+            format!(
+                "a ratio of {ratio} gives {n:.1} teeth; the nearest ratios with whole teeth are {} ({floor} teeth) and {} ({ceil} teeth)",
+                format_ratio(floor / z1),
+                format_ratio(ceil / z1)
+            ),
+        );
+    }
+    if !(4.0..=400.0).contains(&whole) {
+        return refuse("ratio", format!("a ratio of {ratio} gives {whole} teeth; the partner needs 4 to 400"));
+    }
+    Ok(whole as u32)
+}
+
+/// `r` with at most 4 decimals, trailing zeros removed.
+pub fn format_ratio(r: f64) -> String {
+    let s = format!("{r:.4}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dims::inv;
+    use crate::spec::{Centre, GearSpec, GearType, Hand, ShiftMode};
+
+    fn close_to(a: f64, b: f64, tol: f64) {
+        assert!((a - b).abs() < tol, "{a} != {b} (tolerance {tol})");
+    }
+
+    fn close(a: f64, b: f64) {
+        close_to(a, b, 1e-6);
+    }
+
+    fn spur(teeth: u32, shift: ShiftMode) -> GearSpec {
+        let mut s = GearSpec { teeth, shift, ..GearSpec::default() };
+        s.print.root_fillet = false;
+        s
+    }
+
+    fn helical(teeth: u32, hand: Hand, shift: ShiftMode) -> GearSpec {
+        GearSpec { gear_type: GearType::Helical, helix_angle_deg: 20.0, hand, ..spur(teeth, shift) }
+    }
+
+    fn request(teeth: u32, centre: Centre) -> PartnerRequest {
+        PartnerRequest {
+            gear_type: None,
+            teeth,
+            face_width: None,
+            centre,
+            bore_oversize: 0.2,
+            tooth_chamfer: 0.0,
+            root_fillet: false,
+        }
+    }
+
+    #[test]
+    fn inv_inverse_round_trips() {
+        for deg in (5..=60).step_by(5) {
+            let alpha = (deg as f64).to_radians();
+            let back = inv_inverse(inv(alpha));
+            assert!((back - alpha).abs() < 1e-12, "{deg} deg: {back} != {alpha}");
+        }
+        assert_eq!(inv_inverse(0.0), 0.0);
+    }
+
+    #[test]
+    fn standard_pair_keeps_the_standard_centre_distance() {
+        let p = parallel_geometry(&spur(20, ShiftMode::None), &spur(40, ShiftMode::None));
+        close(p.centre_distance, 60.0);
+        close(p.standard_centre_distance, 60.0);
+        close(p.working_pressure_angle.to_degrees(), 20.0);
+        close_to(p.contact_ratio, 1.6352, 1e-4);
+        close(p.overlap_ratio, 0.0);
+        close(p.tip_clearance, 0.5);
+        close(p.ratio, 2.0);
+    }
+
+    #[test]
+    fn shifted_pairs_use_the_working_centre_distance() {
+        // (picked, partner, a_w, alpha_wt in degrees, contact ratio, tip clearance)
+        let cases = [
+            (spur(10, ShiftMode::Auto), spur(20, ShiftMode::Auto), 30.762747, 23.595607, 1.3310, 0.432524),
+            (spur(10, ShiftMode::Auto), spur(10, ShiftMode::Auto), 21.369035, 28.419098, 1.2366, 0.208591),
+            (spur(20, ShiftMode::Manual(0.5)), spur(20, ShiftMode::None), 40.925057, 23.299171, 1.4410, 0.425057),
+            (
+                helical(12, Hand::Right, ShiftMode::Auto),
+                helical(30, Hand::Left, ShiftMode::Auto),
+                45.021806,
+                22.220400,
+                1.3687,
+                0.492239,
+            ),
+            (
+                helical(20, Hand::Right, ShiftMode::None),
+                helical(30, Hand::Left, ShiftMode::None),
+                53.208889,
+                21.172832,
+                1.4796,
+                0.5,
+            ),
+        ];
+        for (picked, partner, a_w, alpha_wt, eps, clearance) in cases {
+            let p = parallel_geometry(&picked, &partner);
+            close(p.centre_distance, a_w);
+            close(p.working_pressure_angle.to_degrees(), alpha_wt);
+            close_to(p.contact_ratio, eps, 1e-4);
+            close(p.tip_clearance, clearance);
+        }
+        let p = parallel_geometry(
+            &helical(12, Hand::Right, ShiftMode::Auto),
+            &helical(30, Hand::Left, ShiftMode::Auto),
+        );
+        close(p.standard_centre_distance, 44.695466);
+        let p = parallel_geometry(
+            &helical(20, Hand::Right, ShiftMode::None),
+            &helical(30, Hand::Left, ShiftMode::None),
+        );
+        // 10 sin 20 / (2 pi)
+        close(p.overlap_ratio, 0.544342);
+        close(p.ratio, 1.5);
+    }
+
+    #[test]
+    fn check_external_refusals() {
+        let spur20 = spur(20, ShiftMode::None);
+        let e = check_external(&spur20, &helical(30, Hand::Left, ShiftMode::None)).unwrap_err();
+        assert_eq!(e.field, "type");
+        assert!(e.reason.contains("spur"), "{}", e.reason);
+        assert_eq!(e.reason, "a spur gear meshes on a parallel axis only with another spur gear");
+
+        let e = check_external(&helical(20, Hand::Right, ShiftMode::None), &helical(30, Hand::Right, ShiftMode::None))
+            .unwrap_err();
+        assert_eq!(e.field, "hand");
+
+        // a_w 43.217159, tips at 24, roots at 19.5
+        let x1 = spur(20, ShiftMode::Manual(1.0));
+        close(parallel_geometry(&x1, &x1).centre_distance, 43.217159);
+        let e = check_external(&x1, &x1).unwrap_err();
+        assert_eq!(e.field, "teeth");
+        assert!(e.reason.contains("tip clearance -0.283"), "{}", e.reason);
+
+        let short = GearSpec { addendum: 0.4, dedendum: 0.6, ..spur(20, ShiftMode::None) };
+        let e = check_external(&short, &short).unwrap_err();
+        assert_eq!(e.field, "teeth");
+        assert!(e.reason.contains("contact ratio"), "{}", e.reason);
+
+        assert!(check_external(&spur20, &spur(40, ShiftMode::None)).is_ok());
+    }
+
+    #[test]
+    fn check_external_refuses_what_must_match() {
+        let picked = helical(20, Hand::Right, ShiftMode::None);
+        let partner = helical(30, Hand::Left, ShiftMode::None);
+        let field = |p: GearSpec| check_external(&picked, &p).unwrap_err().field;
+        assert_eq!(field(GearSpec { module: 2.5, ..partner.clone() }), "module");
+        assert_eq!(field(GearSpec { pressure_angle_deg: 25.0, ..partner.clone() }), "pressure_angle");
+        assert_eq!(field(GearSpec { helix_angle_deg: 25.0, ..partner.clone() }), "helix_angle");
+        let dh = |s: &GearSpec, width: f64, groove: f64| GearSpec {
+            gear_type: GearType::DoubleHelical,
+            face_width: width,
+            groove_width: groove,
+            ..s.clone()
+        };
+        let e = check_external(&dh(&picked, 10.0, 3.0), &dh(&partner, 10.0, 2.0)).unwrap_err();
+        assert_eq!(e.field, "face_width");
+        assert_eq!(e.reason, "a double helical partner has the picked gear's face width and groove");
+        assert_eq!(check_external(&dh(&picked, 10.0, 3.0), &dh(&partner, 12.0, 3.0)).unwrap_err().field, "face_width");
+        assert!(check_external(&dh(&picked, 10.0, 3.0), &dh(&partner, 10.0, 3.0)).is_ok());
+    }
+
+    #[test]
+    fn mesh_partner_derives_what_must_match() {
+        let picked = GearSpec {
+            module: 1.5,
+            pressure_angle_deg: 25.0,
+            addendum: 0.9,
+            dedendum: 1.2,
+            face_width: 8.0,
+            ..helical(20, Hand::Right, ShiftMode::None)
+        };
+        let mut picked = picked;
+        picked.print.backlash = 0.2;
+        let partner = mesh_partner(&picked, &request(30, picked.centre.clone())).unwrap();
+        assert_eq!(partner.gear_type, GearType::Helical);
+        assert_eq!(partner.teeth, 30);
+        assert_eq!(partner.module, 1.5);
+        assert_eq!(partner.pressure_angle_deg, 25.0);
+        assert_eq!(partner.helix_angle_deg, 20.0);
+        assert_eq!(partner.hand, Hand::Left);
+        assert_eq!(partner.addendum, 0.9);
+        assert_eq!(partner.dedendum, 1.2);
+        assert_eq!(partner.print.backlash, 0.2);
+        assert_eq!(partner.face_width, 8.0);
+        assert_eq!(partner.shift, ShiftMode::None);
+
+        let picked = spur(20, ShiftMode::None);
+        let partner = mesh_partner(&picked, &request(10, picked.centre.clone())).unwrap();
+        assert_eq!(partner.hand, Hand::Right);
+        match partner.shift {
+            ShiftMode::Manual(x) => close(x, 0.415111),
+            other => panic!("expected a manual shift, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn mesh_partner_takes_the_request_print_settings() {
+        let picked = spur(20, ShiftMode::None);
+        let req = PartnerRequest { tooth_chamfer: 0.3, bore_oversize: 0.4, root_fillet: true, ..request(40, picked.centre.clone()) };
+        let partner = mesh_partner(&picked, &req).unwrap();
+        assert_eq!(partner.print.tooth_chamfer, 0.3);
+        assert_eq!(partner.print.bore_oversize, 0.4);
+        assert!(partner.print.root_fillet);
+        let picked = helical(20, Hand::Left, ShiftMode::None);
+        let partner = mesh_partner(&picked, &PartnerRequest { tooth_chamfer: 0.3, ..request(30, picked.centre.clone()) }).unwrap();
+        assert_eq!(partner.print.tooth_chamfer, 0.0);
+        assert_eq!(partner.hand, Hand::Right);
+    }
+
+    #[test]
+    fn mesh_partner_of_double_helical_keeps_width_and_groove() {
+        let picked = GearSpec {
+            gear_type: GearType::DoubleHelical,
+            groove_width: 3.0,
+            face_width: 10.0,
+            ..helical(20, Hand::Right, ShiftMode::None)
+        };
+        let partner = mesh_partner(&picked, &request(30, picked.centre.clone())).unwrap();
+        assert_eq!(partner.gear_type, GearType::DoubleHelical);
+        assert_eq!(partner.groove_width, 3.0);
+        assert_eq!(partner.face_width, 10.0);
+        let e = mesh_partner(&picked, &PartnerRequest { face_width: Some(12.0), ..request(30, picked.centre.clone()) })
+            .unwrap_err();
+        assert_eq!(e.field, "face_width");
+    }
+
+    #[test]
+    fn mesh_partner_refuses_another_family() {
+        let picked = spur(20, ShiftMode::None);
+        let req = PartnerRequest { gear_type: Some(GearType::Helical), ..request(30, picked.centre.clone()) };
+        assert_eq!(mesh_partner(&picked, &req).unwrap_err().field, "type");
+    }
+
+    #[test]
+    fn frozen_auto_shift_is_manual_only_when_positive() {
+        assert_eq!(frozen_auto_shift(&spur(20, ShiftMode::Auto)), ShiftMode::None);
+        assert_eq!(frozen_auto_shift(&spur(30, ShiftMode::Manual(0.5))), ShiftMode::None);
+        match frozen_auto_shift(&spur(10, ShiftMode::None)) {
+            ShiftMode::Manual(x) => close(x, 0.415111),
+            other => panic!("expected a manual shift, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn teeth_for_ratio_rounds_only_near_whole() {
+        assert_eq!(teeth_for_ratio(20, 1.5), Ok(30));
+        assert_eq!(teeth_for_ratio(20, 1.5004), Ok(30));
+        assert_eq!(teeth_for_ratio(15, 1.3333), Ok(20));
+        let e = teeth_for_ratio(20, 1.53).unwrap_err();
+        assert_eq!(e.field, "ratio");
+        assert_eq!(
+            e.reason,
+            "a ratio of 1.53 gives 30.6 teeth; the nearest ratios with whole teeth are 1.5 (30 teeth) and 1.55 (31 teeth)"
+        );
+        let e = teeth_for_ratio(20, 0.1).unwrap_err();
+        assert_eq!(e.field, "ratio");
+        assert!(e.reason.contains("2 teeth"), "{}", e.reason);
+        let e = teeth_for_ratio(20, 25.0).unwrap_err();
+        assert_eq!(e.field, "ratio");
+        assert!(e.reason.contains("500 teeth"), "{}", e.reason);
+        assert_eq!(teeth_for_ratio(20, -1.0).unwrap_err().field, "ratio");
+        assert_eq!(teeth_for_ratio(20, f64::NAN).unwrap_err().field, "ratio");
+        assert_eq!(teeth_for_ratio(20, 0.0).unwrap_err().field, "ratio");
+    }
+
+    #[test]
+    fn format_ratio_keeps_at_most_four_decimals() {
+        assert_eq!(format_ratio(1.5), "1.5");
+        assert_eq!(format_ratio(1.55), "1.55");
+        assert_eq!(format_ratio(2.0), "2");
+        assert_eq!(format_ratio(4.0 / 3.0), "1.3333");
+    }
+}
