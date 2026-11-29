@@ -19,3 +19,8 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `same-named-spur.sc` | `same-named-spur.json`: `component.create` of an empty user component also named `Spur m2 z20` (not activated) | `one-spur.sc` |
 | `turned-d-spur.sc` | `turned-d-spur.json`: a spur with an 8 mm D bore (flat 1.5), backlash 0, no fillet, its joint driven to 30 degrees | an empty design |
 | `turned-double-helical.sc` | `turned-double-helical.json`: a 9-tooth double helical gear (groove 3) with an 8 mm D bore (flat 1.5), backlash 0, no fillet, its joint driven to 30 degrees | an empty design |
+| `spur-base.sc` | `spur-base.json`: `create` of a default spur with `bore_type: "none"`, `root_fillet: false` (g1, `Spur m2 z20`) | an empty design |
+| `helical-base.sc` | `helical-base.json`: the same as a helical gear (right hand, 20 degrees) | an empty design |
+| `herringbone-base.sc` | `herringbone-base.json`: the same as a herringbone gear (kept: one body) | an empty design |
+| `double-helical-base.sc` | `double-helical-base.json`: the same as a double helical gear (groove 3) | an empty design |
+| `spur-pair.sc` | `spur-pair.json`: `mate` of g1 with a 40-tooth partner (g2, `Spur m2 z40 (g2)`, at 60 mm), `bore_type: "none"`, `root_fillet: false` | `spur-base.sc` |

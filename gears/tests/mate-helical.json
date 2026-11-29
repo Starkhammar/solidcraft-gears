@@ -1,0 +1,50 @@
+{
+  "description": "helical-base.sc (g1: default right-hand helical, no bore, no fillet). A 30-tooth partner takes the opposite hand and meshes at 53.208889 (transverse module 2/cos 20). Scripts send the controlling fields (relation, size_by): SolidCraft drops a field whose controller is absent.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "bore_type": "none",
+    "root_fillet": false,
+    "teeth": 30
+  },
+  "design": "helical-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "centre_distance": 53.208889,
+        "partner": {
+          "hand": "left",
+          "teeth": 30
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 45493.603
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            53.208889,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "description": "spur-base.sc: size_by ratio 1.5 gives a 30-tooth partner at 50 mm. Scripts send the controlling fields (relation, size_by): SolidCraft drops a field whose controller is absent.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "ratio",
+    "bore_type": "none",
+    "root_fillet": false,
+    "ratio": 1.5
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "centre_distance": 50,
+        "partner": {
+          "teeth": 30
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 40041.645
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            50,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

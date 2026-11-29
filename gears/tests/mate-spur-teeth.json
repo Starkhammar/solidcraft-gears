@@ -1,0 +1,55 @@
+{
+  "description": "spur-base.sc (g1: default spur, no bore, no fillet). A 40-tooth partner meshes at the working centre distance 60 on +x (angle 0), its own component and joint, linked to g1. Volumes: face width x outline area (backlash 0.1, no fillet); a partner's centre of mass is its axis at mid-face. Scripts send the controlling fields (relation, size_by): SolidCraft drops a field whose controller is absent.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "bore_type": "none",
+    "root_fillet": false,
+    "teeth": 40
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Spur m2 z40 (g2)",
+        "joint": "g2 Axis",
+        "relation": "meshes",
+        "centre_distance": 60,
+        "ratio": 2,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "gear"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 61955.046
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            60,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

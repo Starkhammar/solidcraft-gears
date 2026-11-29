@@ -1,0 +1,22 @@
+{
+  "description": "spur-base.sc: a helical partner for a spur gear is refused before anything is built.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "bore_type": "none",
+    "root_fillet": false,
+    "type": "helical"
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "only with another spur gear"
+  }
+}

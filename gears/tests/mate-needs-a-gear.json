@@ -1,5 +1,5 @@
 {
-  "description": "mate takes its gear from a pick or gear_id. Until the command is built (Task 8) this is the one reply a mate has without one.",
+  "description": "mate takes its gear from a pick or gear_id; without either it is refused before anything runs.",
   "entry": "mate",
   "params": {},
   "expect": {"error": "invalid_input", "message": "pick the gear to mate with"}

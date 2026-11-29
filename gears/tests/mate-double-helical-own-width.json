@@ -1,0 +1,24 @@
+{
+  "description": "double-helical-base.sc: a double helical partner keeps the picked gear's face width and groove, so its own face width is refused.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "bore_type": "none",
+    "root_fillet": false,
+    "teeth": 30,
+    "own_face_width": true,
+    "face_width": 12
+  },
+  "design": "double-helical-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "face width and groove"
+  }
+}

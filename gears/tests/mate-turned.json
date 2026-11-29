@@ -1,0 +1,51 @@
+{
+  "description": "turned-d-spur.sc (g1: spur with an 8 mm D bore, flat 1.5, backlash 0, no fillet, its joint driven to 30 degrees). A 20-tooth partner with the same bore takes g1's backlash 0; the D bore puts each centre of mass 0.018001 mm off its axis towards the gear's local +x, so the partner's (40.017388, 0.004659) shows it is turned by the phase 180 + 9 - 30 = 159 = 15 degrees (mod 18) that reads g1's 30 degrees; without the picked rotation it would be 9 degrees, y 0.002816. Scripts send the controlling fields (relation, size_by): SolidCraft drops a field whose controller is absent.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "bore_type": "same",
+    "root_fillet": false,
+    "teeth": 20
+  },
+  "design": "turned-d-spur.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "centre_distance": 40
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 23598.543
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear",
+          "center_of_mass": [
+            0.015589,
+            0.0090005,
+            5
+          ]
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            40.017388,
+            0.004659,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

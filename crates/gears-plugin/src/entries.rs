@@ -7,7 +7,6 @@ use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
 use crate::frame::Frame;
 use crate::host::{Host, HostError};
-use crate::mate_params::parse_mate;
 use crate::params::{parse_create, read_target, to_params, Placement, Target};
 use crate::store::{read_joints, GearRecord, Store};
 use gear_math::dims::{cyl_dims, CylDims};
@@ -50,7 +49,7 @@ pub fn execute(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value
         "create" => create(host, params),
         "edit" => edit(host, params),
         "list" => list(host),
-        "mate" => mate(params),
+        "mate" => crate::mate::mate(host, params),
         other => Err(EntryError::Invalid(SpecError { field: "entry", reason: format!("unknown entry {other}") })),
     }
 }
@@ -111,24 +110,30 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         "component": record.component,
         "body": record.body,
         "joint": record.joint,
-        "dims": {
-            "pitch_diameter": 2.0 * dims.pitch_r,
-            "tip_diameter": 2.0 * dims.tip_r,
-            "root_diameter": 2.0 * dims.root_r,
-            "base_diameter": 2.0 * dims.base_r,
-            "profile_shift": dims.x,
-        },
-        "warnings": warnings(spec, &dims)
-            .into_iter()
-            .map(|w| json!({"code": w.code, "message": w.message}))
-            .chain(notes)
-            .collect::<Vec<_>>(),
+        "dims": dims_reply(&dims),
+        "warnings": warnings_reply(spec, &dims, notes),
     });
     store.gears.insert(id, record);
     store.save(host)?;
     // Also in a preview: the first preview drawn applies the run's last view command.
     host.run("view.fit", json!({}))?;
     Ok(reply)
+}
+
+/// A gear's diameters and profile shift, as a reply gives them.
+pub(crate) fn dims_reply(dims: &CylDims) -> Value {
+    json!({
+        "pitch_diameter": 2.0 * dims.pitch_r,
+        "tip_diameter": 2.0 * dims.tip_r,
+        "root_diameter": 2.0 * dims.root_r,
+        "base_diameter": 2.0 * dims.base_r,
+        "profile_shift": dims.x,
+    })
+}
+
+/// The warnings `spec` raises, followed by `notes`, as a reply gives them.
+pub(crate) fn warnings_reply(spec: &GearSpec, dims: &CylDims, notes: Vec<Value>) -> Vec<Value> {
+    warnings(spec, dims).into_iter().map(|w| json!({"code": w.code, "message": w.message})).chain(notes).collect()
 }
 
 const PLACEMENT_IGNORED: &str =
@@ -180,11 +185,11 @@ fn rebuild(
     })
 }
 
-fn unreadable_gear(field: &'static str, id: &str) -> EntryError {
+pub(crate) fn unreadable_gear(field: &'static str, id: &str) -> EntryError {
     EntryError::Invalid(SpecError { field, reason: format!("the saved data of gear {id} cannot be read") })
 }
 
-fn unknown_gear_id(id: &str) -> EntryError {
+pub(crate) fn unknown_gear_id(id: &str) -> EntryError {
     EntryError::Invalid(SpecError { field: "gear_id", reason: format!("there is no gear {id} in this design") })
 }
 
@@ -254,15 +259,9 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     Ok(json!({"gear": id}))
 }
 
-/// Mate Gear: its parameters are read; the command itself is built in a later task.
-fn mate(params: &Value) -> Result<Value, EntryError> {
-    parse_mate(params).map_err(EntryError::Invalid)?;
-    Err(EntryError::Invalid(SpecError { field: "relation", reason: "not built yet".into() }))
-}
-
 /// [`component_name`], or, when the design already has a component of that name (the user's),
 /// `<name> (<id>)`, also for g1: so the new component's placement is `<name>:1` (V5).
-fn unique_component_name(store: &Store, spec: &GearSpec, id: &str) -> String {
+pub(crate) fn unique_component_name(store: &Store, spec: &GearSpec, id: &str) -> String {
     let name = component_name(spec, id);
     if store.component_names.contains(&name) {
         format!("{name} ({id})")

@@ -216,9 +216,54 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
 - `joint.gear` keeps `b` where it is and records the difference as the link's `offset` (V1).
 - `Store::check_links` (run by `create`, `edit` and `list` after `reconcile`, from `joint.list
   {}`) keeps a `gear` or `crossed` link while a `gear` coupling joins the two gears' joints, and a
-  `shaft` link while gear `b`'s own joint (its `lock`) exists; `list` reports the others as
+  `shaft` link while gear `b`'s own joint (its `lock`) exists (without a `lock` it is lost); `list` reports the others as
   `lost_links`, `create` and `edit` save without them.
 
+- **Tooth 0 and the joint's sign, on real bodies** (2026-11-29, `run --results` of
+  `plugin.run` of `create {type: "helical", teeth: 8, face_width: 4, bore_type: "none",
+  root_fillet: false}` (right hand; tip radius 11.402823), then two thin boxes as new bodies,
+  `solid.box {length: 12, width: 6, height: 0.01, corner: [0, -3, z]}` at z 0.001 (`Low`) and
+  3.989 (`High`), and `inspect.interference {bodies: ["g1 Gear", "Low", "High"]}` after each
+  `joint.drive` of `g1 Axis`). The box is symmetric about +x, so the overlap's centre lies on
+  y = 0 exactly when a tooth or a gap is centred on +x, and its bbox reaches the tip radius only
+  when a tooth is there:
+
+  | `g1 Axis` | `Low` (lower face): centre y, bbox max x | `High` (upper face): centre y, bbox max x |
+  |---|---|---|
+  | 0 | 0.0006, 11.4028 (tooth centred on +x) | +0.3174, 11.2761 (the tooth turned counter-clockwise) |
+  | 10 | +0.3184, 11.2691 | +0.0991, 10.4744 |
+  | -10 | -0.3183, 11.2700 | -0.0084, 11.4028 (the upper tooth is at +9.8 deg, the twist) |
+  | 22.5 (half a pitch) | -0.0005, 10.0344 (a gap centred on +x) | -0.3018, 11.1745 |
+
+  So a fresh gear has tooth 0 centred on its frame's +x at the lower face (z = 0), a positive
+  revolute joint value turns it counter-clockwise seen from +axis, and a right-hand helix turns
+  the section counter-clockwise going up (`CylDims::twist_rad`). The 0.0006 at 0 deg is the
+  twist over the box's 0.001-0.011 mm. `external_phase` and `mid_twist` rest on these.
+- **`mate` on real bodies** (`gears/tests/mesh/*.json`, `just mesh-check`): `plugin.run` of
+  `create`, `mate`, then `motion.study {name: "pitch", steps: 18, keys: [{joint: "g1 Axis",
+  points: [[0, start], [18, start + 360/z1]]}]}` and `motion.interference {study: "pitch",
+  budget_s: 600}`. Every pair `mate` made was `clear: true`, 19 samples:
+
+  | Script | Pair | Centre distance | Phase (deg) | `motion.interference` ms |
+  |---|---|---|---|---|
+  | `spur` | spur z20 (dialog defaults) + z31 at 25 deg | 51 | 6.290323 | 854 |
+  | `helical` | helical R z17 Auto, driven to 11 deg, + L z29 at 140 deg, own width 6 | 48.952178 | 3.234737 | |
+  | `herringbone` | z20 + z25, both `preview: true` (two bodies each) | 47.888000 | 14.4 | 620 |
+  | `double-helical` | z20 + z25, both `preview: true` | 47.888000 | 14.4 | 455 |
+
+  The check tells a wrong phase apart: the `spur` pair with g2 turned half its pitch (`joint.delete
+  {link: 0}`, `joint.drive` of `g2 Axis` to 180/31, `joint.gear` again) collides at every sample,
+  183.95 mm³, depth 1.88 mm.
+- **A scripted `mate` must send the controlling fields.** `plugin.run` of `mate {gear_id: "g1",
+  teeth: 31, angle: 25}` built a 20-tooth partner at angle 0: `teeth` is shown only when
+  `size_by` is `teeth` (or `relation` is `same_shaft`) and `angle` only when `relation` is
+  `meshes` or `crossed`, and SolidCraft drops a field whose controller is absent from the params,
+  even though the controller's default would show it. With `relation: "meshes", size_by: "teeth"`
+  added, both apply. Mate cases and scripts send both.
+- `run --results --json-out FILE` writes a plain JSON array of the steps' results; with
+  `--timings` too it writes `{"results": [...], "timings": [...], "total_ms"}`. A
+  `motion.interference` that finds a collision does not fail the run (exit 0, `clear: false`), so
+  `just mesh-check` reads `clear` from the file (either shape).
 - A design with plugin data cannot be saved as `.json` ("this design holds plugin files that a
   .json design can't carry: save it as a .sc design"), so a plugin case's `design` holding gears
   data is a `.sc` file (`gears/tests/one-spur.sc`, made by `gears/tests/make/one-spur.json`;

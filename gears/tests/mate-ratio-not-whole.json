@@ -1,0 +1,22 @@
+{
+  "description": "spur-base.sc: a ratio of 1.53 gives 30.6 teeth; the refusal names the neighbouring whole-tooth ratios 1.5 (30 teeth) and 1.55 (31 teeth).",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "ratio",
+    "bore_type": "none",
+    "root_fillet": false,
+    "ratio": 1.53
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "1.55 (31 teeth)"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "description": "spur-base.sc: a body Gears did not make cannot be mated (the pick is checked against the gears data).",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "Body1"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "spur-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "Body1 was not made by Gears"
+  }
+}
