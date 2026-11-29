@@ -16,7 +16,7 @@
       "component.create", "component.activate", "component.activate.parent", "component.rename", "occurrence.ground", "occurrence.move",
       "joint.as_built", "joint.gear", "joint.rack_pinion", "joint.list",
       "timeline.delete", "component.list",
-      "storage.get", "storage.set", "view.fit"
+      "storage.get", "storage.set", "view.fit", "view.apply", "view.home"
     ],
     "entries": [{
       "name": "create",
@@ -122,9 +122,8 @@
     }, {
       "name": "manual",
       "effect": "edit",
-      "input_schema": {"type": "object", "x-solidcraft-icon": "icons/gear.svg", "additionalProperties": true, "properties": {
-        "topic": {"type": "string", "title": "Topic", "default": "pressure_angle", "oneOf": [{"const": "pressure_angle", "title": "Pressure angle"}]},
-        "style": {"type": "string", "title": "Style", "default": "sketch", "oneOf": [{"const": "sketch", "title": "Lines and text"}, {"const": "solid", "title": "Lines, text and plates"}]}
+      "input_schema": {"type": "object", "x-solidcraft-icon": "icons/gear.svg", "properties": {
+        "topic": {"type": "string", "title": "Topic", "default": "start_here", "description": "The page to show in the 3D view while this dialog is open; Cancel closes it.", "oneOf": [{"const": "start_here", "title": "Start here", "description": "Start"}, {"const": "pressure_angle", "title": "Pressure angle", "description": "Teeth"}]}
       }}
     }],
     "limits": {"fuel": 20000000000, "memory_mib": 64, "deadline_ms": 5000, "host_calls": 256}

@@ -27,6 +27,11 @@ plugin reads, or that a test asserts, are listed; replies hold more.
   so a closed outline needs bit-equal junctions.
 - Explicit plane: sketch x runs along `x_dir`, y along `y_dir`, the normal (positive extrude
   direction) is `x_dir × y_dir`.
+- `sketch.text` (0.52.0, `run --timings`, the manual's pages): its cost grows with the text the
+  sketch already holds. A four-line explanation (about 340 characters, height 5) as one text took
+  1.4 s alone in a sketch and 2.0 to 2.5 s after nine short labels; after it, a 24-character line
+  took 0.7 s and short labels 0.4 to 0.7 s each. The same four lines, each in a sketch of its own,
+  took 0.14 to 0.30 s a line. So the manual puts each line of its explanation in its own sketch.
 
 ## Feature commands
 

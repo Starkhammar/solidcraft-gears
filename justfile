@@ -12,6 +12,7 @@ test: build
     solidcraft-cli plugin test gears --require-cases
     just stage1-check
     just ring-hand-check
+    just manual-check
 
 # A record saved by Gears 0.1.0 (no occurrence_id) gets its placement's id at its first rebuild:
 # gears/tests/stage1/rebuild-backfills-id.json rebuilds g1 of the stage 1 fixture stage1-spur.sc
@@ -60,6 +61,69 @@ ring-hand-check: build
 zip: build
     rm -f gears.zip
     cd gears && zip -r ../gears.zip plugin.json gears.wasm icons
+
+# Scripts that run the manual entry as a preview, target/manual/<topic>.json, for the topics given
+# or for every topic of the manifest's manual entry. A plugin case cannot run a preview
+# (commands.md), so the pages are drawn and checked through these.
+manual-scripts *topics:
+    #!/bin/sh
+    set -e
+    gears="$PWD/gears"
+    approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
+    topics="{{topics}}"
+    if [ -z "$topics" ]; then
+        topics=$(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const' gears/plugin.json)
+    fi
+    mkdir -p target/manual
+    for t in $topics; do
+        jq -n --arg path "$gears" --arg approval "$approval" --arg topic "$t" \
+            '{commands: [{command: "plugin.run", params: {path: $path, approval: $approval, entry: "manual", preview: true, params: {topic: $topic}}}]}' \
+            > "target/manual/$t.json"
+    done
+
+# Draw the manual's pages headless, target/manual/<topic>.png, seen as the entry's own view
+# command leaves the camera: the camera of its reply, or the iso view when it asks for Home.
+manual-pages *topics: build
+    #!/bin/sh
+    set -e
+    just manual-scripts {{topics}}
+    topics="{{topics}}"
+    if [ -z "$topics" ]; then
+        topics=$(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const' gears/plugin.json)
+    fi
+    first=$(echo $topics | cut -d' ' -f1)
+    reply=$(solidcraft-cli run "target/manual/$first.json" --results --quiet)
+    cam=$(echo "$reply" | jq -c '.[0].view.camera // empty | {target, yaw, pitch, distance}')
+    for t in $topics; do
+        if [ -n "$cam" ]; then
+            solidcraft-cli snapshot "target/manual/$t.json" --out "target/manual/$t.png" --width 1600 --height 1000 --no-grid --no-axes --camera "$cam"
+        elif [ "$(echo "$reply" | jq -r '.[0].view.kind')" = home ]; then
+            solidcraft-cli snapshot "target/manual/$t.json" --out "target/manual/$t.png" --width 1600 --height 1000 --no-grid --no-axes --view iso
+        else
+            echo "manual-pages: the entry left no camera and did not ask for Home"; exit 1
+        fi
+        echo "target/manual/$t.png"
+    done
+
+# Run every topic's preview through the real plugin: it must draw (shown), stay under 200 host
+# calls (the manifest allows 256) and take under 3 s.
+manual-check: build
+    #!/bin/sh
+    set -e
+    just manual-scripts
+    failed=""
+    for t in $(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const' gears/plugin.json); do
+        solidcraft-cli run "target/manual/$t.json" --results --timings --json-out "target/manual/$t.out" --quiet
+        calls=$(jq '.results[0].result.host_calls' "target/manual/$t.out")
+        ms=$(jq '.total_ms | floor' "target/manual/$t.out")
+        if jq -e '.results[0].result.shown == true and .results[0].result.host_calls < 200 and .total_ms < 3000' "target/manual/$t.out" > /dev/null; then
+            echo "$t: $calls calls, $ms ms"
+        else
+            echo "$t: FAILED, $calls calls, $ms ms (target/manual/$t.out)"
+            failed="$failed $t"
+        fi
+    done
+    if [ -n "$failed" ]; then echo "manual check failed:$failed"; exit 1; fi
 
 # Remake the .sc designs the plugin cases start from (gears/tests/make/README.md). The stage 1
 # fixtures stage1-spur.sc and stage1-same-named.sc are designs of an old format, kept as they were

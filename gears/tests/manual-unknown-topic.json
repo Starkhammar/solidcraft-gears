@@ -1,0 +1,6 @@
+{
+  "description": "A topic that is not in the manual (an old or misspelt id) is refused by SolidCraft's choice check before the plugin runs (commands.md, Create dialog schema); the plugin itself refuses it naming topic.",
+  "entry": "manual",
+  "params": {"topic": "gear_ratio"},
+  "expect": {"error": "invalid_input"}
+}

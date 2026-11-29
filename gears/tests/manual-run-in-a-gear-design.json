@@ -1,0 +1,10 @@
+{
+  "description": "A kept run of the manual in a design with two mated gears: the gears stay as they are (2 bodies) and the reply says the manual adds nothing.",
+  "entry": "manual",
+  "design": "spur-pair.sc",
+  "params": {"topic": "pressure_angle"},
+  "expect": {
+    "reply": {"result": {"topic": "pressure_angle", "shown": false, "message": "The manual is shown while its dialog is open and adds nothing to your design."}},
+    "model": {"body_count": 2}
+  }
+}
