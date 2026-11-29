@@ -381,7 +381,7 @@ mod tests {
         let (j2, j1) = (host.joints[0].id, host.joints[1].id);
         // the ends are placement ids, as SolidCraft lists them (V8)
         assert_eq!(list["joints"][0], json!({"id": j2, "name": "g2 Axis", "type": "revolute", "a": 0, "b": 3}));
-        assert_eq!(list["links"], json!([{"a": j2, "b": j1, "coupling": {"type": "gear", "ra": 10, "rb": 20}}]));
+        assert_eq!(list["links"], json!([{"a": j2, "b": j1, "coupling": {"type": "gear", "ra": 10, "rb": 20}, "ratio": -0.5}]));
         // deleting a joint takes its links with it (commands.md)
         host.run("joint.delete", json!({"joint": "g2 Axis"})).unwrap();
         assert!(host.joints.len() == 1 && host.motion_links.is_empty());

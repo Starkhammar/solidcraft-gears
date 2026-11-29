@@ -81,6 +81,8 @@ pub struct FakeLink {
     pub a: u64,
     pub b: u64,
     pub coupling: Value,
+    /// b's turn per a's, as `joint.gear` replied.
+    pub ratio: f64,
 }
 
 /// A component of the fake design.
@@ -238,13 +240,15 @@ impl Host for FakeHost {
                     coupling["internal"] = json!(true);
                 }
                 let ratio = params["ra"].as_f64().unwrap_or(0.0) / params["rb"].as_f64().unwrap_or(1.0);
-                self.motion_links.push(FakeLink { a, b, coupling });
-                json!({"link": self.motion_links.len() - 1, "ratio": if internal { ratio } else { -ratio }})
+                let ratio = if internal { ratio } else { -ratio };
+                self.motion_links.push(FakeLink { a, b, coupling, ratio });
+                json!({"link": self.motion_links.len() - 1, "ratio": ratio})
             }
             "joint.list" => {
                 let joints: Vec<Value> =
                     self.joints.iter().map(|j| json!({"id": j.id, "name": j.name, "type": j.kind, "a": j.a, "b": j.b})).collect();
-                let links: Vec<Value> = self.motion_links.iter().map(|l| json!({"a": l.a, "b": l.b, "coupling": l.coupling})).collect();
+                let links: Vec<Value> =
+                    self.motion_links.iter().map(|l| json!({"a": l.a, "b": l.b, "coupling": l.coupling, "ratio": l.ratio})).collect();
                 json!({"joints": joints, "links": links})
             }
             "joint.delete" => {

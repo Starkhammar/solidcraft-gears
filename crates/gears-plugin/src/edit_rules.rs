@@ -5,7 +5,7 @@
 use crate::build::assembly::component_frame_from;
 use crate::frame::{dot, Frame};
 use crate::mate::{cylinders_overlap, hub_height};
-use crate::store::{kinds, Store};
+use crate::store::{kinds, Store, Untracked};
 use gear_math::dims::cyl_dims;
 use gear_math::mesh::check_external;
 use gear_math::spec::{GearSpec, GearType, ShiftMode, SpecError};
@@ -72,7 +72,8 @@ fn overlap(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// check_links, before any build command.
 ///
 /// Only the links in `store` count (those `check_links` kept), either way round. A gear that
-/// meshes (`gear` or `crossed` links) keeps its tooth shape ([`locked_change`]), and a meshing
+/// meshes (a link of any kind but `shaft`), or has a gear link on its axis joint that no stored
+/// link explains (`store.untracked`), keeps its tooth shape ([`locked_change`]), and a meshing
 /// herringbone or double helical gear its face width (its apex or rows stay matched to the
 /// mate's); a change of its tooth profile (root fillet, tooth chamfer) must still pass the pair
 /// check with each parallel mate. A face width change must leave at least 1 mm of axial overlap
@@ -93,15 +94,33 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
             field.replace('_', " ")
         )
     };
-    if !mates.is_empty() {
+    // A gear link SolidCraft holds on this gear's axis joint that no stored link explains (its
+    // mate was deleted by hand) is taken as a mesh mate.
+    let joint = &store.gears[id].joint;
+    let untracked = store.untracked.iter().find(|u| u.joints.contains(joint));
+    let untracked_keeps = |u: &Untracked, field: &str| {
+        let other = if u.joints[0] == *joint { 1 } else { 0 };
+        format!(
+            "gear {id}'s axis joint {joint} has a gear link to {} (gear {}) that Gears does not track, so its {} cannot change: \
+             delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear and mate again",
+            u.joints[other],
+            u.gears[other],
+            field.replace('_', " ")
+        )
+    };
+    let because = |field: &'static str| match (mates.is_empty(), untracked) {
+        (true, Some(u)) => untracked_keeps(u, field),
+        _ => keeps(field),
+    };
+    if !mates.is_empty() || untracked.is_some() {
         if let Some(field) = locked_change(old, new) {
             // The shift's value is shown only for a manual shift.
             let shown = if field == "profile_shift" && !matches!(new.shift, ShiftMode::Manual(_)) { "profile_shift_mode" } else { field };
-            return refuse(shown, keeps(field));
+            return refuse(shown, because(field));
         }
         let paired = matches!(old.gear_type, GearType::Herringbone | GearType::DoubleHelical);
         if paired && old.face_width != new.face_width {
-            return refuse("face_width", keeps("face_width"));
+            return refuse("face_width", because("face_width"));
         }
     }
     let Some(f) = frames.get(id) else { return Ok(Vec::new()) };
@@ -464,6 +483,29 @@ mod tests {
         assert!(e.reason.starts_with("gear g2 meshes with g1, so its teeth cannot change"), "{}", e.reason);
         assert!(built_nothing(&host));
         edit(&mut host, "g2", json!({"bore_type": "none"})).unwrap();
+    }
+
+    /// A gear with a gear link on its axis joint that no stored link explains (its mate was
+    /// deleted by hand) keeps its teeth, as if it had a mesh mate.
+    #[test]
+    fn an_untracked_link_locks_the_teeth() {
+        let mut host = crate::entries::tests::compound_train();
+        host.parts[1].bodies.clear();
+        let e = refused(edit(&mut host, "g3", json!({"module": 1.5, "teeth": 41})));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert_eq!(
+            e.reason,
+            "gear g3's axis joint g3 Axis has a gear link to g1 Axis (gear g1) that Gears does not track, so its teeth cannot \
+             change: delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear and mate again"
+        );
+        assert!(built_nothing(&host));
+        let e = refused(edit(&mut host, "g1", json!({"teeth": 21})));
+        assert!(e.reason.starts_with("gear g1's axis joint g1 Axis has a gear link to g3 Axis (gear g3)"), "{}", e.reason);
+        // what a mesh mate may change, it may
+        edit(&mut host, "g3", json!({"module": 1.5, "teeth": 40, "profile_shift_mode": "none", "bore_type": "none"})).unwrap();
+        // the link deleted: free
+        host.motion_links.clear();
+        edit(&mut host, "g3", json!({"module": 1.5, "teeth": 41})).unwrap();
     }
 
     #[test]

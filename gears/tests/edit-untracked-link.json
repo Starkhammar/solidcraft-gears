@@ -1,0 +1,10 @@
+{
+  "description": "train-deleted-shaft-gear.sc (see list-untracked-link): g3's axis joint still has SolidCraft's gear link to g1 Axis, which no stored link explains since g2 was deleted by hand. A change of g3's teeth is refused as if it had a mesh mate, naming the link and how to remove it; nothing is built.",
+  "entry": "create",
+  "params": {"gear_id": "g3", "module": 1.5, "teeth": 41, "bore_type": "none", "root_fillet": false},
+  "design": "train-deleted-shaft-gear.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "teeth: gear g3's axis joint g3 Axis has a gear link to g1 Axis (gear g1) that Gears does not track, so its teeth cannot change"
+  }
+}

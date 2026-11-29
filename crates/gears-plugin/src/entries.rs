@@ -208,7 +208,8 @@ pub(crate) fn unknown_gear_id(id: &str) -> EntryError {
 
 /// List Gears: every gear in the design with its parameters, after dropping the gears whose
 /// component or body is gone and the links SolidCraft no longer holds. A read entry: the dropped
-/// gears, lost links and current body names are reported, not saved.
+/// gears, lost links and current body names are reported, not saved, and SolidCraft's gear links
+/// that no stored link explains (`untracked_links`) are reported, never deleted.
 fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
     let mut store = Store::load(host)?;
     let dropped = store.reconcile(host)?.dropped;
@@ -235,7 +236,9 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
         .collect();
     let links: Vec<Value> = store.links.iter().map(|l| link_reply(&store, l)).collect();
     let unreadable: Vec<Value> = store.unreadable.iter().map(|(id, u)| json!({"gear": id, "reason": u.reason})).collect();
-    let mut reply = json!({"gears": gears, "links": links, "dropped": dropped, "unreadable": unreadable});
+    let untracked: Vec<Value> =
+        store.untracked.iter().map(|u| json!({"joints": u.joints, "gears": u.gears, "ratio": u.ratio})).collect();
+    let mut reply = json!({"gears": gears, "links": links, "dropped": dropped, "unreadable": unreadable, "untracked_links": untracked});
     if !store.unreadable_links.is_empty() {
         reply["unreadable_links"] = store.unreadable_links.iter().map(|u| json!({"link": u.raw, "reason": u.reason})).collect();
     }
@@ -332,7 +335,7 @@ fn component_name(spec: &GearSpec, id: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::frame::Axis;
     use crate::host::HostErrorKind;
@@ -503,6 +506,7 @@ mod tests {
         assert_eq!(item.remove("axis_now"), Some(json!([0.0, 0.0, 1.0])));
         assert_eq!(item.remove("origin_now"), Some(json!([50.0, 0.0, 0.0])));
         assert_eq!(item.remove("shaft_of"), Some(json!("g2")));
+        assert_eq!(reply.as_object_mut().unwrap().remove("untracked_links"), Some(json!([])));
         assert_eq!(
             reply,
             json!({
@@ -1188,6 +1192,54 @@ mod tests {
         // SolidCraft names a renamed component's placement <name>:1 (commands.md)
         assert_eq!(host.document["gears"]["g1"]["occurrence"], "Spur m2 z30:1");
         execute(&mut host, "create", &json!({"gear_id": "g1", "teeth": 30, "face_width": 12})).unwrap();
+    }
+
+    /// g1; g2 on its shaft (m1.5 z18); g3 meshing g2 (z40), linked by SolidCraft between g1 Axis
+    /// and g3 Axis (commands.md, compound trains).
+    pub(crate) fn compound_train() -> FakeHost {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        let stacked = json!({"gear_id": "g1", "relation": "same_shaft", "side": "above", "gap": 0, "type": "spur", "module": 1.5, "teeth": 18});
+        execute(&mut host, "mate", &stacked).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g2", "relation": "meshes", "size_by": "teeth", "teeth": 40})).unwrap();
+        host.calls.clear();
+        host
+    }
+
+    /// When a gear is deleted by hand its records go, but SolidCraft's gear links can stay and
+    /// keep driving: list reports those no stored link explains.
+    #[test]
+    fn list_reports_links_solidcraft_has_and_gears_does_not_track() {
+        let mut host = compound_train();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(reply["untracked_links"], json!([]));
+        // a native delete of g2's body (its component, lock and the g1-g3 link stay)
+        host.parts[1].bodies.clear();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!((&reply["dropped"], &reply["links"]), (&json!(["g2"]), &json!([])));
+        assert_eq!(reply["untracked_links"], json!([{"joints": ["g1 Axis", "g3 Axis"], "gears": ["g1", "g3"], "ratio": -0.45}]));
+        // the component deleted too, with its lock: the link still drives g3
+        host.parts.remove(1);
+        host.joints.retain(|j| j.name != "g2 Shaft");
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(reply["untracked_links"].as_array().unwrap().len(), 1);
+        // the base gear's body gone instead: its joint is still named for it
+        let mut host = compound_train();
+        host.parts[0].bodies.clear();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!((&reply["dropped"], &reply["untracked_links"]), (&json!(["g1"]), &json!([])));
+        // a link only to a joint no Gears gear owns is not reported, nor one to a later id
+        let mut host = compound_train();
+        host.run("component.create", json!({"name": "Mine", "parent": "root", "activate": false})).unwrap();
+        let at = json!({"point": [0.0, 90.0, 0.0], "z": [0.0, 0.0, 1.0]});
+        host.run("joint.as_built", json!({"type": "revolute", "a": 0, "b": "Mine:1", "at": at, "name": "My Axis"})).unwrap();
+        host.run("joint.as_built", json!({"type": "revolute", "a": 0, "b": "Mine:1", "at": at, "name": "g9 Axis"})).unwrap();
+        crate::build::assembly::link_gears(&mut host, "g3 Axis", "My Axis", 40, 10, false).unwrap();
+        crate::build::assembly::link_gears(&mut host, "g3 Axis", "g9 Axis", 40, 10, false).unwrap();
+        host.calls.clear();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(reply["untracked_links"], json!([]));
+        assert!(!commands(&host).contains(&"storage.set") && !commands(&host).contains(&"joint.delete"));
     }
 
     /// A gear whose `<id> Shaft` lock is gone turns on no shaft: `shaft_of` is its own id.

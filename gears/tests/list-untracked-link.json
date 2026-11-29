@@ -1,0 +1,16 @@
+{
+  "description": "train-deleted-shaft-gear.sc: shaft-below-train.sc (g1; g2 on its shaft; g3 meshing g2) after a native delete of g2's body. g2 drops out with its links, but SolidCraft keeps its component, its lock g2 Shaft and the gear link g1 Axis - g3 Axis (ra 18, rb 40), which still turns g3 with g1 (docs/reference/commands.md). list reports that link under untracked_links, with the gears whose joints it joins, and deletes nothing.",
+  "entry": "list",
+  "params": {},
+  "design": "train-deleted-shaft-gear.sc",
+  "expect": {
+    "reply": {"result": {
+      "gears": [{"gear": "g1", "shaft_of": "g1"}, {"gear": "g3", "shaft_of": "g3"}],
+      "links": [],
+      "dropped": ["g2"],
+      "untracked_links": [{"joints": ["g1 Axis", "g3 Axis"], "gears": ["g1", "g3"], "ratio": -0.45}]
+    }},
+    "model": {"body_count": 2},
+    "tolerance": 1e-9
+  }
+}

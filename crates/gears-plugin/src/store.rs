@@ -58,11 +58,23 @@ pub mod kinds {
 }
 
 /// The design's joints and motion links as `joint.list` gives them: joint ids by name, and each
-/// link's two joint ids with its coupling type.
+/// link's two joint ids with its coupling type; `ratios` holds each link's `ratio` (b's turn per
+/// a's), in the order of `links` (none when the reply leaves it out).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Joints {
     pub ids: BTreeMap<String, u64>,
     pub links: Vec<(u64, u64, String)>,
+    pub ratios: Vec<Option<f64>>,
+}
+
+/// A SolidCraft gear link between the joints of two Gears gears that no stored link explains
+/// (left behind when a gear was deleted by hand): its two joints and the gears they belong to,
+/// in the link's order, and its ratio.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Untracked {
+    pub joints: [String; 2],
+    pub gears: [String; 2],
+    pub ratio: Option<f64>,
 }
 
 /// Reads the design's joints and links (`joint.list {}`); an entry missing a key is left out.
@@ -74,13 +86,13 @@ pub fn read_joints(host: &mut dyn Host) -> Result<Joints, HostError> {
         .flatten()
         .filter_map(|j| Some((j["name"].as_str()?.to_string(), j["id"].as_u64()?)))
         .collect();
-    let links = reply["links"]
+    let (links, ratios) = reply["links"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|l| Some((l["a"].as_u64()?, l["b"].as_u64()?, l["coupling"]["type"].as_str()?.to_string())))
-        .collect();
-    Ok(Joints { ids, links })
+        .filter_map(|l| Some(((l["a"].as_u64()?, l["b"].as_u64()?, l["coupling"]["type"].as_str()?.to_string()), l["ratio"].as_f64())))
+        .unzip();
+    Ok(Joints { ids, links, ratios })
 }
 
 /// The data format the design's gears data was saved in, and the one this plugin writes, as
@@ -109,6 +121,9 @@ pub struct Store {
     /// The gears whose `lock` [`Store::check_links`] did not find among the design's joints: they
     /// no longer turn with their shaft. Not part of the document.
     pub lost_locks: BTreeSet<String>,
+    /// The gear links SolidCraft holds that no stored link explains ([`Store::check_links`]).
+    /// Not part of the document.
+    pub untracked: Vec<Untracked>,
 }
 
 /// A stored record that cannot be read: its JSON as saved, and why.
@@ -126,6 +141,7 @@ impl Default for Store {
             unreadable_links: Vec::new(),
             component_names: BTreeSet::new(),
             lost_locks: BTreeSet::new(),
+            untracked: Vec::new(),
         }
     }
 }
@@ -388,7 +404,8 @@ impl Store {
     /// round), a `shaft` link while `joints` has gear `b`'s `lock` (without one it is lost). A link of
     /// another kind, or naming a gear that is not readable here, is kept. Nothing is saved here.
     ///
-    /// Also records in `lost_locks` the readable gears whose `lock` is not among `joints`.
+    /// Also records in `lost_locks` the readable gears whose `lock` is not among `joints`, and in
+    /// `untracked` the gear links ([`Store::untracked_links`]) no kept link explains.
     pub fn check_links(&mut self, joints: &Joints) -> Vec<Link> {
         self.lost_locks = self
             .gears
@@ -417,7 +434,60 @@ impl Store {
         };
         let (kept, lost): (Vec<Link>, Vec<Link>) = std::mem::take(&mut self.links).into_iter().partition(|l| holds(l));
         self.links = kept;
+        self.untracked = self.untracked_links(joints);
         lost
+    }
+
+    /// The axis joint gear `id` turns on as its record names it (readable or not).
+    fn joint_of(&self, id: &str) -> Option<&str> {
+        match self.gears.get(id) {
+            Some(r) => Some(&r.joint),
+            None => self.unreadable.get(id)?.raw["joint"].as_str(),
+        }
+    }
+
+    /// The gear joint `name` belongs to: the gear that owns it as its axis joint (a record naming
+    /// it without a `lock`) or as its `lock`, readable or not; else, for a name `<id> Axis` or `<id>
+    /// Shaft`, a gear the design had and lost (an id below `next_id` that no record holds).
+    fn joint_owner(&self, name: &str) -> Option<String> {
+        let readable = self.gears.iter().find(|(_, r)| (r.lock.is_none() && r.joint == name) || r.lock.as_deref() == Some(name));
+        let unreadable = || {
+            self.unreadable.iter().find(|(_, u)| (u.raw["lock"].is_null() && u.raw["joint"] == name) || u.raw["lock"] == name)
+        };
+        if let Some(id) = readable.map(|(id, _)| id).or_else(|| unreadable().map(|(id, _)| id)) {
+            return Some(id.clone());
+        }
+        let id = name.strip_suffix(" Axis").or_else(|| name.strip_suffix(" Shaft"))?;
+        let n: u32 = id.strip_prefix('g').filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))?.parse().ok()?;
+        let lost = n >= 1 && n < self.next_id && !self.gears.contains_key(id) && !self.unreadable.contains_key(id);
+        lost.then(|| id.to_string())
+    }
+
+    /// The `gear` couplings in `joints` between two joints that belong to Gears gears
+    /// ([`Store::joint_owner`]) that no stored link of a meshing kind (any but `shaft`) explains:
+    /// a link explains the coupling between its two gears' axis joints, either way round.
+    pub fn untracked_links(&self, joints: &Joints) -> Vec<Untracked> {
+        let names: BTreeMap<u64, &str> = joints.ids.iter().map(|(name, id)| (*id, name.as_str())).collect();
+        let explained: Vec<(&str, &str)> = self
+            .links
+            .iter()
+            .filter(|l| l.kind != kinds::SHAFT)
+            .filter_map(|l| Some((self.joint_of(&l.a)?, self.joint_of(&l.b)?)))
+            .collect();
+        joints
+            .links
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, _, coupling))| coupling == "gear")
+            .filter_map(|(i, (a, b, _))| {
+                let (a, b) = (*names.get(a)?, *names.get(b)?);
+                if explained.iter().any(|pair| *pair == (a, b) || *pair == (b, a)) {
+                    return None;
+                }
+                let gears = [self.joint_owner(a)?, self.joint_owner(b)?];
+                Some(Untracked { joints: [a.to_string(), b.to_string()], gears, ratio: joints.ratios.get(i).copied().flatten() })
+            })
+            .collect()
     }
 
     /// The other ends of gear `id`'s links of every kind but `shaft`, sorted: the gears it meshes
@@ -881,19 +951,19 @@ mod tests {
         store.links = vec![gear.clone(), crossed.clone(), shaft.clone(), rack.clone()];
 
         // a gear link either way round keeps both gear and crossed links
-        let joints = Joints { ids: ids.clone(), links: vec![(10, 5, "gear".into())] };
+        let joints = Joints { ids: ids.clone(), links: vec![(10, 5, "gear".into())], ..Joints::default() };
         assert!(store.check_links(&joints).is_empty());
         assert_eq!(store.links.len(), 4);
 
         // a coupling of another type does not count; the shaft link stays while g2 Shaft is there
-        let joints = Joints { ids: ids.clone(), links: vec![(5, 10, "rack_pinion".into())] };
+        let joints = Joints { ids: ids.clone(), links: vec![(5, 10, "rack_pinion".into())], ..Joints::default() };
         assert_eq!(store.check_links(&joints), [gear.clone(), crossed.clone()]);
         assert_eq!(store.links, [shaft.clone(), rack.clone()]);
 
         // g2 Shaft gone: the shaft link goes; an unknown kind is kept
         let mut without_shaft = ids.clone();
         without_shaft.remove("g2 Shaft");
-        assert_eq!(store.check_links(&Joints { ids: without_shaft, links: vec![] }), [shaft]);
+        assert_eq!(store.check_links(&Joints { ids: without_shaft, ..Joints::default() }), [shaft]);
         assert_eq!(store.links, [rack]);
     }
 
@@ -905,7 +975,7 @@ mod tests {
         assert_eq!(store.links.len(), 2);
         // a shaft link whose gear has no lock is lost: its joint is the base gear's shared axis
         store.links = vec![link("g1", "g2", kinds::SHAFT), link("g2", "g1", kinds::GEAR)];
-        let joints = Joints { ids: BTreeMap::from([("g2 Axis".to_string(), 10)]), links: vec![] };
+        let joints = Joints { ids: BTreeMap::from([("g2 Axis".to_string(), 10)]), ..Joints::default() };
         assert_eq!(store.check_links(&joints), [link("g1", "g2", kinds::SHAFT), link("g2", "g1", kinds::GEAR)]);
     }
 
@@ -926,6 +996,56 @@ mod tests {
     }
 
     #[test]
+    fn untracked_links_are_gear_links_between_gears_joints_that_no_link_explains() {
+        // g1 and g3 readable, g2 gone (ids below next_id 4), g9 never made
+        let mut store = three_gears();
+        store.gears.remove("g2");
+        store.links.clear();
+        let ids = BTreeMap::from([
+            ("g1 Axis".to_string(), 5),
+            ("g2 Axis".to_string(), 8),
+            ("g3 Axis".to_string(), 15),
+            ("Mine".to_string(), 20),
+            ("g9 Axis".to_string(), 25),
+        ]);
+        let links = vec![(5, 15, "gear".into()), (15, 20, "gear".into()), (25, 15, "gear".into()), (8, 5, "gear".into()), (5, 15, "rack_pinion".into())];
+        let joints = Joints { ids, links, ratios: vec![Some(-0.45), None, None, Some(-1.0), None] };
+        store.check_links(&joints);
+        let untracked = |a: &str, b: &str, ga: &str, gb: &str, ratio| Untracked {
+            joints: [a.into(), b.into()],
+            gears: [ga.into(), gb.into()],
+            ratio,
+        };
+        assert_eq!(store.untracked, [untracked("g1 Axis", "g3 Axis", "g1", "g3", Some(-0.45)), untracked("g2 Axis", "g1 Axis", "g2", "g1", Some(-1.0))]);
+        // a stored link explains its joints' link, either way round, of any kind but shaft
+        for kind in [kinds::GEAR, kinds::CROSSED, "ring"] {
+            store.links = vec![link("g3", "g1", kind)];
+            store.check_links(&joints);
+            assert_eq!(store.untracked, [untracked("g2 Axis", "g1 Axis", "g2", "g1", Some(-1.0))], "{kind}");
+        }
+        store.links = vec![link("g1", "g3", kinds::SHAFT)];
+        store.check_links(&joints);
+        assert_eq!(store.untracked.len(), 2);
+    }
+
+    #[test]
+    fn a_shaft_gear_link_is_explained_through_the_shared_axis() {
+        // g2 locked on g1's shaft (joint g1 Axis), g3 meshing g2: SolidCraft links g1 Axis-g3 Axis
+        let mut store = three_gears();
+        let g2 = store.gears.get_mut("g2").unwrap();
+        (g2.joint, g2.lock) = ("g1 Axis".into(), Some("g2 Shaft".into()));
+        store.links = vec![link("g1", "g2", kinds::SHAFT), link("g2", "g3", kinds::GEAR)];
+        let ids = BTreeMap::from([("g1 Axis".to_string(), 5), ("g2 Shaft".to_string(), 10), ("g3 Axis".to_string(), 15)]);
+        let joints = Joints { ids, links: vec![(5, 15, "gear".into())], ratios: vec![Some(-0.45)] };
+        store.check_links(&joints);
+        assert!(store.untracked.is_empty(), "{:?}", store.untracked);
+        // the base gear's record gone: its joint is still known by its name
+        store.gears.remove("g1");
+        store.check_links(&joints);
+        assert!(store.untracked.is_empty(), "{:?}", store.untracked);
+    }
+
+    #[test]
     fn read_joints_reads_joint_list() {
         struct Listed;
         impl Host for Listed {
@@ -943,6 +1063,7 @@ mod tests {
         let joints = read_joints(&mut Listed).unwrap();
         assert_eq!(joints.ids, BTreeMap::from([("g1 Axis".to_string(), 7), ("g2 Axis".to_string(), 9)]));
         assert_eq!(joints.links, [(7, 9, "gear".to_string())]);
+        assert_eq!(joints.ratios, [Some(-0.5)]);
     }
 
     #[test]

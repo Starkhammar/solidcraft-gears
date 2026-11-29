@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "selection.delete", "params": {"items": [{"type": "body", "name": "g2 Gear"}]}}
+]}
