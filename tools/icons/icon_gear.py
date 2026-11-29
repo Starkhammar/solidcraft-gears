@@ -2,7 +2,7 @@
 """Draws gears/icons/gear.svg: a gear in isometric view in the style of SolidCraft's own 3D
 tool icons (grey sides, one blue face, dark outline). The gear's axis lies along the
 isometric x axis, so its blue face is one of the three isometric planes.
-Run: python3 crates/gear-pictures/icon_gear.py [out.svg]"""
+Run: python3 tools/icons/icon_gear.py [out.svg]"""
 import math, sys
 Z, RO, RI, RB, T = 10, 27.0, 20.0, 7.0, 13.0   # teeth, tip radius, root radius, bore radius, thickness
 OUT, LIGHT, DARK, MID = "#34465b", "#b8c3cf", "#8e9faf", "#e2e8ef"

@@ -1266,15 +1266,8 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   makes `plugin.inspect` fail with "plugin: invalid manifest field description: requires at most
   240 printable characters", and `plugin check` reports it as an error ("description: requires
   at most 240 printable characters", fix: "longer help goes in a README in the package").
-- `just zip` makes `gears.zip` with `plugin.json`, `gears.wasm`, `icons/` and `pictures/`;
+- `just zip` makes `gears.zip` with `plugin.json`, `gears.wasm` and `icons/`;
   `plugin check gears.zip` accepts it.
-- The `type` option `spur` (in create, and in mate's copy of the list) also names
-  `"x-solidcraft-image": "pictures/spur.png"`, a labelled drawing (1024 x 1024, about 120 KiB)
-  drawn by `just pictures` (crate `gear-pictures`) from `gear-math`'s own tooth outline. `plugin
-  check` accepts an option naming both an icon and a picture and reports nothing about them; a
-  missing picture is a warning ("not found in the package; image omitted"), as is one over
-  1024 x 1024 ("invalid image (maximum 1024 × 1024)"). The docs do not say which of icon and
-  picture the dialog draws when an option names both.
 - Install into a scratch folder: `solidcraft-cli --plugins-dir DIR exec plugin.install
   '{"path": "<abs>/gears.zip", "dry_run": true}'` (writes nothing, returns `approval` and `archive`), then
   the same without `dry_run` and with both hashes: `"installed": true`, `DIR/gears/` holds the files.
