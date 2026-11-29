@@ -4,7 +4,7 @@
 
 use crate::dims::{cyl_dims, inv, ring_backlash_suffices, ring_flank_fit, ring_outer_radius, stated_least_ring_backlash, undercut_free_shift};
 use crate::mesh::{frozen_auto_shift, inv_inverse, PairRefusal, PartnerRequest};
-use crate::mesh_check::{internal_interferes_within, Work, MESH_SAMPLES};
+use crate::mesh_check::{internal_interferes_within, RunWork, Work, INTERNAL_UNIT, MESH_SAMPLES};
 use crate::phase::{mid_twist, wrap_to_pitch};
 use crate::spec::{Form, GearSpec, GearType, Hand, Print, ShiftMode, SpecError, MAX_TIP_DIAMETER};
 use std::f64::consts::PI;
@@ -131,12 +131,21 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
 /// [`check_internal`], saying whether a refusal is one for cost (the 2D check gave up at
 /// [`CHECK_WORK`]).
 pub fn check_internal_with_cost(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair, PairRefusal> {
-    let mut too_long = false;
-    internal_check(pinion, ring, &mut too_long).map_err(|error| PairRefusal { too_long, error })
+    check_internal_within(pinion, ring, &RunWork::new())
 }
 
-/// The body of [`check_internal`]; sets `too_long` when the 2D check gives up at its limit.
-fn internal_check(pinion: &GearSpec, ring: &GearSpec, too_long: &mut bool) -> Result<InternalPair, SpecError> {
+/// [`check_internal_with_cost`] as one of the checks of a plugin run: the 2D check, and the
+/// search for a remedy when it refuses, spend [`CHECK_WORK`] or what is left of `run` (a unit
+/// weighing [`INTERNAL_UNIT`] there), whichever is less. A refusal for cost (`too_long`) with `run`
+/// [`exhausted`](RunWork::exhausted) is the run's; otherwise it is this pair's own.
+pub fn check_internal_within(pinion: &GearSpec, ring: &GearSpec, run: &RunWork) -> Result<InternalPair, PairRefusal> {
+    let mut too_long = false;
+    internal_check(pinion, ring, run, &mut too_long).map_err(|error| PairRefusal { too_long, error })
+}
+
+/// The body of [`check_internal`]; sets `too_long` when the 2D check gives up at its limit or
+/// at `run`'s.
+fn internal_check(pinion: &GearSpec, ring: &GearSpec, run: &RunWork, too_long: &mut bool) -> Result<InternalPair, SpecError> {
     check_types(&pinion.gear_type, ring)?;
     let same = |what: &str| format!("a ring gear and its pinion need the same {what}");
     if (pinion.module - ring.module).abs() > SAME {
@@ -169,10 +178,19 @@ fn internal_check(pinion: &GearSpec, ring: &GearSpec, too_long: &mut bool) -> Re
     }
     let pair = internal_geometry(pinion, ring);
     // What the check spent counts against the search for a remedy when it refuses.
-    let work = Work::limited(CHECK_WORK);
-    match fit_failure(pinion, ring, &pair, &work) {
+    let work = run.for_check(CHECK_WORK, INTERNAL_UNIT);
+    let fit = fit_failure(pinion, ring, &pair, &work);
+    run.settle(&work, CHECK_WORK, INTERNAL_UNIT);
+    match fit {
         Ok(None) => Ok(pair),
-        Ok(Some(misfit)) => Err(fit_refusal(pinion, ring, misfit, work.spent())),
+        Ok(Some(misfit)) => {
+            // The search for the remedy is work of the run too.
+            let most = REFUSAL_WORK.saturating_sub(work.spent());
+            let search = run.for_check(most, INTERNAL_UNIT);
+            let refusal = fit_refusal(pinion, ring, misfit, &search);
+            run.settle(&search, most, INTERNAL_UNIT);
+            Err(refusal)
+        }
         Err(GaveUp) => {
             *too_long = true;
             refuse(
@@ -187,33 +205,31 @@ fn internal_check(pinion: &GearSpec, ring: &GearSpec, too_long: &mut bool) -> Re
     }
 }
 
-/// The most work ([`Work`]) the 2D check of an internal pair may spend here, and of a rack pair
-/// (`check_rack`); the external check has its own, [`crate::mesh::EXTERNAL_CHECK_WORK`]. They
-/// count outline points made, segments looked at and placed, pairs of pieces compared, and the
-/// vertex test's vertices and pieces looked at. A pair whose check needs more is refused as too
-/// long to check, never accepted.
+/// The most work ([`Work`]) the 2D check of an internal pair may spend; the external check has
+/// its own limit, [`crate::mesh::EXTERNAL_CHECK_WORK`], and the rack check
+/// [`crate::rack_pair::RACK_CHECK_WORK`]. The checks count outline points made, segments looked
+/// at and placed, pairs of pieces compared, and the vertex test's vertices and pieces looked at.
+/// A pair whose check needs more is refused as too long to check, never accepted.
 ///
 /// The plugin's fuel is 2e10 (raised from 5e9 in the stage 2b math fix round; SolidCraft's
-/// ceiling is 1e11); this limit and [`REFUSAL_WORK`] are four times stage 2b Task 7's, keeping its
-/// margin: an internal check that spends this limit (case `mate-ring-too-close-to-check`) passes
-/// with 2e10 and runs out at 1e10, 192 to 385 fuel a unit (natively about 175 thousand units a
-/// millisecond). Nearly every pair needs far less (z20 in z60 0.3 million, m1 z300 in z400 2.4
-/// million, m1 z392 in z400 8.8 million).
+/// ceiling is 1e11); this limit and [`REFUSAL_WORK`] are four times stage 2b Task 7's. Through
+/// the plugin (`plugin test` with the fuel lowered until the run runs out), an internal check
+/// that spends this limit (case `mate-ring-too-close-to-check`) passes with 1.156e10 fuel and
+/// runs out at 1.125e10: 219 fuel a unit, a margin of 1.73 (natively about 175 thousand units a
+/// millisecond). It is the dearest a run's checks can be ([`crate::mesh_check::RUN_WORK`]).
+/// Nearly every pair needs far less (z20 in z60 0.3 million, m1 z300 in z400 2.4 million, m1
+/// z392 in z400 8.8 million).
 ///
 /// What it refuses, as measured by `rack_pair`'s `worst_cost_inputs_of_the_three_checks` (stage
-/// 2b math fix round 4; inputs `validate` accepts only):
-/// - internal: 145 of 9,088 inputs that reach the 2D check (pinions 5 and 8 teeth smaller than a
-///   ring of 400 teeth or the most valid, modules 0.3 to 20, at the least ring backlash and 0.01
-///   more), every one a pinion of 392 or 395 teeth in a 400-tooth ring: 97 at module 0.3, 30 at
-///   0.4, 14 at 0.5, 4 at 2 (helical 45 degrees, short teeth). The heaviest accepted: 51.5
-///   million (m0.4 z395 in z400 at 20 degrees). The worst at module 0.7 and 1 need 28.8 and 24.2
-///   million.
-/// - rack: none of 11,388 inputs (the same gears as the external search, on a 200-tooth rack or
-///   the longest valid). The heaviest: 26.1 million (helical 20 degrees, m0.3 z400 at 25 degrees,
-///   addendum 1.5, dedendum 1.6, shift -0.6, backlash 0; case
-///   `mate-rack-helical-m03-400-backlash-0`), which passes with 1e10 and runs out at 5e9.
-///
-/// Other inputs were not searched.
+/// 2b math fix round 5; its doc says what it covers: 24,100 valid inputs that reach the 2D check,
+/// pinions 5 and 8 teeth smaller than their ring, at the least ring backlash and 0.01 more): 509,
+/// with rings of every size tried at modules 0.3 to 0.5 (360, 380, 390 and 400 teeth): 371 at
+/// module 0.3 (341 at the least backlash 0.004, 30 at 0.014), 92 at 0.4 (60 and 32), 42 at 0.5
+/// (26 and 16), and 4 at module 2 (helical 45 degrees at 30 degrees, addendum 0.3, backlash 0.022,
+/// pinions of 392 and 395 teeth in a 400-tooth ring). None at module 0.7, 1, 5 or 20, where only the largest ring was searched (the
+/// heaviest accepted there: 28.8 million at module 0.7, 24.2 at 1, 14.5 at 5, 2.5 at 20; 17.6 at
+/// module 2). The heaviest accepted comes within 0.05 million of the limit (m0.3 z375 in z380
+/// at 14.5 degrees). Other inputs were not searched.
 pub const CHECK_WORK: u64 = 52_000_000;
 
 /// The most work a refusal of an internal pair may spend, its own check included, before it
@@ -245,12 +261,12 @@ fn up_to_hundred_thousandths(mm: f64) -> String {
 /// the least backlash: [`check_internal`] refuses less first). An undercut pinion is told first
 /// to use automatic profile shift, the ring being the other remedy.
 ///
-/// The search for that ring may spend [`REFUSAL_WORK`] less `spent` (the check that refused);
-/// past it the refusal says only that the ring is too small (no input may run the plugin out of
-/// fuel: a large near-equal pinion and ring cost the most).
-fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit, spent: u64) -> SpecError {
-    let work = Work::limited(REFUSAL_WORK.saturating_sub(spent));
-    let smallest = || smallest_ring_within(pinion, ring, &work);
+/// The search for that ring spends `work`: [`REFUSAL_WORK`] less what the check that refused
+/// spent, or what is left of the run's budget. Past it the refusal says only that the ring is
+/// too small (no input may run the plugin out of fuel: a large near-equal pinion and ring cost
+/// the most).
+fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit, work: &Work) -> SpecError {
+    let smallest = || smallest_ring_within(pinion, ring, work);
     let larger = "this ring is too small for this pinion: use a ring with more teeth".to_string();
     let (why, remedy) = match misfit {
         Misfit::Rule(why) => {
@@ -286,10 +302,10 @@ fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit, spent: u64) -
 /// Why `pinion` does not fit inside `ring` (the rules that depend on the ring's tooth count), or
 /// None when it fits. Trimming (assembly by moving the pinion radially) is not checked: the
 /// pinion goes in along its axis.
-// `!(total >= 1.0)` is meant: it also refuses NaN.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 ///
 /// The 2D check counts its work into `work` and gives up when it passes its limit.
+// `!(total >= 1.0)` is meant: it also refuses NaN.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn fit_failure(pinion: &GearSpec, ring: &GearSpec, pair: &InternalPair, work: &Work) -> Result<Option<Misfit>, GaveUp> {
     let rule = |why: String| Ok(Some(Misfit::Rule(why)));
     if ring.teeth <= pinion.teeth {
@@ -1023,16 +1039,16 @@ mod tests {
         let e = check_internal(&at_25(spur(386, ShiftMode::None, true)), &at_25(straight_ring(387))).unwrap_err();
         assert_eq!(e.reason, "the pinion and ring would interfere: this ring is too small for this pinion: use a ring with more teeth");
         assert_eq!(
-            fit_refusal(&p300, &r301, Misfit::Interferes, REFUSAL_WORK).reason,
+            fit_refusal(&p300, &r301, Misfit::Interferes, &Work::limited(0)).reason,
             "the pinion and ring would interfere: this ring is too small for this pinion: use a ring with more teeth"
         );
         assert_eq!(
-            fit_refusal(&p300, &r301, Misfit::Rule("the ring needs more teeth than the pinion".into()), REFUSAL_WORK).reason,
+            fit_refusal(&p300, &r301, Misfit::Rule("the ring needs more teeth than the pinion".into()), &Work::limited(0)).reason,
             "the ring needs more teeth than the pinion: this ring is too small for this pinion: use a ring with more teeth"
         );
         let z12 = spur(12, ShiftMode::None, true);
         assert_eq!(
-            fit_refusal(&z12, &straight_ring(30), Misfit::Interferes, REFUSAL_WORK).reason,
+            fit_refusal(&z12, &straight_ring(30), Misfit::Interferes, &Work::limited(0)).reason,
             "the pinion and ring would interfere: the pinion has too little profile shift and is undercut; \
              use automatic profile shift on it, or a ring with more teeth"
         );
