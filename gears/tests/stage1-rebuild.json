@@ -1,0 +1,11 @@
+{
+  "description": "stage1-spur.sc (a Gears 0.1.0 design, no occurrence_id): create with gear_id g1 and face width 12 finds the gear's component by name, rebuilds it in place on its joint and saves the record with the placement's id (occurrence_id 2); the justfile's test recipe checks the saved record after the same rebuild (gears/tests/stage1/rebuild-backfills-id.json).",
+  "entry": "create",
+  "params": {"gear_id": "g1", "face_width": 12},
+  "design": "stage1-spur.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Spur m2 z20", "joint": "g1 Axis"}},
+    "model": {"body_count": 1, "bodies": [{"name": "g1 Gear", "bbox": {"min": [-22, -22, 0], "max": [22, 22, 12]}}]},
+    "tolerance": 1e-3
+  }
+}

@@ -1,0 +1,5 @@
+{"commands": [
+  {"command": "storage.get", "params": {"plugin": "gears"}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"gear_id": "g1", "face_width": 12}}},
+  {"command": "storage.get", "params": {"plugin": "gears"}}
+]}

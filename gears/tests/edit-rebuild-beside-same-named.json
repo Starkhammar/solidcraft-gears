@@ -1,5 +1,5 @@
 {
-  "description": "create with gear_id g1 rebuilds g1 (face width 12) in a design that also has a user's empty component named Spur m2 z20, like g1's: the gear's component is found by its placement id and activated by its numeric id. Stage 1 failed this with \"ambiguous component `Spur m2 z20`; matching IDs: 1, 8\" (commands.md, V5).",
+  "description": "create with gear_id g1 rebuilds g1 (face width 12) in a design that also has a user's empty component named Spur m2 z20, like g1's. same-named-spur.sc is made by this version, so g1's record holds its occurrence_id: the gear's component is found by that placement id and activated by its numeric id. The stage 1 path, a record without an id found among the same-named components by its features (the case stage 1 failed with \"ambiguous component `Spur m2 z20`; matching IDs: 1, 8\", commands.md, V5), is stage1-rebuild-beside-same-named on the stage 1 fixture.",
   "entry": "create",
   "params": {"gear_id": "g1", "face_width": 12},
   "design": "same-named-spur.sc",

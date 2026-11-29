@@ -1,0 +1,10 @@
+{
+  "description": "stage1-spur.sc (a Gears 0.1.0 design, no occurrence_id): mate g1 on the same shaft. The base gear's record has no placement id, so the rigid lock g2 Shaft is made to its placement by name (Spur m2 z20:1); g2 turns on g1 Axis, 10 above g1.",
+  "entry": "mate",
+  "params": {"gear_id": "g1", "relation": "same_shaft", "side": "above", "gap": 0, "teeth": 30},
+  "design": "stage1-spur.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g2", "joint": "g1 Axis", "lock": "g2 Shaft", "offset": 10, "link": {"a": "g1", "b": "g2", "kind": "shaft"}}},
+    "model": {"body_count": 2}
+  }
+}

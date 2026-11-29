@@ -10,12 +10,33 @@ check:
 test: build
     cargo test --workspace
     solidcraft-cli plugin test gears --require-cases
+    just stage1-check
+
+# A record saved by Gears 0.1.0 (no occurrence_id) gets its placement's id at its first rebuild:
+# gears/tests/stage1/rebuild-backfills-id.json rebuilds g1 of the stage 1 fixture stage1-spur.sc
+# and reads the saved record before and after (a plugin case cannot read the gears data).
+stage1-check: build
+    #!/bin/sh
+    set -e
+    gears="$PWD/gears"
+    approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
+    mkdir -p target/stage1
+    sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" gears/tests/stage1/rebuild-backfills-id.json > target/stage1/rebuild-backfills-id.json
+    solidcraft-cli run target/stage1/rebuild-backfills-id.json --in gears/tests/stage1-spur.sc --results --json-out target/stage1/rebuild-backfills-id.out --quiet
+    if jq -e '(.[0].document.gears.g1 | has("occurrence_id") | not) and .[2].document.gears.g1.occurrence_id == 2' target/stage1/rebuild-backfills-id.out > /dev/null; then
+        echo "stage1 rebuild-backfills-id: occurrence_id saved"
+    else
+        echo "stage1 rebuild-backfills-id: FAILED (target/stage1/rebuild-backfills-id.out)"
+        exit 1
+    fi
 
 zip: build
     rm -f gears.zip
     cd gears && zip -r ../gears.zip plugin.json gears.wasm icons
 
-# Remake the .sc designs the plugin cases start from (gears/tests/make/README.md).
+# Remake the .sc designs the plugin cases start from (gears/tests/make/README.md). The stage 1
+# fixtures stage1-spur.sc and stage1-same-named.sc are designs of an old format, kept as they were
+# saved and never remade here (see that README).
 test-designs: build
     #!/bin/sh
     set -e

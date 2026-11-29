@@ -1,0 +1,10 @@
+{
+  "description": "stage1-spur.sc (a Gears 0.1.0 design, no occurrence_id): mate g1 with a 40-tooth partner on a parallel axis. The picked gear is found without an id; the partner is built at the working centre distance 60 and linked to g1 Axis.",
+  "entry": "mate",
+  "params": {"gear": [{"type": "body", "name": "g1 Gear"}], "relation": "meshes", "size_by": "teeth", "teeth": 40},
+  "design": "stage1-spur.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g2", "component": "Spur m2 z40 (g2)", "link": {"a": "g1", "b": "g2", "kind": "gear"}, "centre_distance": 60, "ratio": 2}},
+    "model": {"body_count": 2}
+  }
+}

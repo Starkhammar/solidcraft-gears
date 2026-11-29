@@ -1,0 +1,15 @@
+{
+  "description": "stage1-spur.sc is a design saved by Gears 0.1.0 (gears/tests/one-spur.sc at commit c0cff9b, restored byte for byte, never remade): its g1 record has no occurrence_id and no lock. list finds the gear by its component name, reads where it stands and gives the stage 1 items with the 0.2.0 keys.",
+  "entry": "list",
+  "params": {},
+  "design": "stage1-spur.sc",
+  "expect": {
+    "reply": {"result": {
+      "gears": [{"gear": "g1", "component": "Spur m2 z20", "body": "g1 Gear", "joint": "g1 Axis", "spec": {"teeth": 20, "module": 2}, "axis_now": [0, 0, 1], "origin_now": [0, 0, 0], "shaft_of": "g1"}],
+      "links": [],
+      "dropped": [],
+      "unreadable": [],
+      "untracked_links": []
+    }}
+  }
+}

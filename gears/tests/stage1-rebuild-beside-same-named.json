@@ -1,0 +1,11 @@
+{
+  "description": "stage1-same-named.sc: the Gears 0.1.0 design stage1-spur.sc (no occurrence_id) plus an empty user component also named Spur m2 z20 (id 8, placement Spur m2 z20:2), added without touching the gears data. create with gear_id g1 finds the gear's component among the two by one of its features and activates it by its numeric id. This is the case stage 1 failed with \"ambiguous component `Spur m2 z20`; matching IDs: 1, 8\" (commands.md, V5).",
+  "entry": "create",
+  "params": {"gear_id": "g1", "face_width": 12},
+  "design": "stage1-same-named.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1"}},
+    "model": {"body_count": 1, "bodies": [{"name": "g1 Gear", "bbox": {"min": [-22, -22, 0], "max": [22, 22, 12]}}]},
+    "tolerance": 1e-3
+  }
+}

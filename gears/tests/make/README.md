@@ -33,3 +33,23 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `spur-300-base.sc` | `spur-300-base.json`: `create` of a spur, module 1, 300 teeth, `bore_type: "none"`, root fillet on (the default) (g1, `Spur m1 z300`) | an empty design |
 | `x-turned-d-spur.sc` | `x-turned-d-spur.json`: `turned-d-spur`'s gear (8 mm D bore, flat 1.5, backlash 0, no fillet) on `axis: "X"` at `pos_x: 50`, its joint driven to 30 degrees | an empty design |
 | `train-deleted-shaft-gear.sc` | `train-deleted-shaft-gear.json`: a native delete of the body `g2 Gear` (g2's component, its lock `g2 Shaft` and SolidCraft's gear link `g1 Axis`–`g3 Axis` stay; the gears data still holds g2 until a plugin run drops it) | `shaft-below-train.sc` |
+
+## Stage 1 fixtures (not remade)
+
+Two designs are saved by Gears 0.1.0, so their gear records have neither `occurrence_id` nor
+`lock`: they test the paths every 0.1.0 design takes on its first 0.2.0 run (a gear found by its
+component name, or among same-named components by one of its features; the placement id saved at
+the first rebuild; a same-shaft lock made to a placement named rather than numbered). They are
+fixtures of an old format: `just test-designs` does not remake them, and they must never be
+regenerated with a newer plugin.
+
+| Design | How it was made |
+|---|---|
+| `stage1-spur.sc` | `git show c0cff9b:gears/tests/one-spur.sc`, byte for byte (the stage 1 `one-spur.sc`: `create` with the dialog defaults, g1 `Spur m2 z20`) |
+| `stage1-same-named.sc` | `same-named-spur.json` (an empty user component `Spur m2 z20`, id 8, placement `Spur m2 z20:2`) run once on `stage1-spur.sc` with `solidcraft-cli run gears/tests/make/same-named-spur.json --in gears/tests/stage1-spur.sc --quiet --save gears/tests/stage1-same-named.sc`; the script runs no plugin, so the gears data is untouched |
+
+Verified by reading the stored plugin data: `unzip -p gears/tests/<design>.sc plugins/gears/data.json
+| jq '.gears[] | has("occurrence_id"), has("lock")'` gives `false`, `false` for both, the two
+`data.json` files are identical (SHA-1 `99b824ed95a45816ee844e21811a1554d817c71c`), and
+`plugins/gears/meta.json` names `plugin_version` 0.1.0. `just stage1-check` (run by `just test`)
+rebuilds g1 of `stage1-spur.sc` and checks that the saved record then has `occurrence_id` 2.
