@@ -54,6 +54,8 @@ pub struct Store {
     pub formats: Formats,
     /// Records whose stored data cannot be read, by id: kept aside and written back as they are.
     pub unreadable: BTreeMap<String, Unreadable>,
+    /// Links that cannot be read: kept aside and written back after the readable ones.
+    pub unreadable_links: Vec<Unreadable>,
 }
 
 /// A stored record that cannot be read: its JSON as saved, and why.
@@ -65,7 +67,7 @@ pub struct Unreadable {
 
 impl Default for Store {
     fn default() -> Self {
-        Store { next_id: 1, gears: BTreeMap::new(), links: Vec::new(), formats: Formats::default(), unreadable: BTreeMap::new() }
+        Store { next_id: 1, gears: BTreeMap::new(), links: Vec::new(), formats: Formats::default(), unreadable: BTreeMap::new(), unreadable_links: Vec::new() }
     }
 }
 
@@ -86,7 +88,8 @@ struct StoredRecord {
 struct StoredDocument {
     next_id: u32,
     gears: BTreeMap<String, Value>,
-    links: Vec<Link>,
+    #[serde(default)]
+    links: Vec<Value>,
 }
 
 /// Whether `pick`, as a selection names a body, is `body` of a gear in `component`: the first
@@ -142,6 +145,14 @@ impl Store {
             .map_err(|e| failed(format!("the gears data in this design cannot be read: {e}")))?;
         let mut gears = BTreeMap::new();
         let mut unreadable = BTreeMap::new();
+        let mut links = Vec::new();
+        let mut unreadable_links = Vec::new();
+        for raw in stored.links {
+            match serde_json::from_value::<Link>(raw.clone()) {
+                Ok(link) => links.push(link),
+                Err(e) => unreadable_links.push(Unreadable { raw, reason: e.to_string() }),
+            }
+        }
         for (id, raw) in stored.gears {
             let read = serde_json::from_value::<StoredRecord>(raw.clone())
                 .map_err(|e| e.to_string())
@@ -165,7 +176,7 @@ impl Store {
             };
             gears.insert(id, record);
         }
-        Ok(Store { next_id: stored.next_id, gears, links: stored.links, formats, unreadable })
+        Ok(Store { next_id: stored.next_id, gears, links, formats, unreadable, unreadable_links })
     }
 
     /// Writes the store into the design (one undo step with the rest of the run).
@@ -189,7 +200,16 @@ impl Store {
             .map(|(id, v)| v.map(|v| (id, v)))
             .collect::<Result<BTreeMap<String, Value>, _>>()
             .map_err(|e| failed(format!("the gears data cannot be written: {e}")))?;
-        let document = StoredDocument { next_id: self.next_id, gears, links: self.links.clone() };
+        let links = self
+            .links
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<Value>, _>>()
+            .map_err(|e| failed(format!("the gears data cannot be written: {e}")))?
+            .into_iter()
+            .chain(self.unreadable_links.iter().map(|u| u.raw.clone()))
+            .collect();
+        let document = StoredDocument { next_id: self.next_id, gears, links };
         let document = serde_json::to_value(document).map_err(|e| failed(format!("the gears data cannot be written: {e}")))?;
         host.run("storage.set", json!({"document": document}))?;
         Ok(())
@@ -200,7 +220,9 @@ impl Store {
     /// gone, or holds no body, is dropped with every link naming it. A gear whose body is not in
     /// its component under the stored name (the user renamed it) is kept; its `body` is refreshed
     /// to the one body there that no other gear names, or, among several, to the one named
-    /// `<id> ...`; otherwise the stored name stays. Unreadable records are left as they are.
+    /// `<id> ...`; otherwise the stored name stays. An unreadable record is left as it is, except
+    /// that one whose raw `component` names no component, or one without a body, is dropped too
+    /// (a record without a text `component` is kept); unreadable links naming a dropped id go.
     /// Nothing is saved here.
     pub fn reconcile(&mut self, host: &mut dyn Host) -> Result<Reconciled, HostError> {
         let reply = host.run("component.list", json!({}))?;
@@ -243,10 +265,21 @@ impl Store {
                 result.refreshed.push(id.clone());
             }
         }
+        for (id, u) in &self.unreadable {
+            if let Some(component) = u.raw["component"].as_str() {
+                if bodies.get(component).is_none_or(|names| names.is_empty()) {
+                    result.dropped.push(id.clone());
+                }
+            }
+        }
         for id in &result.dropped {
             self.gears.remove(id);
+            self.unreadable.remove(id);
         }
         self.links.retain(|l| !result.dropped.contains(&l.a) && !result.dropped.contains(&l.b));
+        self.unreadable_links.retain(|u| {
+            !["a", "b"].iter().any(|k| u.raw[k].as_str().is_some_and(|id| result.dropped.iter().any(|d| d == id)))
+        });
         Ok(result)
     }
 
@@ -514,5 +547,89 @@ mod tests {
         assert_eq!(store.new_id(), "g1");
         assert_eq!(store.new_id(), "g2");
         assert_eq!(store.next_id, 3);
+    }
+
+    /// `two_gears()` saved, with g2's spec unreadable, loaded; the design holds `components` of g1/g2.
+    fn broken_g2(g2_body: Option<Vec<String>>) -> (Store, FakeHost) {
+        let store = two_gears();
+        let mut host = design_of(&store);
+        store.save(&mut host).unwrap();
+        host.document["gears"]["g2"]["spec"]["teeth"] = json!("many");
+        match g2_body {
+            None => host.parts.retain(|p| p.name != "Spur m2 z20 (g2)"),
+            Some(bodies) => host.parts[1].bodies = bodies,
+        }
+        let store = Store::load(&mut host).unwrap();
+        (store, host)
+    }
+
+    #[test]
+    fn reconcile_drops_an_unreadable_record_whose_component_is_gone() {
+        let (mut store, mut host) = broken_g2(None);
+        assert_eq!(store.unreadable.keys().collect::<Vec<_>>(), ["g2"]);
+        let r = store.reconcile(&mut host).unwrap();
+        assert_eq!(r.dropped, ["g2"]);
+        assert!(store.unreadable.is_empty());
+        assert!(store.links.is_empty());
+        store.save(&mut host).unwrap();
+        assert_eq!(host.document["gears"].as_object().unwrap().keys().collect::<Vec<_>>(), ["g1"]);
+    }
+
+    #[test]
+    fn an_unreadable_record_whose_component_has_no_body_is_dropped() {
+        let (mut store, mut host) = broken_g2(Some(vec![]));
+        assert_eq!(store.reconcile(&mut host).unwrap().dropped, ["g2"]);
+        assert!(store.unreadable.is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_record_without_a_component_name_is_kept() {
+        let (_, mut host) = broken_g2(Some(vec!["g2 Gear".into()]));
+        host.document["gears"]["g3"] = json!({"spec": 7});
+        let mut store = Store::load(&mut host).unwrap();
+        assert!(store.reconcile(&mut host).unwrap().dropped.is_empty());
+        assert_eq!(store.unreadable.keys().collect::<Vec<_>>(), ["g2", "g3"]);
+    }
+
+    #[test]
+    fn one_unreadable_link_is_kept_aside() {
+        let mut host = FakeHost::default();
+        two_gears().save(&mut host).unwrap();
+        host.document["links"] = json!([{"a": "g1", "b": "g2", "kind": "gear"}, {"a": 5}, "x"]);
+        let store = Store::load(&mut host).unwrap();
+        assert_eq!(store.links.len(), 1);
+        assert_eq!(store.unreadable_links.len(), 2);
+        assert!(store.unreadable_links.iter().all(|u| !u.reason.is_empty()));
+        store.save(&mut host).unwrap();
+        assert_eq!(host.document["links"], json!([{"a": "g1", "b": "g2", "kind": "gear"}, {"a": 5}, "x"]));
+    }
+
+    #[test]
+    fn absent_links_read_as_none() {
+        let mut host = FakeHost::default();
+        two_gears().save(&mut host).unwrap();
+        host.document.as_object_mut().unwrap().remove("links");
+        let store = Store::load(&mut host).unwrap();
+        assert!(store.links.is_empty() && store.unreadable_links.is_empty());
+    }
+
+    #[test]
+    fn links_that_are_not_an_array_fail_the_document() {
+        let mut host = FakeHost::default();
+        two_gears().save(&mut host).unwrap();
+        host.document["links"] = json!(5);
+        let e = Store::load(&mut host).unwrap_err();
+        assert_eq!(e.kind, HostErrorKind::CommandFailed);
+        assert!(e.message.contains("cannot be read"), "{}", e.message);
+    }
+
+    #[test]
+    fn an_unreadable_link_naming_a_dropped_gear_goes_with_it() {
+        let (_, mut host) = broken_g2(None);
+        host.document["links"] = json!([{"a": "g2", "b": 3}]);
+        let mut store = Store::load(&mut host).unwrap();
+        assert_eq!(store.unreadable_links.len(), 1);
+        store.reconcile(&mut host).unwrap();
+        assert!(store.unreadable_links.is_empty());
     }
 }

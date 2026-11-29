@@ -200,7 +200,11 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
         .collect();
     let links: Vec<Value> = store.links.iter().map(|l| json!({"a": l.a, "b": l.b, "kind": l.kind})).collect();
     let unreadable: Vec<Value> = store.unreadable.iter().map(|(id, u)| json!({"gear": id, "reason": u.reason})).collect();
-    Ok(json!({"gears": gears, "links": links, "dropped": dropped, "unreadable": unreadable}))
+    let mut reply = json!({"gears": gears, "links": links, "dropped": dropped, "unreadable": unreadable});
+    if !store.unreadable_links.is_empty() {
+        reply["unreadable_links"] = store.unreadable_links.iter().map(|u| json!({"link": u.raw, "reason": u.reason})).collect();
+    }
+    Ok(reply)
 }
 
 const EDIT_NOTE: &str = "call gears.create with these params and gear_id to change the gear";
@@ -637,6 +641,19 @@ mod tests {
         assert_eq!(reply["unreadable"].as_array().unwrap().len(), 1);
         assert_eq!(reply["unreadable"][0]["gear"], "g2");
         assert!(reply["unreadable"][0]["reason"].as_str().unwrap().contains("teeth"), "{reply}");
+    }
+
+    #[test]
+    fn list_reports_unreadable_links_only_when_there_are_some() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert!(reply.get("unreadable_links").is_none(), "{reply}");
+        host.document["links"] = json!([{"a": 1}]);
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(reply["unreadable_links"].as_array().unwrap().len(), 1);
+        assert_eq!(reply["unreadable_links"][0]["link"], json!({"a": 1}));
+        assert!(!reply["unreadable_links"][0]["reason"].as_str().unwrap().is_empty());
     }
 
     #[test]
