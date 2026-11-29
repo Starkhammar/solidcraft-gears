@@ -1,0 +1,13 @@
+{
+  "description": "double-helical-teeth with hand left: the lower row turns -7.620788 deg, so the gear is the mirror image of double-helical-teeth in the XZ plane. The same volume (2389.721) and 129 faces (derivations in double-helical-teeth); the bbox in y is mirrored: y -11.577600 .. 11.497949 (the tooth at 280 deg passes 270 turning clockwise; nearest to 90 deg is the tooth at 80 at the end faces, 83.275 deg), x unchanged (-11.431757 .. 11.5776). A right hand gives y min -11.497949 and fails. Tolerance 1e-4.",
+  "entry": "create",
+  "params": {"type": "double_helical", "teeth": 9, "helix_angle": 20, "hand": "left", "groove_width": 3, "backlash": 0, "root_fillet": false, "bore_type": "none", "profile_shift_mode": "none"},
+  "expect": {
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 2389.721, "faces": 129},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [-11.431757, -11.5776, 0], "max": [11.5776, 11.497949, 10]}}]
+    },
+    "tolerance": 0.0001
+  }
+}

@@ -1,7 +1,7 @@
 //! Print warnings: specs that are valid but likely to give a weak or poor gear.
 
 use crate::dims::{undercut_free_shift, CylDims};
-use crate::spec::GearSpec;
+use crate::spec::{GearSpec, GearType};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Warning {
@@ -24,7 +24,12 @@ pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
     if spec.module < 0.8 {
         warn("small_module", "a module under 0.8 is too fine for most printers".into());
     }
-    if spec.face_width < 0.4 {
+    // A double helical gear's rows print apart, so the row counts; other types print in one piece.
+    let printed_width = match spec.gear_type {
+        GearType::Spur | GearType::Helical | GearType::Herringbone => spec.face_width,
+        GearType::DoubleHelical => dims.row_width,
+    };
+    if printed_width < 0.4 {
         warn("thin_face", "a face width under 0.4 mm is thinner than a print line".into());
     }
     out
@@ -109,6 +114,21 @@ mod tests {
         assert_eq!(codes(&spec), vec!["thin_face"]);
         let spec = GearSpec { face_width: 0.4, ..GearSpec::default() };
         assert!(codes(&spec).is_empty());
+    }
+
+    /// A double helical gear prints its rows apart, so the thin face rule reads one row, not the
+    /// total width. (validate keeps rows at least 1 mm, so this only shows on a spec it refuses.)
+    #[test]
+    fn thin_face_of_a_double_helical_gear_is_its_row() {
+        let thin = |face_width: f64, groove_width: f64| {
+            let spec = GearSpec { gear_type: crate::spec::GearType::DoubleHelical, face_width, groove_width, ..GearSpec::default() };
+            warnings(&spec, &cyl_dims(&spec)).iter().any(|w| w.code == "thin_face")
+        };
+        // rows of 0.3 in a 10 mm gear
+        assert!(thin(10.0, 9.4));
+        // rows of 1 mm
+        assert!(!thin(10.0, 8.0));
+        assert!(!thin(5.0, 3.0));
     }
 
     #[test]

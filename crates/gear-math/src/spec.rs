@@ -12,6 +12,8 @@ pub enum GearType {
     Spur,
     Helical,
     Herringbone,
+    /// Two helical rows of opposite hand with a groove between them.
+    DoubleHelical,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -85,7 +87,10 @@ pub struct GearSpec {
     pub pressure_angle_deg: f64,
     pub face_width: f64,
     pub helix_angle_deg: f64,
+    /// The hand of a helical gear; of the lower half or row of a herringbone or double helical one.
     pub hand: Hand,
+    /// The groove between the rows of a double helical gear, mm; 0 for every other type.
+    pub groove_width: f64,
     pub shift: ShiftMode,
     pub addendum: f64,
     pub dedendum: f64,
@@ -101,7 +106,8 @@ pub struct SpecError {
 
 /// The largest tip diameter the plugin builds, in mm.
 pub const MAX_TIP_DIAMETER: f64 = 2000.0;
-/// The most turns a sweep may twist the teeth (a herringbone's half counts).
+/// The most turns a sweep may twist the teeth (one row counts: a herringbone's half, a double
+/// helical gear's row).
 pub const MAX_TWIST_TURNS: f64 = 4.0;
 
 fn err(field: &'static str, reason: impl Into<String>) -> Result<(), SpecError> {
@@ -118,6 +124,7 @@ impl Default for GearSpec {
             face_width: 10.0,
             helix_angle_deg: 20.0,
             hand: Hand::Right,
+            groove_width: 0.0,
             shift: ShiftMode::None,
             addendum: 1.0,
             dedendum: 1.25,
@@ -154,6 +161,14 @@ impl GearSpec {
         if !(self.face_width > 0.0 && self.face_width <= 500.0) {
             return err("face_width", "face width must be above 0 and at most 500 mm");
         }
+        if self.gear_type == GearType::DoubleHelical {
+            if !(self.groove_width >= 0.5) {
+                return err("groove_width", "groove width must be at least 0.5 mm");
+            }
+            if !((self.face_width - self.groove_width) / 2.0 >= 1.0) {
+                return err("groove_width", "each tooth row, (face width - groove width) / 2, must be at least 1 mm wide");
+            }
+        }
         if self.gear_type != GearType::Spur && !(0.0..=45.0).contains(&self.helix_angle_deg) {
             return err("helix_angle", "helix angle must be between 0 and 45 degrees");
         }
@@ -185,8 +200,7 @@ impl GearSpec {
         if 2.0 * dims.tip_r > MAX_TIP_DIAMETER {
             return err("module", "the gear is larger than 2000 mm across");
         }
-        let sweep_twist = if self.gear_type == GearType::Herringbone { dims.twist_rad / 2.0 } else { dims.twist_rad };
-        if sweep_twist.abs() > MAX_TWIST_TURNS * 2.0 * PI {
+        if dims.row_twist_rad.abs() > MAX_TWIST_TURNS * 2.0 * PI {
             return err("face_width", "the gear is too wide for this helix angle and tooth count: its teeth would turn more than 4 times");
         }
         self.validate_centre()?;
@@ -226,6 +240,9 @@ impl GearSpec {
         ];
         if let ShiftMode::Manual(x) = self.shift {
             fields.push(("profile_shift", x));
+        }
+        if self.gear_type == GearType::DoubleHelical {
+            fields.push(("groove_width", self.groove_width));
         }
         match c.bore {
             Bore::None => {}
@@ -736,6 +753,82 @@ mod tests {
         // a herringbone sweeps each half with half the twist
         assert_eq!(helical(2.0 * limit - 0.02, GearType::Herringbone).validate(), Ok(()));
         assert_eq!(helical(2.0 * limit + 0.02, GearType::Herringbone).validate().unwrap_err().field, "face_width");
+    }
+
+    fn double_helical(f: impl FnOnce(&mut GearSpec)) -> GearSpec {
+        let mut s = GearSpec { gear_type: GearType::DoubleHelical, groove_width: 3.0, ..GearSpec::default() };
+        f(&mut s);
+        s
+    }
+
+    #[test]
+    fn default_double_helical_is_valid() {
+        assert_eq!(double_helical(|_| {}).validate(), Ok(()));
+    }
+
+    #[test]
+    fn groove_width_at_least_half_a_millimetre() {
+        let field = |f: fn(&mut GearSpec)| double_helical(f).validate().map_err(|e| e.field);
+        assert_eq!(field(|s| s.groove_width = 0.49), Err("groove_width"));
+        assert_eq!(field(|s| s.groove_width = 0.0), Err("groove_width"));
+        assert_eq!(field(|s| s.groove_width = -1.0), Err("groove_width"));
+        assert_eq!(field(|s| s.groove_width = 0.5), Ok(()));
+        for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let e = double_helical(|s| s.groove_width = x).validate().unwrap_err();
+            assert_eq!((e.field, e.reason.as_str()), ("groove_width", "groove width must be a finite number"));
+        }
+    }
+
+    #[test]
+    fn each_row_at_least_one_millimetre() {
+        // face width 10: a groove of 8 leaves rows of 1 mm, 8.01 leaves 0.995
+        let field = |groove: f64, face: f64| double_helical(|s| { s.groove_width = groove; s.face_width = face }).validate().map_err(|e| e.field);
+        assert_eq!(field(8.0, 10.0), Ok(()));
+        assert_eq!(field(8.01, 10.0), Err("groove_width"));
+        // the default groove of 3 needs a face width of 5
+        assert_eq!(field(3.0, 5.0), Ok(()));
+        assert_eq!(field(3.0, 4.99), Err("groove_width"));
+        let e = double_helical(|s| s.groove_width = 9.0).validate().unwrap_err();
+        assert!(e.reason.contains("1 mm"), "{}", e.reason);
+    }
+
+    #[test]
+    fn groove_width_only_counts_for_double_helical() {
+        for gear_type in [GearType::Spur, GearType::Helical, GearType::Herringbone] {
+            for groove in [f64::NAN, 0.0, 9.5] {
+                let s = GearSpec { gear_type: gear_type.clone(), groove_width: groove, ..GearSpec::default() };
+                assert_eq!(s.validate(), Ok(()), "{gear_type:?} {groove}");
+            }
+        }
+    }
+
+    #[test]
+    fn double_helical_shares_the_herringbone_rules() {
+        assert_eq!(double_helical(|s| s.helix_angle_deg = 46.0).validate().unwrap_err().field, "helix_angle");
+        assert_eq!(double_helical(|s| s.helix_angle_deg = -1.0).validate().unwrap_err().field, "helix_angle");
+        assert_eq!(double_helical(|s| s.helix_angle_deg = 45.0).validate(), Ok(()));
+        let e = double_helical(|s| s.print.tooth_chamfer = 0.2).validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("tooth_chamfer", "a tooth chamfer is only available on spur gears"));
+    }
+
+    #[test]
+    fn double_helical_twist_limit_counts_one_row() {
+        // as in twist_of_more_than_four_turns_is_refused: one row may be `limit` wide
+        let limit = 8.0 * std::f64::consts::PI * 0.6 * std::f64::consts::SQRT_2 / 45f64.to_radians().tan();
+        let gear = |width: f64| GearSpec {
+            gear_type: GearType::DoubleHelical,
+            groove_width: 3.0,
+            module: 0.3,
+            teeth: 4,
+            helix_angle_deg: 45.0,
+            face_width: width,
+            shift: ShiftMode::Auto,
+            ..GearSpec::default()
+        };
+        assert_eq!(gear(2.0 * limit + 3.0 - 0.02).validate(), Ok(()));
+        let e = gear(2.0 * limit + 3.0 + 0.02).validate().unwrap_err();
+        assert_eq!(e.field, "face_width");
+        assert!(e.reason.contains("more than 4 times"), "{}", e.reason);
     }
 
     #[test]

@@ -86,13 +86,14 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
     let r = Reader(map);
 
     // Read every key first, so a wrongly typed one is an error even when its controller hides it.
-    let gear_type = r.choice("type", "spur", &["spur", "helical", "herringbone"])?;
+    let gear_type = r.choice("type", "spur", &["spur", "helical", "herringbone", "double_helical"])?;
     let module = r.number("module", 2.0)?;
     let teeth = r.integer("teeth", 20)?;
     let pressure_angle = r.number("pressure_angle", 20.0)?;
     let face_width = r.number("face_width", 10.0)?;
     let helix_angle = r.number("helix_angle", 20.0)?;
     let hand = r.choice("hand", "right", &["right", "left"])?;
+    let groove_width = r.number("groove_width", 3.0)?;
     let shift_mode = r.choice("profile_shift_mode", "auto", &["none", "auto", "manual"])?;
     let profile_shift = r.number("profile_shift", 0.0)?;
     let addendum = r.number("addendum", 1.0)?;
@@ -136,6 +137,7 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
         gear_type: match gear_type {
             "helical" => GearType::Helical,
             "herringbone" => GearType::Herringbone,
+            "double_helical" => GearType::DoubleHelical,
             _ => GearType::Spur,
         },
         module,
@@ -144,6 +146,7 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
         face_width,
         helix_angle_deg: if spur { 20.0 } else { helix_angle },
         hand: if !spur && hand == "left" { Hand::Left } else { Hand::Right },
+        groove_width: if gear_type == "double_helical" { groove_width } else { 0.0 },
         shift: match shift_mode {
             "none" => ShiftMode::None,
             "manual" => ShiftMode::Manual(profile_shift),
@@ -197,6 +200,7 @@ pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) 
             GearType::Spur => "spur",
             GearType::Helical => "helical",
             GearType::Herringbone => "herringbone",
+            GearType::DoubleHelical => "double_helical",
         }
         .into(),
     );
@@ -207,6 +211,9 @@ pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) 
     if spec.gear_type != GearType::Spur {
         put("helix_angle", spec.helix_angle_deg.into());
         put("hand", if spec.hand == Hand::Left { "left" } else { "right" }.into());
+    }
+    if spec.gear_type == GearType::DoubleHelical {
+        put("groove_width", spec.groove_width.into());
     }
     match spec.shift {
         ShiftMode::None => put("profile_shift_mode", "none".into()),
@@ -387,6 +394,12 @@ mod tests {
                 s.gear_type = GearType::Herringbone;
                 s.hand = Hand::Left;
             },
+            |s| {
+                s.gear_type = GearType::DoubleHelical;
+                s.groove_width = 2.5;
+                s.hand = Hand::Left;
+                s.helix_angle_deg = 30.0;
+            },
             |s| s.shift = ShiftMode::None,
             |s| s.print.tooth_chamfer = 0.3,
             |s| {
@@ -400,6 +413,45 @@ mod tests {
             let back = parse(to_params(&spec, &placement, None)).unwrap();
             assert_eq!(back.spec, spec);
         }
+    }
+
+    #[test]
+    fn double_helical_reads_its_groove() {
+        let s = parse(json!({"type": "double_helical", "groove_width": 2.5, "hand": "left", "helix_angle": 25})).unwrap().spec;
+        assert_eq!(s.gear_type, GearType::DoubleHelical);
+        assert_eq!((s.groove_width, s.hand.clone(), s.helix_angle_deg), (2.5, Hand::Left, 25.0));
+        // absent: the dialog's default of 3
+        assert_eq!(parse(json!({"type": "double_helical"})).unwrap().spec.groove_width, 3.0);
+        let p = to_params(&s, &Placement { origin: [0.0; 3], axis: Axis::Z }, None);
+        assert_eq!((&p["type"], &p["groove_width"], &p["hand"]), (&json!("double_helical"), &json!(2.5), &json!("left")));
+        // the tooth chamfer is spur-only, as for helical
+        assert_eq!(parse(json!({"type": "double_helical", "tooth_chamfer": 0.3})).unwrap().spec.print.tooth_chamfer, 0.0);
+    }
+
+    #[test]
+    fn groove_width_is_ignored_for_other_types() {
+        for gear_type in ["spur", "helical", "herringbone"] {
+            let s = parse(json!({"type": gear_type, "groove_width": 0.1})).unwrap().spec;
+            assert_eq!(s.groove_width, 0.0, "{gear_type}");
+            assert!(to_params(&s, &Placement { origin: [0.0; 3], axis: Axis::Z }, None).get("groove_width").is_none());
+        }
+        // still read first, so a wrongly typed value is an error
+        bad(json!({"type": "spur", "groove_width": "wide"}), "groove_width");
+    }
+
+    /// A gear saved by the version before double helical gears has no groove_width key: it reads
+    /// as before (the key would only count for a double helical gear, which it could not make).
+    #[test]
+    fn a_spec_saved_without_groove_width_still_reads() {
+        let saved = json!({
+            "type": "herringbone", "module": 2.0, "teeth": 20, "pressure_angle": 20.0, "face_width": 10.0,
+            "helix_angle": 20.0, "hand": "right", "profile_shift_mode": "auto", "addendum": 1.0, "dedendum": 1.25,
+            "bore_type": "round", "bore_diameter": 5.0, "keyway": false, "hub": false, "body_style": "solid",
+            "backlash": 0.1, "bore_oversize": 0.2, "root_fillet": true, "pos_x": 0.0, "pos_y": 0.0, "pos_z": 0.0, "axis": "Z",
+        });
+        let s = read_create(&saved).unwrap().spec;
+        assert_eq!(s, GearSpec { gear_type: GearType::Herringbone, ..dialog_default() });
+        assert_eq!(read_create(&json!({"type": "double_helical"})).unwrap().spec.groove_width, 3.0);
     }
 
     #[test]
@@ -511,6 +563,7 @@ mod tests {
             "module" => json!({"bore_type": "none"}),
             "teeth" => json!({"profile_shift_mode": "none", "bore_type": "none"}),
             "helix_angle" => json!({"type": "helical"}),
+            "groove_width" => json!({"type": "double_helical"}),
             "profile_shift" => json!({"profile_shift_mode": "manual"}),
             "addendum" => json!({"dedendum": 1.6, "profile_shift_mode": "none"}),
             "body_count" | "web_thickness" => json!({"body_style": "holes"}),
@@ -549,7 +602,7 @@ mod tests {
         assert_eq!(
             limited,
             [
-                "addendum", "backlash", "body_count", "bore_oversize", "dedendum", "helix_angle", "module",
+                "addendum", "backlash", "body_count", "bore_oversize", "dedendum", "groove_width", "helix_angle", "module",
                 "pressure_angle", "profile_shift", "teeth", "tooth_chamfer", "web_thickness",
             ]
         );

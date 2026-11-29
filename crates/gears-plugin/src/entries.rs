@@ -252,13 +252,14 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     Ok(json!({"gear": id}))
 }
 
-/// "Spur m2 z20", "Helical m2 z20 β20", "Herringbone m2 z20 β20"; from the second gear on the id
+/// "Spur m2 z20", "Helical m2 z20 β20", "Herringbone m2 z20 β20", "Double helical m2 z20 β20"; from the second gear on the id
 /// is appended, "Spur m2 z20 (g2)", so names stay unique.
 fn component_name(spec: &GearSpec, id: &str) -> String {
     let (kind, helix) = match spec.gear_type {
         GearType::Spur => ("Spur", String::new()),
         GearType::Helical => ("Helical", format!(" β{}", spec.helix_angle_deg)),
         GearType::Herringbone => ("Herringbone", format!(" β{}", spec.helix_angle_deg)),
+        GearType::DoubleHelical => ("Double helical", format!(" β{}", spec.helix_angle_deg)),
     };
     let name = format!("{kind} m{} z{}{helix}", spec.module, spec.teeth);
     if id == "g1" {
@@ -346,6 +347,9 @@ mod tests {
         let name = |host: &mut FakeHost, params: Value| execute(host, "create", &params).unwrap()["component"].clone();
         assert_eq!(name(&mut host, json!({"type": "herringbone", "module": 1.5, "teeth": 31, "helix_angle": 30})), "Herringbone m1.5 z31 β30");
         assert_eq!(name(&mut host, json!({"module": 0.8, "teeth": 12})), "Spur m0.8 z12 (g2)");
+        assert_eq!(name(&mut host, json!({"type": "double_helical"})), "Double helical m2 z20 β20 (g3)");
+        let mut first = FakeHost::default();
+        assert_eq!(name(&mut first, json!({"type": "double_helical", "module": 1.5, "teeth": 31, "helix_angle": 30})), "Double helical m1.5 z31 β30");
     }
 
     #[test]
@@ -689,7 +693,7 @@ mod tests {
             "profile_shift", "addendum", "dedendum", "bore_type", "bore_diameter", "d_flat_depth", "keyway", "keyway_width",
             "keyway_depth", "hub", "hub_diameter", "hub_height", "set_screw", "nut_trap", "body_style", "body_count",
             "rim_thickness", "web_thickness", "backlash", "bore_oversize", "tooth_chamfer", "root_fillet", "pos_x", "pos_y",
-            "pos_z", "axis", "gear_id",
+            "pos_z", "axis", "gear_id", "groove_width",
         ] {
             out.push((key, json!({key: [1]})));
         }
@@ -741,6 +745,9 @@ mod tests {
             ("web_thickness", holes(json!({"web_thickness": 10}))),
             ("tooth_chamfer", json!({"tooth_chamfer": 1})),
             ("tooth_chamfer", json!({"tooth_chamfer": 0.7, "face_width": 1})),
+            ("groove_width", json!({"type": "double_helical", "groove_width": 0.4})),
+            ("groove_width", json!({"type": "double_helical", "groove_width": 8.5})),
+            ("face_width", json!({"type": "double_helical", "module": 0.3, "teeth": 4, "helix_angle": 45, "face_width": 100, "bore_type": "none"})),
         ]);
         out
     }

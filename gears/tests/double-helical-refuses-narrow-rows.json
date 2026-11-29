@@ -1,0 +1,6 @@
+{
+  "description": "A double helical gear 10 wide with a groove of 8.5 would leave rows of (10 - 8.5) / 2 = 0.75 mm, under the 1 mm a row needs: refused, naming groove_width.",
+  "entry": "create",
+  "params": {"type": "double_helical", "groove_width": 8.5},
+  "expect": {"error": "invalid_input", "message": "groove_width"}
+}

@@ -1,0 +1,4 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "double_helical", "bore_type": "d", "bore_diameter": 8, "d_flat_depth": 1.5, "backlash": 0, "root_fillet": false}}},
+  {"command": "joint.drive", "params": {"joint": "g1 Axis", "value": 30}}
+]}

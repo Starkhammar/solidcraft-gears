@@ -21,6 +21,11 @@ pub struct CylDims {
     pub tip_land: f64,
     /// Over the full face width; positive = counter-clockwise seen from +axis.
     pub twist_rad: f64,
+    /// The width one sweep (or the spur extrude) makes: the face width, half of it for a
+    /// herringbone, (face width - groove width) / 2 for a double helical gear.
+    pub row_width: f64,
+    /// The twist of that sweep: of the lower half or row for a herringbone or double helical gear.
+    pub row_twist_rad: f64,
 }
 
 /// Involute function: tan(a) - a.
@@ -40,7 +45,7 @@ pub fn cyl_dims(spec: &GearSpec) -> CylDims {
     let alpha = spec.pressure_angle_deg.to_radians();
     let beta = match spec.gear_type {
         GearType::Spur => 0.0,
-        GearType::Helical | GearType::Herringbone => spec.helix_angle_deg.to_radians(),
+        GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => spec.helix_angle_deg.to_radians(),
     };
     let m_t = m / beta.cos();
     let alpha_t = (alpha.tan() / beta.cos()).atan();
@@ -57,17 +62,38 @@ pub fn cyl_dims(spec: &GearSpec) -> CylDims {
         m * (std::f64::consts::FRAC_PI_2 + 2.0 * x * alpha.tan()) / beta.cos() - spec.print.backlash / 2.0;
     let base_half_angle = tooth_thickness_t / (2.0 * pitch_r) + inv(alpha_t);
     let tip_land = 2.0 * tip_r * (base_half_angle - inv((base_r / tip_r).acos()));
-    let twist_rad = match spec.gear_type {
-        GearType::Spur => 0.0,
-        _ => {
-            let magnitude = spec.face_width * beta.tan() / pitch_r;
-            match spec.hand {
-                Hand::Right => magnitude,
-                Hand::Left => -magnitude,
-            }
+    // Twist per mm of width: zero for spur (beta 0), counter-clockwise seen from +axis for a right hand.
+    let twist_rate = match spec.hand {
+        Hand::Right => beta.tan() / pitch_r,
+        Hand::Left => -beta.tan() / pitch_r,
+    };
+    let row_width = match spec.gear_type {
+        GearType::Spur | GearType::Helical => spec.face_width,
+        GearType::Herringbone => spec.face_width / 2.0,
+        GearType::DoubleHelical => (spec.face_width - spec.groove_width) / 2.0,
+    };
+    let (twist_rad, row_twist_rad) = match spec.gear_type {
+        GearType::Spur => (0.0, 0.0),
+        GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => {
+            (spec.face_width * twist_rate, row_width * twist_rate)
         }
     };
-    CylDims { m_n: m, m_t, alpha_t, x, pitch_r, base_r, tip_r, root_r, tooth_thickness_t, base_half_angle, tip_land, twist_rad }
+    CylDims {
+        m_n: m,
+        m_t,
+        alpha_t,
+        x,
+        pitch_r,
+        base_r,
+        tip_r,
+        root_r,
+        tooth_thickness_t,
+        base_half_angle,
+        tip_land,
+        twist_rad,
+        row_width,
+        row_twist_rad,
+    }
 }
 
 #[cfg(test)]
@@ -139,6 +165,46 @@ mod tests {
         let mut s = helical(Hand::Right);
         s.gear_type = GearType::Herringbone;
         close(cyl_dims(&s).twist_rad, 9.798155_f64.to_radians());
+    }
+
+    fn double_helical(hand: Hand) -> GearSpec {
+        GearSpec { gear_type: GearType::DoubleHelical, groove_width: 3.0, ..helical(hand) }
+    }
+
+    #[test]
+    fn double_helical_uses_the_helix_like_helical() {
+        let d = cyl_dims(&double_helical(Hand::Right));
+        close(d.m_t, 2.128356);
+        close(d.pitch_r, 21.283556);
+        close(d.root_r, 18.783556);
+    }
+
+    /// One row is what one sweep makes: the whole width for helical, half for herringbone,
+    /// (width - groove) / 2 for double helical; its twist is the twist rate times the row.
+    #[test]
+    fn row_width_and_twist_of_each_type() {
+        let row = |s: &GearSpec| {
+            let d = cyl_dims(s);
+            (d.row_width, d.row_twist_rad.to_degrees())
+        };
+        let spur = no_backlash();
+        let (w, t) = row(&spur);
+        close(w, 10.0);
+        close(t, 0.0);
+        let (w, t) = row(&helical(Hand::Right));
+        close(w, 10.0);
+        close(t, 9.798155);
+        let herringbone = GearSpec { gear_type: GearType::Herringbone, ..helical(Hand::Right) };
+        let (w, t) = row(&herringbone);
+        close(w, 5.0);
+        close(t, 4.899078);
+        // face width 10, groove 3: rows of 3.5, twist 3.5 tan 20 / 21.283556 rad
+        let (w, t) = row(&double_helical(Hand::Right));
+        close(w, 3.5);
+        close(t, 3.429354);
+        let (w, t) = row(&double_helical(Hand::Left));
+        close(w, 3.5);
+        close(t, -3.429354);
     }
 
     #[test]

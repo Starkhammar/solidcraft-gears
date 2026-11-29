@@ -1,5 +1,6 @@
 //! The toothed body: the tooth outline sketched once, patterned round the axis, then extruded
-//! (spur) or swept with a twist (helical; herringbone mirrors a half-width sweep).
+//! (spur) or swept with a twist (helical; herringbone mirrors a half-width sweep; double helical
+//! mirrors one row with half the groove on it).
 
 use crate::frame::Frame;
 use crate::host::{Host, HostError, HostErrorKind};
@@ -29,8 +30,8 @@ pub struct Built {
 /// One tooth is drawn and copied round the sketch by doubling (see [`copy_round`]), so the number
 /// of SolidCraft commands grows only with log2 of the tooth count. Assumes `spec` is valid.
 ///
-/// In `preview` the slow steps are left out: a herringbone's halves are not joined (about 17 s for
-/// the default gear) and the tooth chamfer is not cut.
+/// In `preview` the slow steps are left out: a herringbone's halves and a double helical gear's
+/// rows are not joined (about 17 s and 4 s for the default gears) and the tooth chamfer is not cut.
 pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame, preview: bool) -> Result<Built, HostError> {
     let d = cyl_dims(spec);
     let profile = format!("{id} Profile");
@@ -57,7 +58,8 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
     host.run("sketch.finish", json!({}))?;
 
     let width = spec.face_width;
-    let twist_deg = d.twist_rad.to_degrees();
+    // One sweep makes one row: the whole width, a herringbone's half or a double helical row.
+    let (row, twist_deg) = (d.row_width, d.row_twist_rad.to_degrees());
     match spec.gear_type {
         GearType::Spur => {
             host.run(
@@ -66,10 +68,28 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
             )?;
         }
         GearType::Helical => {
-            sweep(host, id, frame, &mut built, width, twist_deg)?;
+            sweep(host, id, frame, &mut built, row, twist_deg)?;
         }
-        GearType::Herringbone => {
-            sweep(host, id, frame, &mut built, width / 2.0, twist_deg / 2.0)?;
+        GearType::Herringbone | GearType::DoubleHelical => {
+            sweep(host, id, frame, &mut built, row, twist_deg)?;
+            if spec.gear_type == GearType::DoubleHelical {
+                // The lower half of the groove; the mirror makes the upper half with the upper row,
+                // so the union is between two flat discs in the mid-plane (commands.md).
+                let groove = format!("{id} Groove");
+                host.run(
+                    "solid.cylinder",
+                    json!({
+                        "diameter": 2.0 * d.root_r,
+                        "height": spec.groove_width / 2.0,
+                        "base": frame.point([0.0, 0.0, row]),
+                        "axis": frame.z,
+                        "operation": "join",
+                        "targets": [body],
+                        "name": groove,
+                    }),
+                )?;
+                built.features.push(groove);
+            }
             // The union of the two halves is the slow part; a preview keeps the copy apart.
             let mirror = format!("{id} Mirror");
             let mut params = json!({
@@ -348,8 +368,8 @@ mod tests {
     /// tooth shape is the same.
     #[test]
     fn command_count_grows_only_with_log_of_teeth() {
-        for gear_type in [GearType::Spur, GearType::Helical, GearType::Herringbone] {
-            let spec = |teeth| GearSpec { teeth, ..of_type(gear_type.clone()) };
+        for gear_type in [GearType::Spur, GearType::Helical, GearType::Herringbone, GearType::DoubleHelical] {
+            let spec = |teeth| GearSpec { teeth, groove_width: 3.0, ..of_type(gear_type.clone()) };
             let calls = |teeth| run(&spec(teeth), &origin_z()).1;
             let segments = |teeth| {
                 let s = spec(teeth);
@@ -409,6 +429,89 @@ mod tests {
         assert_eq!(built.body, "g1 Gear");
         // named from what was asked for, not from the reply's body list
         assert_eq!(built.extra_bodies, ["g1 Gear Upper"]);
+    }
+
+    fn double_helical(f: impl FnOnce(&mut GearSpec)) -> GearSpec {
+        let mut s = GearSpec { groove_width: 3.0, ..of_type(GearType::DoubleHelical) };
+        f(&mut s);
+        s
+    }
+
+    /// Module 2, 20 teeth, helix 20, width 10, groove 3: rows of 3.5 mm, the lower one swept with
+    /// a twist of 3.5 tan 20 / 21.283556 rad = 3.429354 deg (counter-clockwise for a right hand).
+    #[test]
+    fn double_helical_sweeps_the_lower_row() {
+        let (built, calls) = run(&double_helical(|_| {}), &origin_z());
+        let line = find(&calls, "sketch.line");
+        assert_eq!(line.last().unwrap()["points"], serde_json::json!([[0.0, 0.0], [0.0, 3.5]]));
+        let sweep = find(&calls, "solid.sweep");
+        assert_eq!(sweep.len(), 1);
+        assert_eq!(sweep[0]["twist"], "3.429354 deg");
+        assert_eq!(sweep[0]["operation"], "new");
+        assert_eq!(sweep[0]["body_name"], "g1 Gear");
+        assert_eq!(built.body, "g1 Gear");
+        assert!(built.extra_bodies.is_empty());
+        assert_eq!(built.features, vec!["g1 Teeth", "g1 Groove", "g1 Mirror"]);
+        assert_eq!(built.sketches, vec!["g1 Profile", "g1 Path"]);
+    }
+
+    #[test]
+    fn left_hand_double_helical_negates_the_row_twist() {
+        let (_, calls) = run(&double_helical(|s| s.hand = gear_math::spec::Hand::Left), &origin_z());
+        assert_eq!(find(&calls, "solid.sweep")[0]["twist"], "-3.429354 deg");
+    }
+
+    /// The groove is a root-radius cylinder joined on top of the lower row. Only its lower half
+    /// is made: the mirror copies it with the row, and the union of the two flat half-groove
+    /// faces is the fastest route to one body (docs/reference/commands.md).
+    #[test]
+    fn double_helical_joins_half_the_groove_then_mirrors_in_the_mid_plane() {
+        let spec = double_helical(|_| {});
+        let (_, calls) = run(&spec, &origin_z());
+        let order: Vec<&str> = calls.iter().map(|(c, _)| c.as_str()).filter(|c| c.starts_with("solid.")).collect();
+        assert_eq!(order, ["solid.sweep", "solid.cylinder", "solid.mirror"]);
+        let groove = find(&calls, "solid.cylinder");
+        assert_eq!(groove.len(), 1);
+        assert!((groove[0]["diameter"].as_f64().unwrap() - 2.0 * cyl_dims(&spec).root_r).abs() < 1e-12);
+        assert!((cyl_dims(&spec).root_r - 18.783556).abs() < 1e-6);
+        assert_eq!(groove[0]["height"], 1.5);
+        assert_eq!(groove[0]["base"], serde_json::json!([0.0, 0.0, 3.5]));
+        assert_eq!(groove[0]["axis"], serde_json::json!([0.0, 0.0, 1.0]));
+        assert_eq!(groove[0]["operation"], "join");
+        assert_eq!(groove[0]["targets"], serde_json::json!(["g1 Gear"]));
+        assert_eq!(groove[0]["name"], "g1 Groove");
+        let mirror = find(&calls, "solid.mirror");
+        assert_eq!(mirror.len(), 1);
+        assert_eq!(mirror[0]["bodies"], serde_json::json!(["g1 Gear"]));
+        assert_eq!(mirror[0]["plane"]["origin"], serde_json::json!([0.0, 0.0, 5.0]));
+        assert_eq!(mirror[0]["plane"]["normal"], serde_json::json!([0.0, 0.0, 1.0]));
+        assert_eq!(mirror[0]["combine"], true);
+        assert_eq!(mirror[0]["name"], "g1 Mirror");
+    }
+
+    #[test]
+    fn double_helical_is_built_in_the_gear_frame() {
+        let spec = double_helical(|s| { s.face_width = 14.0; s.groove_width = 4.0 });
+        let (_, calls) = run(&spec, &Frame::new([50.0, 1.0, 2.0], Axis::X));
+        let groove = find(&calls, "solid.cylinder");
+        // rows of 5: the groove starts 5 along +X, the mid-plane is at 7
+        assert_eq!(groove[0]["base"], serde_json::json!([55.0, 1.0, 2.0]));
+        assert_eq!(groove[0]["height"], 2.0);
+        assert_eq!(groove[0]["axis"], serde_json::json!([1.0, 0.0, 0.0]));
+        let mirror = find(&calls, "solid.mirror");
+        assert_eq!(mirror[0]["plane"]["origin"], serde_json::json!([57.0, 1.0, 2.0]));
+        assert_eq!(mirror[0]["plane"]["normal"], serde_json::json!([1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn preview_double_helical_leaves_the_rows_apart() {
+        let (built, calls) = run_with(&double_helical(|_| {}), &origin_z(), true);
+        let mirror = find(&calls, "solid.mirror");
+        assert_eq!(mirror[0]["combine"], false);
+        assert_eq!(mirror[0]["body_name"], "g1 Gear Upper");
+        assert_eq!(find(&calls, "solid.cylinder")[0]["targets"], serde_json::json!(["g1 Gear"]));
+        assert_eq!(built.extra_bodies, ["g1 Gear Upper"]);
+        assert_eq!(built.features, vec!["g1 Teeth", "g1 Groove", "g1 Mirror"]);
     }
 
     #[test]

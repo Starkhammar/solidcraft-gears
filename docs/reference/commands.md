@@ -44,7 +44,9 @@ All feature replies: `{"feature": 3, "name": "...", "bodies": [...], "created_bo
 
 ### Centre features (bore, hub, set screw, pockets)
 
-- A join or cut with `targets: [a, b]` works on each listed body it touches and keeps them apart:
+- A join or cut with `targets: [a, b]` works on each listed body it touches and keeps them apart
+  when the tool touches one of them (a join tool touching both unites them: route b of the double
+  helical routes below):
   preview herringbone with hub 16 x 6 and bore 8 gives 2 bodies, `g1 Gear` (z 0..5, 6719.381) and
   `g1 Gear Upper` (z 5..16, with the hub, 7624.160); total 14343.541 = 13941.417 + pi*8^2*6 -
   pi*4^2*16. The whole preview `eval` takes about 7 s.
@@ -83,11 +85,52 @@ linear along its path, and a loft or rails cannot give the exact helix from plan
 plugin keeps mirror + combine for a kept run and leaves the halves apart in preview
 (`combine: false`, `body_name: "<id> Gear Upper"`; the reply's `created_bodies` names the copy).
 
+### Routes to one double helical body (default gear: rows 3.5, groove 3; `run --results --timings`)
+
+Tried on 2026-11-29 with the plugin of the commit before double helical gears: `plugin.run` of a
+helical gear 3.5 wide (`bore_type: "none"`, otherwise dialog defaults: backlash 0.1, root fillet),
+which is exactly the lower row (sweep 3.5 mm, twist 3.429354 deg), then `component.activate` of
+its component and the steps below (groove: `solid.cylinder {diameter: 2 root_r = 37.567112, base:
+[0, 0, 3.5], axis: [0, 0, 1], operation: "join", targets}`; mirror plane `{origin: [0, 0, 5],
+normal: [0, 0, 1]}`). Step times are `--timings` (the feature's own `ms` is 0.3-0.6 s less).
+
+| Route | Steps after the sweep, ms | Sum | Bodies | Volume mm³ |
+|---|---|---|---|---|
+| a. Groove (height 3) join, `solid.mirror {features: ["g1 Teeth"], combine: true}` | 937 + 4627 | 5564 | **2** (`Body1`: a feature mirror is a new body, `combine` does not join it) | 8205.531 + 4880.262 |
+| b. `solid.mirror {bodies, combine: false}`, then groove (height 3) join with `targets: ["g1 Gear", "g1 Gear (2)"]` | 2367 + 3469; 2352 + 3514 | 5836, 5866 | 1 (the join removes `g1 Gear (2)`: a join tool touching two targets unites them) | 13085.792 |
+| b'. The same with `body_name: "g1 Gear Upper"` on the mirror | 2311 + 3454; 2378 + 3569 | 5765, 5947 | 1 | 13085.792 |
+| **c. Half the groove (height 1.5) join, `solid.mirror {bodies, combine: true}`** (kept) | 903 + 4569; 921 + 4640 | **5472, 5561** | 1 | 13085.792 |
+| d. Groove (height 3) join, `solid.mirror {bodies, combine: true}` (the copy's groove overlaps the original's) | 909 + 5763 | 6672 | 1 | 13085.792 |
+| p. `solid.mirror {bodies, combine: false}`, then groove (height 3) join with `targets: ["g1 Gear"]` | 2344 + 927 | 3271 | 2 | 8205.531 + 4880.262 |
+
+Volume: 2 x 4880.262 (one row, measured) + pi x 18.783556^2 x 3 = 13085.792. 363 faces: 2 x 160
+side faces, 2 end faces, 20 tooth ends on each side of the groove (the root arcs lie on the groove
+cylinder, so each shoulder is 20 separate faces) and the groove face.
+
+The union of the two flat half-groove discs is not what costs the time: `--profile` of a kept
+run shows the mirror's `SmBrep::Transform` of the twisted row at about 2.7 s and its boolean at
+about 1.4 s (`solid.mirror` without `combine` alone takes 2.3-2.4 s). `build_teeth` uses route c
+(sweep, half groove, the herringbone mirror); a preview mirrors with `combine: false` and
+`body_name: "<id> Gear Upper"`, as for herringbone (each body then carries half the groove).
+
+| Default double helical (`type: "double_helical"`, dialog defaults, 5 mm bore) | `plugin.run` ms |
+|---|---|
+| kept (1 body, 12873.420 mm³, 364 faces) | 10345, 10366, 10468 |
+| preview (`g1 Gear` and `g1 Gear Upper`, 6436.710 mm³ each) | 9144, 9241 |
+| kept, `bore_type: "none"` (13085.792 mm³) | 9412 |
+| preview, `bore_type: "none"` | 7523 |
+| same session: helical kept / preview, default | 3516 / 3521 |
+| same session: herringbone kept / preview, default | 22585 / 6471 |
+
+A kept run takes more than the brief's 5 s, so the preview leaves the rows apart; it saves only the
+union (about 1.4 s), and its bore then cuts two bodies.
+
 ### Whole `plugin.run` of `create` (`preview` as `plugin.run` sets it)
 
 | Gear | preview: true | preview: false |
 |---|---|---|
 | Herringbone | 3384-3608 ms (2 bodies) | 20094 ms (1 body) |
+| Double helical (2026-11-29, see above) | 9144-9241 ms (2 bodies) | 10345-10468 ms (1 body) |
 | Helical | 1566 ms | 1568 ms |
 | Spur, chamfer 0.5 | 453 ms (no chamfer) | 1255 ms |
 

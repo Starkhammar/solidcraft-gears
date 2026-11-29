@@ -1,6 +1,6 @@
 # Gears for SolidCraft
 
-A SolidCraft plugin that makes **spur, helical and herringbone gears** for 3D printing. You choose the module, tooth count and width, add a bore, hub, set screw or spokes, and the plugin builds the gear as its own component with a revolute joint on its axis, so you can drive it and see it turn. Settings are saved with the design, so you can change a gear later.
+A SolidCraft plugin that makes **spur, helical, herringbone and double helical gears** for 3D printing. You choose the module, tooth count and width, add a bore, hub, set screw or spokes, and the plugin builds the gear as its own component with a revolute joint on its axis, so you can drive it and see it turn. Settings are saved with the design, so you can change a gear later.
 
 Version 0.1.0, for SolidCraft 0.51.2.
 
@@ -18,7 +18,7 @@ The commands then appear in the **Model** ribbon tab, in the Plugins group, and 
 
 ### Create Gear
 
-Opens a dialog. Fill it in and run it; the gear appears in a new component named like `Spur m2 z20`. The dialog shows the preview while you work. A herringbone preview is shown as two halves (two bodies); the final run joins them into one body.
+Opens a dialog. Fill it in and run it; the gear appears in a new component named like `Spur m2 z20`. The dialog shows the preview while you work. A herringbone preview is shown as two halves and a double helical preview as two rows (two bodies); the final run joins them into one body.
 
 From a script, call `plugin.run` with entry `create` and the keys from the table below. Notes:
 
@@ -43,13 +43,14 @@ Lengths are in mm, angles in degrees. "Applies when" says which field must be se
 
 | Key | Meaning | Default | Limits | Applies when |
 |---|---|---|---|---|
-| `type` | Gear type: `spur`, `helical`, `herringbone` | `spur` | | always |
+| `type` | Gear type: `spur`, `helical`, `herringbone`, `double_helical` (two helical rows of opposite hand with a groove between them) | `spur` | | always |
 | `module` | Tooth size (pitch diameter / teeth), mm | 2 | 0.3 to 20 | always |
 | `teeth` | Number of teeth | 20 | 4 to 400 | always |
 | `pressure_angle` | Pressure angle, degrees | 20 | 14.5 to 30 | always |
-| `face_width` | Gear thickness along the axis, mm | 10 | above 0, at most 500; the teeth may twist at most 4 turns over the width (over half the width for herringbone) | always |
-| `helix_angle` | Tooth slant, degrees | 20 | 0 to 45 | `type` is `helical` or `herringbone` |
-| `hand` | `right` or `left` | `right` | | `type` is `helical` or `herringbone` |
+| `face_width` | Gear thickness along the axis, mm | 10 | above 0, at most 500; the teeth may twist at most 4 turns over the width (over one half for herringbone, over one row for double helical) | always |
+| `helix_angle` | Tooth slant, degrees | 20 | 0 to 45 | `type` is `helical`, `herringbone` or `double_helical` |
+| `hand` | `right` or `left`; for herringbone and double helical, the hand of the lower half or row (the other has the opposite hand) | `right` | | `type` is `helical`, `herringbone` or `double_helical` |
+| `groove_width` | Width of the groove between the two rows, mm; `face_width` is the total, each row is (face width - groove width) / 2 | 3 | at least 0.5; each row at least 1 mm wide | `type` is `double_helical` |
 | `profile_shift_mode` | `none`, `auto` or `manual`. Auto shifts the teeth to avoid undercut on small gears | `auto` | | always |
 | `profile_shift` | Shift amount (fraction of module) | 0 | -0.6 to 1 | `profile_shift_mode` is `manual` |
 | `addendum` | Tooth height above the pitch circle, in modules | 1.0 | above 0, at most 1.5; the tip circle must be outside the base circle | always |
@@ -83,7 +84,7 @@ The gear is still made; these are hints that it may print badly.
 - **Undercut**: this tooth count needs a positive profile shift. Set the profile shift to Auto.
 - **Thin tip**: the tooth tip is under 0.4 mm wide.
 - **Small module**: a module under 0.8 is too fine for most printers.
-- **Thin face**: a face width under 0.4 mm is thinner than a print line.
+- **Thin face**: a face width (for a double helical gear, one row's width) under 0.4 mm is thinner than a print line.
 - **Placement ignored** (`placement_ignored`): a rebuild was given another position or axis than where the gear stands; the gear stays where it is.
 
 ## Refusals
@@ -94,7 +95,8 @@ The plugin refuses to build, and tells you which field to change, when:
 - a number is not finite;
 - the teeth would come to a point (too few teeth with a large profile shift);
 - the root circle would pass the centre, or the tip circle would be inside the base circle (see `addendum` and `dedendum`);
-- a helical or herringbone gear is so wide that its teeth would twist more than 4 turns;
+- a helical, herringbone or double helical gear is so wide that its teeth would twist more than 4 turns;
+- a double helical gear's groove is under 0.5 mm, or leaves a tooth row under 1 mm wide;
 - the gear would be more than 2000 mm across;
 - the bore, hub, keyway, set screw or nut trap does not fit (see the limits column);
 - the spokes or holes do not fit: the rim is thinner than one module, the ring for the pockets is under 2 mm wide, the holes would be under 2 mm across, or the spokes would overlap next to the hub or bore. Use fewer, or a thinner rim.
@@ -102,10 +104,11 @@ The plugin refuses to build, and tells you which field to change, when:
 ## Things worth knowing
 
 - A herringbone gear takes about 20 seconds for the final run (the two twisted halves are joined). A kept herringbone rebuild with the default bore took 35.5 seconds in testing. The preview is quick and shows two halves.
+- A double helical gear takes about 10 seconds for the final run (10.3 to 10.5 seconds for the default gear with its 5 mm bore in testing; 22.6 seconds for the default herringbone and 3.5 seconds for the default helical gear on the same machine). Its preview shows the two rows as two bodies and takes about 9 seconds: mirroring the twisted row costs most of the time, not the join.
 - A gear with 200 teeth takes about 15 seconds.
 - Rebuilding a gear that has been turned keeps its angle and its joint.
 - The plugin checks the design each time you use it, by each gear's component. If you rename a gear's body, it still finds the gear and uses the new name. If you rename a gear's component, the plugin can no longer find it (SolidCraft renames the component's placement with it): the gear drops out of the list and its id can no longer be edited, though its body stays in the design. If you delete the body by hand, the gear drops out the same way.
-- A tooth chamfer is only offered on spur gears; the swept helical and herringbone bodies cannot take it. A `tooth_chamfer` sent from a script for a helical or herringbone gear is ignored, not refused.
+- A tooth chamfer is only offered on spur gears; the swept helical, herringbone and double helical bodies cannot take it. A `tooth_chamfer` sent from a script for one of them is ignored, not refused.
 
 ## Build
 
