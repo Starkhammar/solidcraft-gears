@@ -7,13 +7,19 @@ use crate::phase::external_phase;
 use crate::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError};
 use std::f64::consts::PI;
 
-/// The angle alpha with tan(alpha) - alpha = `target`, for `target` in [0, inv(85 deg)].
+/// The angle alpha with tan(alpha) - alpha = `target`, for `target` in [0, inv(85 deg)]; NaN for
+/// any other `target`.
 pub fn inv_inverse(target: f64) -> f64 {
+    if !(0.0..=inv(85.0_f64.to_radians())).contains(&target) {
+        return f64::NAN;
+    }
     if target == 0.0 {
         return 0.0;
     }
-    // Newton on f(a) = tan a - a - target, f'(a) = tan^2 a; inv(a) is about a^3 / 3 near 0.
-    let mut alpha = (3.0 * target).cbrt();
+    // Newton on f(a) = tan a - a - target, f'(a) = tan^2 a. inv(a) >= a^3 / 3, so the cube-root
+    // guess is right of the root; capped below pi / 2 (inv(1.5) is above inv(85 deg)) it stays on
+    // the branch of tan where f is convex and increasing, and Newton falls monotonically to the root.
+    let mut alpha = (3.0 * target).cbrt().min(1.5);
     for _ in 0..50 {
         let tan = alpha.tan();
         let step = (tan - alpha - target) / (tan * tan);
@@ -90,6 +96,9 @@ fn refuse<T>(field: &'static str, reason: impl Into<String>) -> Result<T, SpecEr
     Err(SpecError { field, reason: reason.into() })
 }
 
+/// Values closer than this count as the same.
+const SAME: f64 = 1e-12;
+
 fn type_refusal<T>(picked: &GearType) -> Result<T, SpecError> {
     let name = type_name(picked);
     refuse("type", format!("a {name} gear meshes on a parallel axis only with another {name} gear"))
@@ -103,7 +112,6 @@ fn face_width_refusal<T>() -> Result<T, SpecError> {
 // `!(total >= 1.0)` is meant: it also refuses NaN.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelPair, SpecError> {
-    const SAME: f64 = 1e-12;
     if picked.gear_type != partner.gear_type {
         return type_refusal(&picked.gear_type);
     }
@@ -128,6 +136,15 @@ pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelP
         return face_width_refusal();
     }
     let pair = parallel_geometry(picked, partner);
+    if pair.working_pressure_angle.is_nan() {
+        // No working pressure angle in [0, 85 deg] makes the flanks touch without play.
+        let reason = if cyl_dims(picked).x + cyl_dims(partner).x < 0.0 {
+            "these profile shifts leave the teeth too thin to mesh without play: use less negative shift"
+        } else {
+            "these profile shifts are too large to mesh without play: use less shift"
+        };
+        return refuse("profile_shift", reason);
+    }
     if pair.tip_clearance <= 1e-9 {
         return refuse(
             "teeth",
@@ -177,7 +194,7 @@ pub fn mesh_partner(picked: &GearSpec, req: &PartnerRequest) -> Result<GearSpec,
         return type_refusal(&picked.gear_type);
     }
     let face_width = req.face_width.unwrap_or(picked.face_width);
-    if gear_type == GearType::DoubleHelical && face_width != picked.face_width {
+    if gear_type == GearType::DoubleHelical && (face_width - picked.face_width).abs() > SAME {
         return face_width_refusal();
     }
     let hand = match (&gear_type, &picked.hand) {
@@ -223,6 +240,13 @@ pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> 
     let n = ratio * z1;
     let whole = n.round();
     let given = format!("a ratio of {} gives", format_ratio(ratio));
+    let count = |teeth: f64, decimals: usize| {
+        if teeth.abs() < 1e6 {
+            format!("{teeth:.decimals$}")
+        } else {
+            format_ratio(teeth)
+        }
+    };
     let in_range = |teeth: f64| (4.0..=400.0).contains(&teeth);
     let out_of_range = || {
         format!(
@@ -245,18 +269,23 @@ pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> 
             ),
             _ => out_of_range(),
         };
-        return refuse("ratio", format!("{given} {n:.1} teeth; {suggestion}"));
+        return refuse("ratio", format!("{given} {} teeth; {suggestion}", count(n, 1)));
     }
     if !in_range(whole) {
-        return refuse("ratio", format!("{given} {whole} teeth; {}", out_of_range()));
+        return refuse("ratio", format!("{given} {} teeth; {}", count(whole, 0), out_of_range()));
     }
     Ok(whole as u32)
 }
 
-/// `r` with at most 4 decimals, trailing zeros removed.
+/// `r` with at most 4 decimals, trailing zeros removed; from a million up, as `1.2346e7`.
 pub fn format_ratio(r: f64) -> String {
-    let s = format!("{r:.4}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
+    let trim = |s: &str| s.trim_end_matches('0').trim_end_matches('.').to_string();
+    if r.abs() < 1e6 {
+        return trim(&format!("{r:.4}"));
+    }
+    let s = format!("{r:.4e}");
+    let (mantissa, exponent) = s.split_once('e').unwrap_or((&s, "0"));
+    format!("{}e{exponent}", trim(mantissa))
 }
 
 #[cfg(test)]
@@ -297,12 +326,53 @@ mod tests {
 
     #[test]
     fn inv_inverse_round_trips() {
-        for deg in (5..=60).step_by(5) {
+        for deg in 1..=85 {
             let alpha = (deg as f64).to_radians();
             let back = inv_inverse(inv(alpha));
             assert!((back - alpha).abs() < 1e-12, "{deg} deg: {back} != {alpha}");
         }
         assert_eq!(inv_inverse(0.0), 0.0);
+    }
+
+    #[test]
+    fn inv_inverse_is_nan_outside_its_domain() {
+        assert!(inv_inverse(-1e-9).is_nan());
+        assert!(inv_inverse(inv(85.0_f64.to_radians()) * (1.0 + 1e-9)).is_nan());
+        assert!(inv_inverse(f64::NAN).is_nan());
+        assert!(inv_inverse(f64::INFINITY).is_nan());
+        let tiny = inv_inverse(1e-12);
+        assert!(tiny > 0.0 && tiny < 1e-3, "{tiny}");
+    }
+
+    #[test]
+    fn shifts_too_negative_for_a_tight_mesh_are_refused() {
+        let thin = spur(20, ShiftMode::Manual(-0.6));
+        assert!(thin.validate().is_ok());
+        let e = check_external(&thin, &thin).unwrap_err();
+        assert_eq!(e.field, "profile_shift");
+        assert_eq!(e.reason, "these profile shifts leave the teeth too thin to mesh without play: use less negative shift");
+
+        let picked = GearSpec { pressure_angle_deg: 14.5, ..spur(12, ShiftMode::Manual(-0.6)) };
+        assert!(picked.validate().is_ok());
+        let e = mesh_partner(&picked, &request(40, picked.centre.clone())).unwrap_err();
+        assert_eq!(e.field, "profile_shift");
+    }
+
+    #[test]
+    fn shifts_at_the_tight_mesh_limit_still_have_a_geometry() {
+        // inv(alpha_t) + 2 tan(alpha_n) (x1 + x2) / (z1 + z2) = 0 at x = -inv(20 deg) 40 / (4 tan 20 deg) each.
+        let alpha = 20.0_f64.to_radians();
+        let limit = -inv(alpha) * 40.0 / (4.0 * alpha.tan());
+        for x in [limit * (1.0 - 1e-12), limit * 0.999] {
+            let s = spur(20, ShiftMode::Manual(x));
+            let p = parallel_geometry(&s, &s);
+            assert!(p.working_pressure_angle >= 0.0 && p.working_pressure_angle < 0.05, "{x}: {p:?}");
+            assert!(p.centre_distance.is_finite() && p.contact_ratio.is_finite(), "{x}: {p:?}");
+            // Refused, if at all, by another rule.
+            if let Err(e) = check_external(&s, &s) {
+                assert_ne!(e.field, "profile_shift", "{x}: {e:?}");
+            }
+        }
     }
 
     #[test]
@@ -473,6 +543,9 @@ mod tests {
         let e = mesh_partner(&picked, &PartnerRequest { face_width: Some(12.0), ..request(30, picked.centre.clone()) })
             .unwrap_err();
         assert_eq!(e.field, "face_width");
+        // The same width to rounding, as check_external allows it.
+        let req = PartnerRequest { face_width: Some(10.0 + 1e-13), ..request(30, picked.centre.clone()) };
+        assert!(mesh_partner(&picked, &req).is_ok());
     }
 
     #[test]
@@ -542,6 +615,18 @@ mod tests {
             "a ratio of 1.1235 gives 7.9 teeth; the nearest ratios with whole teeth are 1 (7 teeth) and 1.1429 (8 teeth)"
         );
         assert_eq!(reason(20, 25.0), "a ratio of 25 gives 500 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20");
+        assert_eq!(
+            reason(20, 20.53),
+            "a ratio of 20.53 gives 410.6 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20"
+        );
+        assert_eq!(
+            reason(20, 1e300),
+            "a ratio of 1e300 gives 2e301 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20"
+        );
+        assert_eq!(
+            reason(20, 1.234567e7),
+            "a ratio of 1.2346e7 gives 2.4691e8 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20"
+        );
     }
 
     #[test]
@@ -550,5 +635,8 @@ mod tests {
         assert_eq!(format_ratio(1.55), "1.55");
         assert_eq!(format_ratio(2.0), "2");
         assert_eq!(format_ratio(4.0 / 3.0), "1.3333");
+        assert_eq!(format_ratio(999_999.0), "999999");
+        assert_eq!(format_ratio(1e6), "1e6");
+        assert_eq!(format_ratio(1.5e300), "1.5e300");
     }
 }

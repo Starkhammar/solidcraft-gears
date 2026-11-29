@@ -80,6 +80,53 @@ mod tests {
         assert!((0.0..pitch).contains(&tiny_below), "{tiny_below}");
     }
 
+    /// `angle` brought into [-period / 2, period / 2).
+    fn centred(angle: f64, period: f64) -> f64 {
+        (angle + period / 2.0).rem_euclid(period) - period / 2.0
+    }
+
+    #[test]
+    fn a_partner_space_faces_a_picked_tooth_at_the_mid_plane() {
+        use std::f64::consts::PI;
+        let with = |gear_type: GearType, hand: Hand, teeth: u32, width: f64| {
+            let base = helical(teeth, hand, ShiftMode::None, width);
+            GearSpec { gear_type, groove_width: 3.0, ..base }
+        };
+        // (family, picked width, partner width)
+        let families = [
+            (GearType::Spur, 10.0, 6.0),
+            (GearType::Helical, 10.0, 6.0),
+            (GearType::Helical, 4.0, 13.0),
+            (GearType::Herringbone, 10.0, 10.0),
+            (GearType::DoubleHelical, 10.0, 10.0),
+        ];
+        for (family, w1, w2) in families {
+            for (z1, z2) in [(20, 40), (12, 31), (17, 23), (31, 12)] {
+                let picked = with(family.clone(), Hand::Right, z1, w1);
+                let partner = with(family.clone(), Hand::Left, z2, w2);
+                let (p1, p2) = (2.0 * PI / z1 as f64, 2.0 * PI / z2 as f64);
+                for psi_deg in [0.0_f64, 3.3, 11.0, 47.0, -130.0] {
+                    for theta_deg in [0.0_f64, 30.0, 37.0, 181.0, -75.0] {
+                        let (psi, theta) = (psi_deg.to_radians(), theta_deg.to_radians());
+                        let phi = external_phase(&picked, &partner, psi, theta);
+                        // At the mid-plane the picked gear's teeth lie at psi + its twist + k p1 (tooth
+                        // 0 on +X at the lower face, counter-clockwise positive). Turn the pair back
+                        // until one of them points at theta; the partner turns the other way by z1/z2.
+                        let u = centred(psi + mid_twist(&picked) - theta, p1);
+                        let partner_mid = phi + mid_twist(&partner) + u * z1 as f64 / z2 as f64;
+                        // The partner's spaces lie half a pitch past its teeth; one must face theta + pi.
+                        let off = centred(theta + PI - (partner_mid + p2 / 2.0), p2);
+                        assert!(
+                            off.abs() < 1e-9,
+                            "{family:?} z{z1} w{w1} + z{z2} w{w2}, psi {psi_deg}, theta {theta_deg}: off by {} deg",
+                            off.to_degrees()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn external_phase_reference_values() {
         // (picked, partner, picked rotation, position angle, partner phase), degrees
