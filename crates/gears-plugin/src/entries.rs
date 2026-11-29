@@ -8,7 +8,7 @@ use crate::build::teeth::build_teeth;
 use crate::frame::Frame;
 use crate::host::{Host, HostError};
 use crate::params::{parse_create, to_params, Placement};
-use crate::store::{GearRecord, Store};
+use crate::store::{read_joints, GearRecord, Store};
 use gear_math::dims::{cyl_dims, CylDims};
 use gear_math::spec::{GearSpec, GearType, SpecError};
 use gear_math::warnings::warnings;
@@ -62,8 +62,9 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let preview = host.is_preview()?;
     let mut store = Store::load(host)?;
     // Gears whose component or body is gone are dropped, and renamed bodies refreshed, before
-    // any lookup; the save below keeps that.
+    // any lookup, and links SolidCraft no longer holds dropped; the save below keeps that.
     store.reconcile(host)?;
+    store.check_links(&read_joints(host)?);
     let dims = cyl_dims(spec);
     let mut notes = Vec::new();
 
@@ -186,11 +187,12 @@ fn unknown_gear_id(id: &str) -> EntryError {
 }
 
 /// List Gears: every gear in the design with its parameters, after dropping the gears whose
-/// component or body is gone. A read entry: the dropped gears and current body names are
-/// reported, not saved.
+/// component or body is gone and the links SolidCraft no longer holds. A read entry: the dropped
+/// gears, lost links and current body names are reported, not saved.
 fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
     let mut store = Store::load(host)?;
     let dropped = store.reconcile(host)?.dropped;
+    let lost = store.check_links(&read_joints(host)?);
     let gears: Vec<Value> = store
         .gears
         .iter()
@@ -209,6 +211,9 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
     let mut reply = json!({"gears": gears, "links": links, "dropped": dropped, "unreadable": unreadable});
     if !store.unreadable_links.is_empty() {
         reply["unreadable_links"] = store.unreadable_links.iter().map(|u| json!({"link": u.raw, "reason": u.reason})).collect();
+    }
+    if !lost.is_empty() {
+        reply["lost_links"] = lost.iter().map(|l| json!({"a": l.a, "b": l.b, "kind": l.kind})).collect();
     }
     Ok(reply)
 }
@@ -239,6 +244,7 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     };
     let mut store = Store::load(host)?;
     let reconciled = store.reconcile(host)?;
+    let lost = store.check_links(&read_joints(host)?);
     let id = match (body, gear_id) {
         (Some(body), _) => match (store.find_by_body(body), store.find_unreadable_by_body(body)) {
             (Some(id), _) => id,
@@ -252,7 +258,7 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let record = &store.gears[id];
     let form = to_params(&record.spec, &record.placement, Some(id));
     let id = id.to_string();
-    if reconciled.changed() {
+    if reconciled.changed() || !lost.is_empty() {
         store.save(host)?;
     }
     if body.is_none() {
@@ -1054,6 +1060,52 @@ mod tests {
         assert_eq!(reply["gear"], "g1");
         // a design without a same-named component: activated by name, as stage 1 did
         assert_eq!(find(&host, "component.activate"), [&json!({"component": "Spur m2 z20"})]);
+    }
+
+    #[test]
+    fn list_reports_lost_links_only_when_some() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "create", &json!({"pos_x": 40})).unwrap();
+        crate::build::assembly::link_gears(&mut host, "g1 Axis", "g2 Axis", 20, 20, false).unwrap();
+        host.document["links"] = json!([{"a": "g1", "b": "g2", "kind": "gear"}]);
+        // SolidCraft holds the link: it is listed, nothing lost
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(reply["links"], json!([{"a": "g1", "b": "g2", "kind": "gear"}]));
+        assert!(reply.get("lost_links").is_none(), "{reply}");
+
+        // the link was deleted in SolidCraft
+        host.motion_links.clear();
+        host.calls.clear();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(reply["links"], json!([]));
+        assert_eq!(reply["lost_links"], json!([{"a": "g1", "b": "g2", "kind": "gear"}]));
+        assert!(!commands(&host).contains(&"storage.set"));
+        let order = commands(&host);
+        let at = |c: &str| order.iter().position(|o| *o == c).unwrap();
+        assert!(at("component.list") < at("joint.list"));
+        assert_eq!(host.document["links"].as_array().unwrap().len(), 1);
+
+        // the next create saves without it
+        execute(&mut host, "create", &json!({"pos_x": 100})).unwrap();
+        assert_eq!(host.document["links"], json!([]));
+        assert_eq!(host.document["gears"].as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn edit_saves_when_a_link_was_lost() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        execute(&mut host, "create", &json!({"pos_x": 40})).unwrap();
+        host.document["links"] = json!([{"a": "g1", "b": "g2", "kind": "gear"}]);
+        host.calls.clear();
+        execute(&mut host, "edit", &json!({"gear_id": "g1"})).unwrap();
+        assert_eq!(commands(&host).iter().filter(|c| **c == "storage.set").count(), 1);
+        assert_eq!(host.document["links"], json!([]));
+        // a rebuild also checks the links
+        host.document["links"] = json!([{"a": "g1", "b": "g2", "kind": "gear"}]);
+        execute(&mut host, "create", &json!({"gear_id": "g2", "face_width": 12})).unwrap();
+        assert_eq!(host.document["links"], json!([]));
     }
 
     #[test]

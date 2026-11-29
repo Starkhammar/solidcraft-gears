@@ -1,7 +1,7 @@
 //! Each gear is its own component, placed in the root and turning on a revolute joint about its
 //! axis. The gear's features are made while its component is active, so they land in it.
 
-use crate::frame::Frame;
+use crate::frame::{placement_matrix, Frame};
 use crate::host::{Host, HostError, HostErrorKind};
 use crate::store::GearRecord;
 use serde_json::{json, Value};
@@ -22,14 +22,68 @@ pub fn begin_component(host: &mut dyn Host, id: &str, name: &str) -> Result<(Str
 /// The placement is freed unconditionally: `grounded: false` is a no-op for every gear but the
 /// design's first part, and this way the create reply need not be carried here.
 pub fn finish_component(host: &mut dyn Host, id: &str, occurrence: &str, frame: &Frame) -> Result<String, HostError> {
+    finish_partner(host, id, occurrence, frame, frame)
+}
+
+/// Returns to the root, frees the placement and moves it so that what was built in `built`
+/// stands in `placed` (`occurrence.move` with `to_matrix`; no move when they are the same).
+fn place(host: &mut dyn Host, occurrence: &str, built: &Frame, placed: &Frame) -> Result<(), HostError> {
     host.run("component.activate.parent", json!({}))?;
     host.run("occurrence.ground", json!({"occurrence": occurrence, "grounded": false}))?;
+    if !built.approx_eq(placed, 1e-12) {
+        host.run("occurrence.move", json!({"occurrence": occurrence, "to_matrix": placement_matrix(built, placed)}))?;
+    }
+    Ok(())
+}
+
+/// [`finish_component`] for a gear built in `built` that belongs in `placed`: the placement is
+/// moved there first, then joined to the root by a revolute joint about `placed`'s axis, which
+/// takes the moved pose as its zero (V3, V4). Returns the joint's name, `<id> Axis`.
+pub fn finish_partner(host: &mut dyn Host, id: &str, occurrence: &str, built: &Frame, placed: &Frame) -> Result<String, HostError> {
+    place(host, occurrence, built, placed)?;
     let name = format!("{id} Axis");
     host.run(
         "joint.as_built",
-        json!({"type": "revolute", "a": 0, "b": occurrence, "at": {"point": frame.origin, "z": frame.z}, "name": name}),
+        json!({"type": "revolute", "a": 0, "b": occurrence, "at": {"point": placed.origin, "z": placed.z}, "name": name}),
     )?;
     Ok(name)
+}
+
+/// [`finish_partner`] for a gear locked to another gear's shaft: the moved placement is joined to
+/// `base` (the base gear's placement, by id or name) by a rigid joint (V7). Returns the joint's
+/// name, `<id> Shaft`.
+pub fn finish_locked(
+    host: &mut dyn Host,
+    id: &str,
+    occurrence: &str,
+    built: &Frame,
+    placed: &Frame,
+    base: Value,
+) -> Result<String, HostError> {
+    place(host, occurrence, built, placed)?;
+    let name = format!("{id} Shaft");
+    host.run("joint.as_built", json!({"type": "rigid", "a": base, "b": occurrence, "name": name}))?;
+    Ok(name)
+}
+
+/// Links two gears' revolute joints with `joint.gear`, by tooth counts (on crossed axes the
+/// pitch radii ratio is not the tooth ratio, V2); `b` keeps its pose (V1). Returns the link's index.
+pub fn link_gears(
+    host: &mut dyn Host,
+    a_joint: &str,
+    b_joint: &str,
+    a_teeth: u32,
+    b_teeth: u32,
+    internal: bool,
+) -> Result<u64, HostError> {
+    let mut params = json!({"a": a_joint, "b": b_joint, "ra": a_teeth, "rb": b_teeth});
+    if internal {
+        params["internal"] = json!(true);
+    }
+    let reply = host.run("joint.gear", params)?;
+    reply["link"]
+        .as_u64()
+        .ok_or_else(|| failed(format!("joint.gear for {a_joint} and {b_joint} replied without a link: {reply}")))
 }
 
 fn components(list: &Value) -> impl Iterator<Item = &Value> {
@@ -183,6 +237,83 @@ mod tests {
             {"id": 8, "name": "Spur m2 z20", "features": ["g1 Teeth"], "occurrences": [{"id": 9, "component": 8, "name": "Spur m2 z20:2"}]},
             {"id": 12, "name": "Other", "features": [], "occurrences": [{"id": 13, "component": 12, "name": "Other:1"}]},
         ]})
+    }
+
+    fn names(host: &FakeHost) -> Vec<&str> {
+        host.calls.iter().map(|(c, _)| c.as_str()).collect()
+    }
+
+    #[test]
+    fn finish_partner_moves_before_the_joint() {
+        let built = Frame::new([40.0, 0.0, 0.0], Axis::Z);
+        let placed = built.turned(9f64.to_radians());
+        let mut host = FakeHost::default();
+        let joint = finish_partner(&mut host, "g2", "P2:1", &built, &placed).unwrap();
+        assert_eq!(joint, "g2 Axis");
+        assert_eq!(names(&host), ["component.activate.parent", "occurrence.ground", "occurrence.move", "joint.as_built"]);
+        assert_eq!(host.calls[1].1, json!({"occurrence": "P2:1", "grounded": false}));
+        assert_eq!(host.calls[2].1, json!({"occurrence": "P2:1", "to_matrix": placement_matrix(&built, &placed)}));
+        assert_eq!(
+            host.calls[3].1,
+            json!({"type": "revolute", "a": 0, "b": "P2:1", "at": {"point": [40.0, 0.0, 0.0], "z": placed.z}, "name": "g2 Axis"})
+        );
+
+        let mut host = FakeHost::default();
+        finish_partner(&mut host, "g2", "P2:1", &built, &built).unwrap();
+        assert_eq!(names(&host), ["component.activate.parent", "occurrence.ground", "joint.as_built"]);
+    }
+
+    #[test]
+    fn finish_locked_makes_a_rigid_joint() {
+        let built = Frame::new([0.0, 0.0, 10.0], Axis::Z);
+        let placed = built.turned(0.5);
+        let mut host = FakeHost::default();
+        let joint = finish_locked(&mut host, "g2", "P3:1", &built, &placed, json!(3)).unwrap();
+        assert_eq!(joint, "g2 Shaft");
+        assert_eq!(names(&host), ["component.activate.parent", "occurrence.ground", "occurrence.move", "joint.as_built"]);
+        assert_eq!(host.calls[3].1, json!({"type": "rigid", "a": 3, "b": "P3:1", "name": "g2 Shaft"}));
+        assert_eq!(host.joints.len(), 1);
+        assert_eq!(host.joints[0].kind, "rigid");
+    }
+
+    #[test]
+    fn link_gears_uses_tooth_counts() {
+        let mut host = FakeHost::default();
+        let frame = Frame::new([0.0; 3], Axis::Z);
+        finish_component(&mut host, "g1", "P1:1", &frame).unwrap();
+        finish_component(&mut host, "g2", "P2:1", &frame.moved([60.0, 0.0, 0.0])).unwrap();
+        host.calls.clear();
+        assert_eq!(link_gears(&mut host, "g1 Axis", "g2 Axis", 20, 40, false).unwrap(), 0);
+        assert_eq!(host.calls, [("joint.gear".to_string(), json!({"a": "g1 Axis", "b": "g2 Axis", "ra": 20, "rb": 40}))]);
+        assert_eq!(link_gears(&mut host, "g1 Axis", "g2 Axis", 20, 40, true).unwrap(), 1);
+        assert_eq!(host.calls[1].1, json!({"a": "g1 Axis", "b": "g2 Axis", "ra": 20, "rb": 40, "internal": true}));
+        let ids: Vec<u64> = host.joints.iter().map(|j| j.id).collect();
+        assert_eq!(host.motion_links[0].a, ids[0]);
+        assert_eq!(host.motion_links[0].b, ids[1]);
+        assert_eq!(host.motion_links[1].coupling, json!({"type": "gear", "ra": 20, "rb": 40, "internal": true}));
+    }
+
+    #[test]
+    fn the_fake_moves_the_placement_and_lists_joints() {
+        let mut host = FakeHost::default();
+        host.run("component.create", json!({"name": "P2", "parent": "root", "activate": true})).unwrap();
+        let built = Frame::new([40.0, 0.0, 0.0], Axis::Z);
+        let placed = built.turned(9f64.to_radians());
+        finish_partner(&mut host, "g2", "P2:1", &built, &placed).unwrap();
+        // the placement's transform carries the built frame onto the placed one
+        let m = host.parts[0].transform.unwrap();
+        assert!(built.transformed(&m).approx_eq(&placed, 1e-12));
+        // also by the placement's id
+        host.run("occurrence.move", json!({"occurrence": 3, "to_matrix": placement_matrix(&built, &built)})).unwrap();
+        assert!(built.transformed(&host.parts[0].transform.unwrap()).approx_eq(&built, 1e-12));
+        link_gears(&mut host, "g2 Axis", "g2 Axis", 10, 20, false).unwrap();
+        let list = host.run("joint.list", json!({})).unwrap();
+        let id = host.joints[0].id;
+        assert_eq!(list["joints"], json!([{"id": id, "name": "g2 Axis", "type": "revolute", "a": 0, "b": "P2:1"}]));
+        assert_eq!(list["links"], json!([{"a": id, "b": id, "coupling": {"type": "gear", "ra": 10, "rb": 20}}]));
+        // deleting a joint takes its links with it (commands.md)
+        host.run("joint.delete", json!({"joint": "g2 Axis"})).unwrap();
+        assert!(host.joints.is_empty() && host.motion_links.is_empty());
     }
 
     #[test]

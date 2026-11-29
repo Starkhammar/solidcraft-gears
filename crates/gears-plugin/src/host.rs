@@ -51,11 +51,35 @@ pub struct FakeHost {
     /// (`component.list`), and which one is active (none: the root).
     pub parts: Vec<FakeComponent>,
     pub active: Option<usize>,
+    /// The design's joints (`joint.as_built`) and the motion links between them (`joint.gear`),
+    /// as `joint.list` gives them.
+    pub joints: Vec<FakeJoint>,
+    pub motion_links: Vec<FakeLink>,
     components: u64,
     sketches: u64,
     features: u64,
     /// Curves made in the current sketch, per id prefix (s, a, l, c).
     curves: std::collections::HashMap<&'static str, usize>,
+}
+
+/// A joint of the fake design: its id, name, type and the two ends as the command gave them.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FakeJoint {
+    pub id: u64,
+    pub name: String,
+    pub kind: String,
+    pub a: Value,
+    pub b: Value,
+}
+
+/// A motion link between two joints, by joint id, with its coupling as `joint.list` gives it.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FakeLink {
+    pub a: u64,
+    pub b: u64,
+    pub coupling: Value,
 }
 
 /// A component of the fake design.
@@ -94,6 +118,11 @@ impl FakeHost {
     /// A host whose runs are previews.
     pub fn previewing() -> FakeHost {
         FakeHost { preview: true, ..FakeHost::default() }
+    }
+
+    /// The id of the joint a command names, by name or by id.
+    fn joint_id(&self, joint: &Value) -> Option<u64> {
+        self.joints.iter().find(|j| *joint == j.name.as_str() || joint.as_u64() == Some(j.id)).map(|j| j.id)
     }
 
     fn new_curves(&mut self, prefix: &'static str, count: usize) -> Value {
@@ -158,7 +187,64 @@ impl Host for FakeHost {
             }
             "joint.as_built" => {
                 self.features += 1;
+                let name = params["name"].as_str().unwrap_or_default().to_string();
+                let kind = params["type"].as_str().unwrap_or_default().to_string();
+                self.joints.push(FakeJoint { id: self.features, name, kind, a: params["a"].clone(), b: params["b"].clone() });
                 json!({"joint": self.features, "name": params["name"]})
+            }
+            "joint.gear" => {
+                let (Some(a), Some(b)) = (self.joint_id(&params["a"]), self.joint_id(&params["b"])) else {
+                    let message = format!("joint.gear: no joint {} or {}", params["a"], params["b"]);
+                    self.calls.push((command.to_string(), params));
+                    return Err(HostError { kind: HostErrorKind::CommandFailed, message });
+                };
+                let mut coupling = json!({"type": "gear", "ra": params["ra"], "rb": params["rb"]});
+                let internal = params["internal"] == true;
+                if internal {
+                    coupling["internal"] = json!(true);
+                }
+                let ratio = params["ra"].as_f64().unwrap_or(0.0) / params["rb"].as_f64().unwrap_or(1.0);
+                self.motion_links.push(FakeLink { a, b, coupling });
+                json!({"link": self.motion_links.len() - 1, "ratio": if internal { ratio } else { -ratio }})
+            }
+            "joint.list" => {
+                let joints: Vec<Value> =
+                    self.joints.iter().map(|j| json!({"id": j.id, "name": j.name, "type": j.kind, "a": j.a, "b": j.b})).collect();
+                let links: Vec<Value> = self.motion_links.iter().map(|l| json!({"a": l.a, "b": l.b, "coupling": l.coupling})).collect();
+                json!({"joints": joints, "links": links})
+            }
+            "joint.delete" => {
+                // A deleted joint takes its links with it (commands.md).
+                if let Some(index) = params["link"].as_u64() {
+                    self.motion_links.remove(index as usize);
+                    json!({"deleted_link": index})
+                } else {
+                    let id = self.joint_id(&params["joint"]);
+                    self.joints.retain(|j| Some(j.id) != id);
+                    self.motion_links.retain(|l| Some(l.a) != id && Some(l.b) != id);
+                    json!({"deleted": id})
+                }
+            }
+            "occurrence.move" => {
+                // to_matrix: row-major 3x4; the transform is column-major 4x4 (m[column][row]).
+                // A placement the fake does not hold (no component made) is only recorded.
+                let m: Vec<f64> = params["to_matrix"].as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+                assert_eq!(m.len(), 12, "occurrence.move: to_matrix must be a 3x4 matrix: {params}");
+                let t: [[f64; 4]; 4] = std::array::from_fn(|col| {
+                    std::array::from_fn(|row| match row {
+                        3 => f64::from(u8::from(col == 3)),
+                        _ => m[4 * row + col],
+                    })
+                });
+                let occurrence = &params["occurrence"];
+                if let Some(part) = self
+                    .parts
+                    .iter_mut()
+                    .find(|p| *occurrence == format!("{}:1", p.name).as_str() || occurrence.as_u64() == Some(p.occurrence_id))
+                {
+                    part.transform = Some(t);
+                }
+                json!({"occurrence": occurrence, "transform": t, "pending": false})
             }
             "component.activate" => {
                 let Some(i) = self.parts.iter().position(|p| p.is(&params["component"])) else {

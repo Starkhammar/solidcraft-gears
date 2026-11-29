@@ -194,6 +194,31 @@ Not tried on spur or herringbone, since none works on helical. `build/teeth.rs` 
   `{"component", "grounded", "id", "name", "parent", "transform"}` (identity transforms included);
   `compact: true` leaves identity transforms out. The root is listed too (id 0, named after the
   design).
+### Placing a partner, gear links and the joint check (stage 2a)
+
+Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, while building
+`finish_partner`, `link_gears` and `check_links` (`solidcraft-cli run --results`, two components
+`P1`, `P2` holding a cylinder each, revolute joints `j1` at (0, 0, 0) and `j2` at (20, 0, 0)).
+
+| Command | Parameters used | Reply |
+|---|---|---|
+| `occurrence.move` | `occurrence`, `to_matrix: [12 numbers]` (row-major 3x4, translation last in each row: the absolute placement) | `{"occurrence", "transform" (column-major 4x4, as `component.list`), "pending"}` (V3) |
+| `joint.as_built` (rigid) | `type: "rigid"`, `a: <base placement>` (id or name), `b: "<component>:1"`, `name` | the joint turns with `a` (V7) |
+| `joint.gear` | `a`, `b` (joint names or ids), `ra`, `rb` (tooth counts work, V2), `internal?: true` | `{"link": 0, "ratio": -0.5}`; with `internal: true`, `ratio` +0.5 (here) |
+| `joint.list` | `{}` | `{"joints": [{"id", "name", "type", "a", "b", ...}], "links": [{"a", "b" (joint ids), "coupling": {"type": "gear", "ra", "rb", "internal"?}, "offset", "ratio", ...}]}` (V8); an empty design gives `"joints": [], "links": []` (here) |
+| `joint.delete` | `joint` (id or name), or `link` (index) | `{"deleted": 7, ...}`; `{"deleted_link": 0}` (here) |
+
+- **A deleted joint takes its links with it** (here): `joint.gear {a: "j1", b: "j2", ra: 20, rb:
+  40, internal: true}`, then `joint.delete {joint: "j1"}`: `joint.list` gives only `j2` and
+  `"links": []`. `joint.delete {link: 0}` removes only the link (both joints stay).
+- `occurrence.move` before `joint.as_built`: the joint takes the moved pose as its zero (V4), so
+  `finish_partner` moves the partner's placement first and joins it after.
+- `joint.gear` keeps `b` where it is and records the difference as the link's `offset` (V1).
+- `Store::check_links` (run by `create`, `edit` and `list` after `reconcile`, from `joint.list
+  {}`) keeps a `gear` or `crossed` link while a `gear` coupling joins the two gears' joints, and a
+  `shaft` link while gear `b`'s own joint (its `lock`) exists; `list` reports the others as
+  `lost_links`, `create` and `edit` save without them.
+
 - A design with plugin data cannot be saved as `.json` ("this design holds plugin files that a
   .json design can't carry: save it as a .sc design"), so a plugin case's `design` holding gears
   data is a `.sc` file (`gears/tests/one-spur.sc`, made by `gears/tests/make/one-spur.json`;

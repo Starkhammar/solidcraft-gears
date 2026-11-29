@@ -47,6 +47,42 @@ pub struct Link {
     pub kind: String,
 }
 
+/// The kinds of link between two gears.
+pub mod kinds {
+    /// Two gears meshing on parallel axes: a `joint.gear` link between their joints.
+    pub const GEAR: &str = "gear";
+    /// Two gears meshing on crossed axes: also a `joint.gear` link.
+    pub const CROSSED: &str = "crossed";
+    /// Gear `b` locked to gear `a`'s shaft by a rigid joint, its `lock`.
+    pub const SHAFT: &str = "shaft";
+}
+
+/// The design's joints and motion links as `joint.list` gives them: joint ids by name, and each
+/// link's two joint ids with its coupling type.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Joints {
+    pub ids: BTreeMap<String, u64>,
+    pub links: Vec<(u64, u64, String)>,
+}
+
+/// Reads the design's joints and links (`joint.list {}`); an entry missing a key is left out.
+pub fn read_joints(host: &mut dyn Host) -> Result<Joints, HostError> {
+    let reply = host.run("joint.list", json!({}))?;
+    let ids = reply["joints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|j| Some((j["name"].as_str()?.to_string(), j["id"].as_u64()?)))
+        .collect();
+    let links = reply["links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| Some((l["a"].as_u64()?, l["b"].as_u64()?, l["coupling"]["type"].as_str()?.to_string())))
+        .collect();
+    Ok(Joints { ids, links })
+}
+
 /// The data format the design's gears data was saved in, and the one this plugin writes, as
 /// `storage.get` reports them (`format` is null in a design without gears data).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -328,6 +364,49 @@ impl Store {
                 _ => false,
             })
             .map(|(id, _)| id.as_str())
+    }
+
+    /// Removes and returns the links SolidCraft no longer holds: a `gear` or `crossed` link is
+    /// kept while `joints` has a `gear` coupling between the two gears' `joint`s (either way
+    /// round), a `shaft` link while `joints` has gear `b`'s own joint (its `lock`). A link of
+    /// another kind, or naming a gear that is not readable here, is kept. Nothing is saved here.
+    pub fn check_links(&mut self, joints: &Joints) -> Vec<Link> {
+        let id_of = |gear: &str, own: bool| {
+            let record = self.gears.get(gear)?;
+            Some(joints.ids.get(if own { record.own_joint() } else { &record.joint }).copied())
+        };
+        let holds = |link: &Link| -> bool {
+            match link.kind.as_str() {
+                kinds::GEAR | kinds::CROSSED => match (id_of(&link.a, false), id_of(&link.b, false)) {
+                    (Some(Some(a)), Some(Some(b))) => joints
+                        .links
+                        .iter()
+                        .any(|(x, y, coupling)| coupling == "gear" && ((*x, *y) == (a, b) || (*x, *y) == (b, a))),
+                    (Some(_), Some(_)) => false,
+                    _ => true,
+                },
+                kinds::SHAFT => match (self.gears.contains_key(&link.a), id_of(&link.b, true)) {
+                    (true, Some(id)) => id.is_some(),
+                    _ => true,
+                },
+                _ => true,
+            }
+        };
+        let (kept, lost): (Vec<Link>, Vec<Link>) = std::mem::take(&mut self.links).into_iter().partition(|l| holds(l));
+        self.links = kept;
+        lost
+    }
+
+    /// The other ends of gear `id`'s `gear` and `crossed` links, sorted.
+    pub fn mates_of(&self, id: &str) -> Vec<String> {
+        let mut mates: Vec<String> = self
+            .links
+            .iter()
+            .filter(|l| l.kind == kinds::GEAR || l.kind == kinds::CROSSED)
+            .filter_map(|l| if l.a == id { Some(l.b.clone()) } else if l.b == id { Some(l.a.clone()) } else { None })
+            .collect();
+        mates.sort();
+        mates
     }
 
     /// A fresh gear id: "g1", "g2", ..., never one a record already has.
@@ -667,6 +746,84 @@ mod tests {
         let e = Store::load(&mut host).unwrap_err();
         assert_eq!(e.kind, HostErrorKind::CommandFailed);
         assert!(e.message.contains("cannot be read"), "{}", e.message);
+    }
+
+    fn link(a: &str, b: &str, kind: &str) -> Link {
+        Link { a: a.into(), b: b.into(), kind: kind.into() }
+    }
+
+    #[test]
+    fn check_links_drops_links_solidcraft_lost() {
+        let mut store = two_gears();
+        store.gears.get_mut("g2").unwrap().lock = Some("g2 Shaft".into());
+        let ids = BTreeMap::from([("g1 Axis".to_string(), 5), ("g2 Axis".to_string(), 10), ("g2 Shaft".to_string(), 11)]);
+        let gear = link("g1", "g2", kinds::GEAR);
+        let crossed = link("g2", "g1", kinds::CROSSED);
+        let shaft = link("g1", "g2", kinds::SHAFT);
+        let rack = link("g1", "g2", "rack");
+        store.links = vec![gear.clone(), crossed.clone(), shaft.clone(), rack.clone()];
+
+        // a gear link either way round keeps both gear and crossed links
+        let joints = Joints { ids: ids.clone(), links: vec![(10, 5, "gear".into())] };
+        assert!(store.check_links(&joints).is_empty());
+        assert_eq!(store.links.len(), 4);
+
+        // a coupling of another type does not count; the shaft link stays while g2 Shaft is there
+        let joints = Joints { ids: ids.clone(), links: vec![(5, 10, "rack_pinion".into())] };
+        assert_eq!(store.check_links(&joints), [gear.clone(), crossed.clone()]);
+        assert_eq!(store.links, [shaft.clone(), rack.clone()]);
+
+        // g2 Shaft gone: the shaft link goes; an unknown kind is kept
+        let mut without_shaft = ids.clone();
+        without_shaft.remove("g2 Shaft");
+        assert_eq!(store.check_links(&Joints { ids: without_shaft, links: vec![] }), [shaft]);
+        assert_eq!(store.links, [rack]);
+    }
+
+    #[test]
+    fn check_links_keeps_links_of_gears_it_cannot_read() {
+        let mut store = two_gears();
+        store.links = vec![link("g1", "g7", kinds::GEAR), link("g7", "g2", kinds::SHAFT)];
+        assert!(store.check_links(&Joints::default()).is_empty());
+        assert_eq!(store.links.len(), 2);
+        // without a lock, a shaft link is checked against the gear's own joint
+        store.links = vec![link("g1", "g2", kinds::SHAFT), link("g2", "g1", kinds::GEAR)];
+        let joints = Joints { ids: BTreeMap::from([("g2 Axis".to_string(), 10)]), links: vec![] };
+        assert_eq!(store.check_links(&joints), [link("g2", "g1", kinds::GEAR)]);
+    }
+
+    #[test]
+    fn mates_of_lists_gear_and_crossed_partners_sorted() {
+        let mut store = three_gears();
+        store.links = vec![
+            link("g3", "g1", kinds::CROSSED),
+            link("g1", "g2", kinds::GEAR),
+            link("g1", "g4", kinds::SHAFT),
+            link("g5", "g1", "rack"),
+        ];
+        assert_eq!(store.mates_of("g1"), ["g2", "g3"]);
+        assert_eq!(store.mates_of("g2"), ["g1"]);
+        assert!(store.mates_of("g4").is_empty());
+    }
+
+    #[test]
+    fn read_joints_reads_joint_list() {
+        struct Listed;
+        impl Host for Listed {
+            fn run(&mut self, command: &str, params: Value) -> Result<Value, HostError> {
+                assert_eq!((command, params), ("joint.list", json!({})));
+                Ok(json!({
+                    "joints": [{"id": 7, "name": "g1 Axis", "type": "revolute", "a": 0, "b": 2}, {"id": 9, "name": "g2 Axis"}, {"id": 4}],
+                    "links": [{"a": 7, "b": 9, "coupling": {"type": "gear", "ra": 20.0, "rb": 40.0}, "ratio": -0.5}, {"a": 7}],
+                }))
+            }
+            fn open_form(&mut self, _: &str, _: Value) -> Result<(), HostError> {
+                Ok(())
+            }
+        }
+        let joints = read_joints(&mut Listed).unwrap();
+        assert_eq!(joints.ids, BTreeMap::from([("g1 Axis".to_string(), 7), ("g2 Axis".to_string(), 9)]));
+        assert_eq!(joints.links, [(7, 9, "gear".to_string())]);
     }
 
     #[test]
