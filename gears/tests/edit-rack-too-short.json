@@ -1,5 +1,5 @@
 {
-  "description": "rack-pair.sc: the rack g2 (z10) rebuilt with 5 teeth would be 5 p = 31.415927 long, and its pinion g1 stands 31.415927 along it, at its very end: the contact would leave the teeth, so the edit is refused on teeth before anything is built, naming the pinion, its place along the rack and the length the rack would have.",
+  "description": "rack-pair.sc: the rack g2 (z10) rebuilt with 5 teeth would be 5 p = 31.415927 long, and its pinion g1 stands 31.415927 along it, at its very end. On a 5-tooth rack the pinion's contact (reaching 2 / tan 20 = 5.494 either way of its pitch point) stays on the teeth through one pitch of travel either way only for a foot from 11.79 to 19.63 mm along it (an odd rack: one more pitch ahead of its middle space than behind it; rack_holds_pinion_both_ways, the range found by bisection), so the edit is refused on teeth before anything is built, naming the pinion, where it stands, which end is too near and where it must stand.",
   "entry": "create",
   "params": {
     "gear_id": "g2",
@@ -11,6 +11,6 @@
   "design": "rack-pair.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "gear g1 would stand past the end of the rack (31.42 mm along it; the rack would be 31.42 mm long)"
+    "message": "gear g1 would stand 31.42 mm along the rack, too near its end: on a rack of 5 teeth (31.42 mm long) it must stand 11.79 to 19.63 mm along it"
   }
 }

@@ -3,7 +3,7 @@
 //! gear 1, the ring gear 2; a ring has no profile shift (x2 = 0). Lengths in mm, angles in radians.
 
 use crate::dims::{cyl_dims, inv, ring_backlash_suffices, ring_flank_fit, ring_outer_radius, stated_least_ring_backlash, undercut_free_shift};
-use crate::mesh::{frozen_auto_shift, inv_inverse, PartnerRequest};
+use crate::mesh::{frozen_auto_shift, inv_inverse, PairRefusal, PartnerRequest};
 use crate::mesh_check::{internal_interferes_within, Work, MESH_SAMPLES};
 use crate::phase::{mid_twist, wrap_to_pitch};
 use crate::spec::{Form, GearSpec, GearType, Hand, Print, ShiftMode, SpecError, MAX_TIP_DIAMETER};
@@ -125,6 +125,18 @@ fn check_types(pinion_type: &GearType, ring: &GearSpec) -> Result<(), SpecError>
 /// angle 0, its phase worked out for that, whatever the placement `mate` then makes; so the
 /// verdict, and the work spent against [`CHECK_WORK`], do not depend on the placement.
 pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair, SpecError> {
+    check_internal_with_cost(pinion, ring).map_err(|r| r.error)
+}
+
+/// [`check_internal`], saying whether a refusal is one for cost (the 2D check gave up at
+/// [`CHECK_WORK`]).
+pub fn check_internal_with_cost(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair, PairRefusal> {
+    let mut too_long = false;
+    internal_check(pinion, ring, &mut too_long).map_err(|error| PairRefusal { too_long, error })
+}
+
+/// The body of [`check_internal`]; sets `too_long` when the 2D check gives up at its limit.
+fn internal_check(pinion: &GearSpec, ring: &GearSpec, too_long: &mut bool) -> Result<InternalPair, SpecError> {
     check_types(&pinion.gear_type, ring)?;
     let same = |what: &str| format!("a ring gear and its pinion need the same {what}");
     if (pinion.module - ring.module).abs() > SAME {
@@ -161,14 +173,17 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
     match fit_failure(pinion, ring, &pair, &work) {
         Ok(None) => Ok(pair),
         Ok(Some(misfit)) => Err(fit_refusal(pinion, ring, misfit, work.spent())),
-        Err(GaveUp) => refuse(
-            "teeth",
-            format!(
-                "a {}-tooth pinion this close in size to a {}-tooth ring takes longer to check than a plugin run may: \
-                 use a ring with more teeth or a pinion with fewer",
-                pinion.teeth, ring.teeth
-            ),
-        ),
+        Err(GaveUp) => {
+            *too_long = true;
+            refuse(
+                "teeth",
+                format!(
+                    "a {}-tooth pinion this close in size to a {}-tooth ring takes longer to check than a plugin run may: \
+                     use a ring with more teeth or a pinion with fewer",
+                    pinion.teeth, ring.teeth
+                ),
+            )
+        }
     }
 }
 
@@ -1053,6 +1068,10 @@ mod tests {
             )
         );
         assert_eq!(ring_partner(&z398, &request(400), 5.0).unwrap_err(), e);
+        // the refusal says it is one for cost; a refusal of a pair judged unfit does not
+        assert_eq!(check_internal_with_cost(&z398, &r400).unwrap_err(), PairRefusal { too_long: true, error: e });
+        let unfit = check_internal_with_cost(&spur(20, ShiftMode::None, true), &straight_ring(28)).unwrap_err();
+        assert!(!unfit.too_long, "{unfit:?}");
         // One tooth fewer is checked and accepted.
         assert!(check_internal(&short(helical(397, Hand::Right, ShiftMode::None, true)), &r400).is_ok());
         let r400 = at_25(straight_ring(400));

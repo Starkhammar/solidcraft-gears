@@ -990,6 +990,8 @@ mod tests {
         assert!(work.spent() > EXTERNAL_CHECK_WORK && work.spent() < EXTERNAL_CHECK_WORK + 400_000, "{}", work.spent());
         let e = check_external(&gear, &gear).unwrap_err();
         assert_eq!((e.field, e.reason.as_str()), ("teeth", EXTERNAL_TOO_LONG));
+        // the refusal says it is one for cost
+        assert_eq!(crate::mesh::check_external_with_cost(&gear, &gear).unwrap_err(), crate::mesh::PairRefusal { too_long: true, error: e });
         // Unlimited, the same check finishes (and accepts the touching pair) past the limit.
         let work = Work::unlimited();
         assert_eq!(external_interferes_within(&gear, &gear, a_w, 0.0, phi, 0.0, MESH_SAMPLES, &work), Some(false));

@@ -371,7 +371,7 @@ fn plan_rack(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned
 /// `rack_space_x(k*) - (L/2 + offset)` from its pitch point; the shifts that hold form one range
 /// round shift 0 (`check_rack` holds the pinion at any shift within half a pitch), whose ends are
 /// found by bisection from there.
-fn rack_offset_range(rack: &GearSpec, pinion: &GearSpec) -> (f64, f64) {
+pub(crate) fn rack_offset_range(rack: &GearSpec, pinion: &GearSpec) -> (f64, f64) {
     let middle = rack_space_x(rack, rack.teeth / 2) - rack_length(rack) / 2.0;
     let holds = |offset: f64| rack_holds_pinion_both_ways(pinion, rack, middle - offset);
     let far = rack_length(rack) + rack_pitch(rack);

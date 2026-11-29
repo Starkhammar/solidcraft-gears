@@ -119,9 +119,28 @@ fn face_width_refusal<T>() -> Result<T, SpecError> {
 /// the verdict, and the work the check spends against its limit, do not depend on the placement
 /// (the work does vary with the position angle: one external pair needs 67.0 million at 0 and
 /// 87.4 million at 0.3 rad).
+pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelPair, SpecError> {
+    check_external_with_cost(picked, partner).map_err(|r| r.error)
+}
+
+/// A pair check's refusal, saying whether the check gave up at its work limit (`too_long`: the
+/// pair could not be judged, as opposed to being judged unfit).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PairRefusal {
+    pub too_long: bool,
+    pub error: SpecError,
+}
+
+/// [`check_external`], saying whether a refusal is one for cost ([`TOO_LONG_TO_CHECK`]).
+pub fn check_external_with_cost(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelPair, PairRefusal> {
+    let mut too_long = false;
+    external_check(picked, partner, &mut too_long).map_err(|error| PairRefusal { too_long, error })
+}
+
+/// The body of [`check_external`]; sets `too_long` when the 2D check gives up at its limit.
 // `!(total >= 1.0)` is meant: it also refuses NaN.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelPair, SpecError> {
+fn external_check(picked: &GearSpec, partner: &GearSpec, too_long: &mut bool) -> Result<ParallelPair, SpecError> {
     if [picked, partner].iter().any(|s| matches!(s.gear_type, GearType::Ring | GearType::Rack)) {
         return ring_or_rack_refusal();
     }
@@ -180,7 +199,10 @@ pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelP
     let partner_rotation = external_phase(picked, partner, 0.0, 0.0);
     let work = Work::limited(EXTERNAL_CHECK_WORK);
     match external_interferes_within(picked, partner, pair.centre_distance, 0.0, partner_rotation, 0.0, MESH_SAMPLES, &work) {
-        None => refuse("teeth", TOO_LONG_TO_CHECK),
+        None => {
+            *too_long = true;
+            refuse("teeth", TOO_LONG_TO_CHECK)
+        }
         Some(true) => collision_refusal(picked, partner),
         Some(false) => Ok(pair),
     }
