@@ -29,12 +29,15 @@ pub fn start_here() -> Page {
         circle(FRONT, pitch, true),
         circle(FRONT, root, true),
     ];
-    // names on the left, then on the right; the right ones point into tooth spaces or the bore
+    // names on the left, then on the right; the right ones run straight out through the middle
+    // of a tooth space (tooth 0 points up, so the spaces lie at 9° + k 18°), clear of the teeth
+    let space = 180.0 / spec.teeth as f64;
+    let outside = tip + 26.0;
     picture.extend(leader([FRONT[0], FRONT[1] + tip - 1.0], [-118.0, 72.0], "Tooth", Align::Right));
     picture.extend(leader(on(FRONT, tip, 140.0), [-118.0, 54.0], "Tip circle", Align::Right));
     picture.extend(leader(on(FRONT, pitch, 165.0), [-118.0, 30.0], "Pitch circle", Align::Right));
-    picture.extend(leader(on(FRONT, root, 27.0), [0.0, 44.0], "Root circle", Align::Left));
-    picture.extend(leader(on(FRONT, bore, -20.0), [0.0, -6.0], "Bore", Align::Left));
+    picture.extend(leader(on(FRONT, root, 3.0 * space), on(FRONT, outside, 3.0 * space), "Root circle", Align::Left));
+    picture.extend(leader(on(FRONT, bore, -3.0 * space), on(FRONT, outside, -3.0 * space), "Bore", Align::Left));
 
     // the same gear seen from the side, its axis upright: tip diameter wide, face width high
     let (half_w, half_h) = (tip, spec.face_width * SCALE / 2.0);
@@ -42,7 +45,12 @@ pub fn start_here() -> Page {
     picture.push(Item::Line { points: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], construction: false });
     picture.push(Item::Line { points: vec![[SIDE[0], y0 - 8.0], [SIDE[0], y1 + 8.0]], construction: true });
     picture.push(label("Seen from the side", [SIDE[0], y0 - 13.0], Align::Centre));
-    picture.extend(dimension([x0, y0], [x0, y1], 6.0, &format!("Face width {} mm", crate::manual::page::num(spec.face_width))));
+    // its label kept well clear of the dimension line
+    let face = dimension([x0, y0], [x0, y1], 6.0, &format!("Face width {} mm", crate::manual::page::num(spec.face_width)));
+    picture.extend(face.into_iter().map(|item| match item {
+        Item::Text { text, at, height, align } => Item::Text { text, at: [at[0] - 2.5, at[1]], height, align },
+        other => other,
+    }));
 
     Page {
         picture,
@@ -56,6 +64,6 @@ pub fn start_here() -> Page {
             "Every field in Create, Mate and Edit names its page after \"Manual:\".".into(),
             "Cancel closes the manual and leaves your design as it was.".into(),
         ],
-        see_also: vec!["pressure_angle"],
+        see_also: vec!["module", "teeth", "pressure_angle", "profile_shift", "backlash"],
     }
 }
