@@ -2,7 +2,7 @@
 //! partner of either gear and the phase that puts a pinion tooth into a ring space. The pinion is
 //! gear 1, the ring gear 2; a ring has no profile shift (x2 = 0). Lengths in mm, angles in radians.
 
-use crate::dims::{cyl_dims, inv, ring_outer_radius};
+use crate::dims::{cyl_dims, inv, ring_outer_radius, undercut_free_shift};
 use crate::mesh::{frozen_auto_shift, inv_inverse, PartnerRequest};
 use crate::mesh_check::{internal_interferes, MESH_SAMPLES};
 use crate::phase::{mid_twist, wrap_to_pitch};
@@ -139,14 +139,81 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
         }
     }
     let pair = internal_geometry(pinion, ring);
-    if let Some(why) = fit_failure(pinion, ring, &pair) {
-        let remedy = match smallest_ring(pinion, ring) {
-            Some(n) => format!("this pinion needs a ring of at least {n} teeth"),
-            None => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
-        };
-        return refuse("teeth", format!("{why}: {remedy}"));
+    match fit_failure(pinion, ring, &pair) {
+        None => Ok(pair),
+        Some(misfit) => Err(fit_refusal(pinion, ring, misfit)),
     }
-    Ok(pair)
+}
+
+/// Why a pinion does not fit inside a ring.
+enum Misfit {
+    /// A rule of the pair's geometry, said in these words.
+    Rule(String),
+    /// The outlines cross or touch.
+    Interferes,
+}
+
+/// How far a ring's built flanks may lie outside their exact shape, mm: the plugin fits their
+/// splines to 0.0015 module, at least 0.001 and at most 0.0075 mm (`ring_spline_tolerance`).
+fn ring_flank_fit(module: f64) -> f64 {
+    (0.0015 * module).clamp(0.001, 0.0075)
+}
+
+/// The least backlash of a ring pair, mm: four times the ring's flank fit, the figure below which
+/// the plugin warns `ring_fit`.
+fn least_ring_backlash(module: f64) -> f64 {
+    4.0 * ring_flank_fit(module)
+}
+
+/// The refusal of a pinion that does not fit inside a ring, with its remedy. A pair with less
+/// than the least backlash whose outlines touch but would fit with it is refused on `backlash`,
+/// without a search; otherwise the ring is named for at least that backlash. An undercut pinion
+/// is told first to use automatic profile shift, the ring being the other remedy.
+fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit) -> SpecError {
+    let least = least_ring_backlash(ring.module);
+    let short = pinion.print.backlash < least || ring.print.backlash < least;
+    let raise = |s: &GearSpec| {
+        let mut s = s.clone();
+        s.print.backlash = s.print.backlash.max(least);
+        s
+    };
+    let (pinion_b, ring_b) = (raise(pinion), raise(ring));
+    let backlash_too = if short { format!(" and a backlash of at least {least:.3} mm") } else { String::new() };
+    let smallest = || smallest_ring(&pinion_b, &ring_b);
+    let (why, remedy) = match misfit {
+        Misfit::Rule(why) => {
+            let remedy = match smallest() {
+                Some(n) => format!("this pinion needs a ring of at least {n} teeth{backlash_too}"),
+                None => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
+            };
+            (why, remedy)
+        }
+        Misfit::Interferes => {
+            if short && fits(&pinion_b, &ring_b) {
+                return SpecError {
+                    field: "backlash",
+                    reason: format!(
+                        "a ring gear and its pinion need a backlash of at least {least:.3} mm: \
+                         the ring's built flanks may lie up to {:.3} mm outside their exact shape",
+                        ring_flank_fit(ring.module)
+                    ),
+                };
+            }
+            let d1 = cyl_dims(pinion);
+            let undercut = d1.x < undercut_free_shift(pinion.addendum, pinion.teeth, d1.alpha_t, pinion.helix_rad()) - 1e-9;
+            let remedy = match (undercut, smallest()) {
+                (true, Some(n)) => format!(
+                    "the pinion has too little profile shift and is undercut; use automatic profile shift on it, \
+                     or a ring of at least {n} teeth{backlash_too}"
+                ),
+                (true, None) => "the pinion has too little profile shift and is undercut; use automatic profile shift on it".into(),
+                (false, Some(n)) => format!("this pinion needs a ring of at least {n} teeth{backlash_too}"),
+                (false, None) => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
+            };
+            ("the pinion and ring would interfere".to_string(), remedy)
+        }
+    };
+    SpecError { field: "teeth", reason: format!("{why}: {remedy}") }
 }
 
 /// Why `pinion` does not fit inside `ring` (the rules that depend on the ring's tooth count), or
@@ -154,27 +221,28 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
 /// pinion goes in along its axis.
 // `!(total >= 1.0)` is meant: it also refuses NaN.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-fn fit_failure(pinion: &GearSpec, ring: &GearSpec, pair: &InternalPair) -> Option<String> {
+fn fit_failure(pinion: &GearSpec, ring: &GearSpec, pair: &InternalPair) -> Option<Misfit> {
+    let rule = |why: String| Some(Misfit::Rule(why));
     if ring.teeth <= pinion.teeth {
-        return Some("the ring needs more teeth than the pinion".into());
+        return rule("the ring needs more teeth than the pinion".into());
     }
     if pair.working_pressure_angle.is_nan() {
-        return Some("the pinion's profile shift leaves no working pressure angle in this ring".into());
+        return rule("the pinion's profile shift leaves no working pressure angle in this ring".into());
     }
     if pair.tip_clearance <= 1e-9 {
-        return Some(format!(
+        return rule(format!(
             "the tips of one gear would reach into the other's root (tip clearance {:.3} mm)",
             pair.tip_clearance
         ));
     }
     let total = pair.contact_ratio + pair.overlap_ratio;
     if !(total >= 1.0) {
-        return Some(format!("this pair would mesh with a contact ratio of {total:.2}, under 1"));
+        return rule(format!("this pair would mesh with a contact ratio of {total:.2}, under 1"));
     }
     // The closed-form interference conditions are replaced by the outlines actually built.
     let ring_rotation = internal_phase(pinion, ring, 0.0, 0.0);
     if internal_interferes(pinion, ring, pair.centre_distance, 0.0, ring_rotation, 0.0, MESH_SAMPLES) {
-        return Some("the pinion and ring would interfere".into());
+        return Some(Misfit::Interferes);
     }
     None
 }
@@ -606,6 +674,99 @@ mod tests {
         assert!(pair.contact_ratio < 1.0, "{pair:?}");
         let e = check_internal(&p, &r).unwrap_err();
         assert!(e.reason.starts_with(&format!("this pair would mesh with a contact ratio of {:.2}, under 1: ", pair.contact_ratio)), "{}", e.reason);
+    }
+
+    /// A pinion of module 2 at `alpha` degrees, with the default fillet and backlash 0.1, inside a
+    /// ring of `z2` teeth of its family and hand.
+    fn at_angle(pinion: GearSpec, alpha: f64, z2: u32) -> (GearSpec, GearSpec) {
+        let pinion = GearSpec { pressure_angle_deg: alpha, ..pinion };
+        let form = if pinion.gear_type == GearType::Helical { Form::Helical } else { Form::Straight };
+        let ring = GearSpec { pressure_angle_deg: alpha, helix_angle_deg: pinion.helix_angle_deg, ..ring(z2, form, pinion.hand.clone()) };
+        (pinion, ring)
+    }
+
+    #[test]
+    fn collisions_between_samples_are_refused() {
+        // Each collides at 4800 samples a pitch, yet is clear at every one of the 48 regular
+        // samples (z25 in z33: least gap 0.00108 mm there); the refinement about small gaps finds it.
+        let colliding = [
+            at_angle(spur(25, ShiftMode::None, true), 20.0, 33),
+            at_angle(helical(18, Hand::Right, ShiftMode::None, true), 20.0, 25),
+            at_angle(spur(54, ShiftMode::None, true), 14.5, 68),
+            at_angle(spur(37, ShiftMode::None, true), 14.5, 52),
+            at_angle(spur(30, ShiftMode::Auto, true), 14.5, 53),
+            at_angle(helical(41, Hand::Right, ShiftMode::None, true), 14.5, 53),
+        ];
+        for (pinion, ring) in &colliding {
+            let what = format!("{:?} {} z{} {:?} in z{}", pinion.gear_type, pinion.pressure_angle_deg, pinion.teeth, pinion.shift, ring.teeth);
+            assert_eq!((pinion.validate(), ring.validate()), (Ok(()), Ok(())), "{what}");
+            let a = internal_geometry(pinion, ring).centre_distance;
+            let g = internal_mesh_gap(pinion, ring, a, 0.0, internal_phase(pinion, ring, 0.0, 0.0), 0.0, MESH_SAMPLES);
+            assert!(!g.overlap && g.min_gap > 0.0, "{what}: the regular samples step over it: {g:?}");
+            let e = check_internal(pinion, ring).unwrap_err();
+            assert_eq!(e.field, "teeth", "{what}");
+            assert!(e.reason.starts_with("the pinion and ring would interfere: "), "{what}: {}", e.reason);
+        }
+        // Clear at 4800 samples, and still accepted (least gaps 0.0084, 0.0021, 0.0032).
+        for (pinion, z2) in [(spur(20, ShiftMode::None, true), 29), (spur(12, ShiftMode::Auto, true), 30), (spur(17, ShiftMode::Auto, true), 32)] {
+            assert!(check_internal(&pinion, &straight_ring(z2)).is_ok(), "z{} in z{z2}", pinion.teeth);
+        }
+    }
+
+    /// Both members' backlash set to `b`.
+    fn with_backlash(s: &GearSpec, b: f64) -> GearSpec {
+        let mut s = s.clone();
+        s.print.backlash = b;
+        s
+    }
+
+    #[test]
+    fn a_ring_pair_without_enough_backlash_is_refused_on_backlash() {
+        // Without backlash the flanks touch: the backlash is what to change, not the teeth.
+        let (z20, z60) = (spur(20, ShiftMode::None, true), straight_ring(60));
+        let reason = "a ring gear and its pinion need a backlash of at least 0.012 mm: \
+                      the ring's built flanks may lie up to 0.003 mm outside their exact shape";
+        let e = check_internal(&with_backlash(&z20, 0.0), &with_backlash(&z60, 0.0)).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("backlash", reason));
+        // A little backlash keeps the outlines apart (by about 0.0005 mm): the pair is accepted,
+        // and `create` warns `ring_fit` of such a ring.
+        assert!(check_internal(&with_backlash(&z20, 0.001), &with_backlash(&z60, 0.001)).is_ok());
+        // At module 20 the fit is capped at 0.0075 mm.
+        let big = |s: &GearSpec| GearSpec { module: 20.0, ..with_backlash(s, 0.0) };
+        let e = check_internal(&big(&z20), &GearSpec { ring_rim: 20.0, ..big(&straight_ring(60)) }).unwrap_err();
+        assert_eq!(e.field, "backlash", "{}", e.reason);
+        assert!(e.reason.starts_with("a ring gear and its pinion need a backlash of at least 0.030 mm"), "{}", e.reason);
+        // Enough backlash, even below the usual 0.1, is accepted.
+        assert!(check_internal(&with_backlash(&z20, 0.012), &with_backlash(&z60, 0.012)).is_ok());
+        // A ring too small whatever the backlash is refused on its teeth, the ring named for the
+        // least backlash.
+        let (p, r) = (with_backlash(&z20, 0.0), with_backlash(&straight_ring(28), 0.0));
+        let e = check_internal(&p, &r).unwrap_err();
+        let n = smallest_ring(&with_backlash(&p, 0.012), &with_backlash(&r, 0.012)).unwrap();
+        assert_eq!(
+            (e.field, e.reason),
+            ("teeth", format!("the pinion and ring would interfere: this pinion needs a ring of at least {n} teeth and a backlash of at least 0.012 mm"))
+        );
+        // Both ends judged alike.
+        let from_ring = pinion_for_ring(&with_backlash(&z60, 0.0), &request(20)).unwrap_err();
+        assert_eq!(from_ring.field, "backlash");
+    }
+
+    #[test]
+    fn an_undercut_pinion_is_told_to_use_profile_shift_first() {
+        let z12 = spur(12, ShiftMode::None, true);
+        let n = smallest_ring(&z12, &straight_ring(30)).unwrap();
+        assert_eq!(n, 62);
+        let e = check_internal(&z12, &straight_ring(30)).unwrap_err();
+        assert_eq!(
+            (e.field, e.reason.as_str()),
+            (
+                "teeth",
+                "the pinion and ring would interfere: the pinion has too little profile shift and is undercut; \
+                 use automatic profile shift on it, or a ring of at least 62 teeth"
+            )
+        );
+        assert!(check_internal(&spur(12, ShiftMode::Auto, true), &straight_ring(30)).is_ok());
     }
 
     #[test]

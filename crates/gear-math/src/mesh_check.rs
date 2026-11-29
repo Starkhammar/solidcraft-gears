@@ -256,8 +256,11 @@ pub fn internal_mesh_gap(
     internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, how)
 }
 
-/// Whether [`internal_mesh_gap`] would find the sections crossing or touching on any sample
-/// (overlap, or a least gap of 0 or less), stopping at the first sample that does.
+/// Whether the sections cross or touch (overlap, or a least gap of 0 or less) on any of `samples`
+/// samples through one pinion pitch, or, about each sample whose gap is small, on any position
+/// the refinement down to 1/1440 of a pitch visits ([`sample_pitch`]); stops at the first that
+/// does. A collision can last less than 1/48 of a pitch (z25 in z33: 48 samples find a least gap
+/// of 0.00108 mm, 4800 an overlap).
 pub(crate) fn internal_interferes(
     pinion: &GearSpec,
     ring: &GearSpec,
@@ -267,7 +270,7 @@ pub(crate) fn internal_interferes(
     position_angle: f64,
     samples: usize,
 ) -> bool {
-    let how = Sampling { samples, refine_below: None, periodic: true, stop_at_interference: true };
+    let how = Sampling { samples, refine_below: Some(refine_threshold(pinion, ring)), periodic: true, stop_at_interference: true };
     let g = internal_gap(pinion, ring, centre_distance, pinion_rotation, ring_rotation, position_angle, how);
     g.overlap || g.min_gap <= 0.0
 }
@@ -334,9 +337,11 @@ fn refine_threshold(pinion: &GearSpec, partner: &GearSpec) -> f64 {
 /// The gaps of one pitch of travel: `gap_at(t)` gives the least gap of the sections and whether
 /// they cross at the fraction t of a pitch. First the regular samples; then, with `refine_below`,
 /// about each regular sample whose gap is below it (or that crosses), the steps to its neighbours
-/// halved down to 1/1440 of a pitch, going on into each half that has an end below it. A
-/// collision that lasts less than a regular step shows as a small gap at the samples beside it,
-/// and is found there; a pair whose samples all lie near its nominal gap costs nothing more.
+/// halved down to 1/1440 of a pitch, going on into each half that has an end below
+/// `refine_below` times the half's share of a regular step: a collision that lasts less than a
+/// regular step shows as a small gap at the samples beside it, falling towards it, and is
+/// followed down; a stretch of small but steady gaps stops after a level or two. A pair whose
+/// samples all lie near its nominal gap costs nothing more.
 /// `max_gap` is over the regular samples; `min_gap` and `overlap` over every position visited.
 fn sample_pitch(how: Sampling, gap_at: &mut dyn FnMut(f64) -> (f64, bool)) -> MeshGap {
     let per = if how.refine_below.is_some() { FINE_PER_PITCH.div_ceil(how.samples.max(1)) } else { 1 };
@@ -363,11 +368,12 @@ fn sample_pitch(how: Sampling, gap_at: &mut dyn FnMut(f64) -> (f64, bool)) -> Me
         }
     }
     let Some(below) = how.refine_below else { return result };
-    let low = |v: (f64, bool)| v.1 || v.0 < below;
+    // Below the threshold for an interval `width` fine steps wide.
+    let low = |v: (f64, bool), width: usize| v.1 || v.0 < below * width as f64 / per as f64;
     let mut stack: Vec<(usize, usize)> = Vec::new();
     for i in 0..how.samples {
         let k = i * per;
-        if !low(at(k, &mut result)) {
+        if !low(at(k, &mut result), per) {
             continue;
         }
         stack.push((k, k + per));
@@ -385,10 +391,10 @@ fn sample_pitch(how: Sampling, gap_at: &mut dyn FnMut(f64) -> (f64, bool)) -> Me
             if how.stop_at_interference && [va, vm, vb].into_iter().any(interferes) {
                 return result;
             }
-            if low(va) || low(vm) {
+            if low(va, m - a) || low(vm, m - a) {
                 stack.push((a, m));
             }
-            if low(vm) || low(vb) {
+            if low(vm, b - m) || low(vb, b - m) {
                 stack.push((m, b));
             }
         }
@@ -1165,6 +1171,21 @@ mod tests {
 
     const GRID_CELL: f64 = 1.0;
 
+    /// The internal and rack references keep segments within 3 mm of the other gear's tips, six
+    /// times the fast path's [`REACH_MARGIN`], so that a segment the fast path leaves out is seen.
+    const REFERENCE_MARGIN: f64 = 3.0;
+
+    /// Whether a fast gap agrees with a reference gap taken with the wider margin: equal below
+    /// the fast path's margin (a segment it leaves out is at least that far from the other gear),
+    /// both at least that margin above it.
+    fn gaps_agree(fast: f64, reference: f64) -> bool {
+        if fast < REACH_MARGIN {
+            (fast - reference).abs() < 1e-12
+        } else {
+            reference >= REACH_MARGIN - 1e-9
+        }
+    }
+
     /// `internal_mesh_gap` the plain way: every point of both outlines turned and placed on every
     /// sample, then the kept segments of the ring against the kept segments of the pinion (all
     /// pairs, or through a grid), with its own distance and crossing code. Nothing windowed,
@@ -1181,10 +1202,10 @@ mod tests {
         search: Search,
     ) -> MeshGap {
         let (outline1, outline2) = (gear_outline(pinion), gear_outline(ring));
-        // The pinion's tip circle and the ring's (its inner circle) with the same half millimetre
-        // of margin as the fast path.
-        let pinion_reach = cyl_dims(pinion).tip_r + 0.5;
-        let ring_inside = cyl_dims(ring).tip_r - 0.5;
+        // The pinion's tip circle and the ring's (its inner circle), with a wider margin than the
+        // fast path's: what the fast path leaves out must not matter (`gaps_agree`).
+        let pinion_reach = cyl_dims(pinion).tip_r + REFERENCE_MARGIN;
+        let ring_inside = cyl_dims(ring).tip_r - REFERENCE_MARGIN;
         let (z1, z2) = (pinion.teeth as f64, ring.teeth as f64);
         let centre = [centre_distance * position_angle.cos(), centre_distance * position_angle.sin()];
         let (base1, base2) = (pinion_rotation + mid_twist(pinion), ring_rotation + mid_twist(ring));
@@ -1355,8 +1376,7 @@ mod tests {
                     let what = format!("{what}: {new:?} != {old:?}");
                     assert!(old.min_gap.is_finite() && old.max_gap.is_finite(), "{what}");
                     assert_eq!(new.overlap, old.overlap, "{what}");
-                    assert!((new.min_gap - old.min_gap).abs() < 1e-12, "{what}");
-                    assert!((new.max_gap - old.max_gap).abs() < 1e-12, "{what}");
+                    assert!(gaps_agree(new.min_gap, old.min_gap) && gaps_agree(new.max_gap, old.max_gap), "{what}");
                     compared += 1;
                     overlapping += usize::from(old.overlap);
                     clear += usize::from(!old.overlap && old.min_gap > 0.0);
@@ -1419,15 +1439,79 @@ mod tests {
         assert!(overlapping >= 3 && clear >= 6, "{overlapping} overlapping, {clear} clear");
     }
 
+    // Split so that they run in parallel.
     #[test]
     fn the_internal_check_at_the_guard_sample_count() {
         let cases = internal_cases();
-        let subset = [cases[1].clone(), cases[3].clone(), cases[5].clone(), cases[7].clone()];
+        let subset = [cases[1].clone(), cases[3].clone(), cases[5].clone()];
         let (compared, overlapping, clear) = compare_internal(&subset, MESH_SAMPLES);
-        assert_eq!(compared, 16);
-        assert!(overlapping >= 4 && clear >= 4, "{overlapping} overlapping, {clear} clear");
+        assert_eq!(compared, 12);
+        assert!(overlapping >= 3 && clear >= 3, "{overlapping} overlapping, {clear} clear");
     }
 
+    #[test]
+    fn the_internal_check_at_the_guard_sample_count_large_ring() {
+        let (compared, overlapping, clear) = compare_internal(&internal_cases()[7..8], MESH_SAMPLES);
+        assert_eq!(compared, 4);
+        assert!(overlapping >= 1 && clear >= 1, "{overlapping} overlapping, {clear} clear");
+    }
+
+    /// Compares the refined internal check with a reference that takes every 1/1440 of a pitch
+    /// on pairs whose least gap is a few micrometres: the reviewer's collisions the 48 regular
+    /// samples step over, and the reference pairs that clear by 0.0084 and 0.0021 mm.
+    fn dense_internal_case(case: usize) {
+        let fillet = |s: GearSpec| with_fillet(&s, true);
+        let at_14_5 = |s: GearSpec| GearSpec { pressure_angle_deg: 14.5, ..s };
+        let cases = [
+            (fillet(spur(25, ShiftMode::None)), 33, true),
+            (fillet(helical(18, Hand::Right, ShiftMode::None, 10.0)), 25, true),
+            (fillet(at_14_5(spur(30, ShiftMode::Auto))), 53, true),
+            (fillet(spur(20, ShiftMode::None)), 29, false),
+            (fillet(spur(12, ShiftMode::Auto)), 30, false),
+        ];
+        let (pinion, z2, collides) = cases[case].clone();
+        {
+            let ring = ring_for(&pinion, z2);
+            let what = format!("{:?} z{} {:?} in z{z2}", pinion.gear_type, pinion.teeth, pinion.shift);
+            assert_eq!((pinion.validate(), ring.validate()), (Ok(()), Ok(())), "{what}");
+            let (a, phi) = internal_placement(&pinion, &ring, 0.0, 0.0);
+            let dense = reference_internal_gap(&pinion, &ring, a, 0.0, phi, 0.0, FINE_PER_PITCH, Search::Grid);
+            assert_eq!(dense.overlap || dense.min_gap <= 0.0, collides, "{what}: {dense:?}");
+            let regular = internal_mesh_gap(&pinion, &ring, a, 0.0, phi, 0.0, MESH_SAMPLES);
+            assert!(!regular.overlap && regular.min_gap > 0.0, "{what}: {regular:?}");
+            assert_eq!(internal_interferes(&pinion, &ring, a, 0.0, phi, 0.0, MESH_SAMPLES), collides, "{what}");
+        }
+    }
+
+    // One test per pair, so that they run in parallel.
+    #[test]
+    fn the_refined_internal_check_matches_a_dense_reference_z25_in_z33() {
+        dense_internal_case(0);
+    }
+
+    #[test]
+    fn the_refined_internal_check_matches_a_dense_reference_helical_z18_in_z25() {
+        dense_internal_case(1);
+    }
+
+    #[test]
+    fn the_refined_internal_check_matches_a_dense_reference_z30_auto_in_z53() {
+        dense_internal_case(2);
+    }
+
+    #[test]
+    fn the_refined_internal_check_matches_a_dense_reference_z20_in_z29() {
+        dense_internal_case(3);
+    }
+
+    #[test]
+    fn the_refined_internal_check_matches_a_dense_reference_z12_auto_in_z30() {
+        dense_internal_case(4);
+    }
+
+    /// The early stop and the refinement keep the regular samples' verdict: every interference
+    /// they find is found, and on these cases (each least gap far from 0, or a collision the
+    /// regular samples see) no other.
     #[test]
     fn the_early_stop_agrees_with_the_whole_check() {
         for (pinion, ring, theta_deg, psi_deg) in internal_cases() {
@@ -1531,9 +1615,9 @@ mod tests {
         let d1 = cyl_dims(pinion);
         let r1 = d1.pitch_r;
         let line_distance = r1 + d1.x * d1.m_n;
-        // The pinion's tip circle and the rack's tip line, with the half millimetre of margin.
-        let pinion_reach = d1.tip_r + 0.5;
-        let rack_tips = line_distance - rack.addendum * rack.module - 0.5;
+        // The pinion's tip circle and the rack's tip line, with the reference's wider margin.
+        let pinion_reach = d1.tip_r + REFERENCE_MARGIN;
+        let rack_tips = line_distance - rack.addendum * rack.module - REFERENCE_MARGIN;
         let n = [position_angle.cos(), position_angle.sin()];
         let d = [-n[1], n[0]];
         // The middle space's x at the lower face; the mid-width section moves the points and the
@@ -1612,13 +1696,11 @@ mod tests {
                     let old = reference_rack_gap(&p, rack, psi, theta, shift, samples);
                     let what = format!("{what}: {new:?} != {old:?}");
                     assert_eq!(new.overlap, old.overlap, "{what}");
-                    for (a, b) in [(new.min_gap, old.min_gap), (new.max_gap, old.max_gap)] {
-                        assert!(a == b || (a - b).abs() < 1e-12, "{what}");
-                    }
+                    assert!(gaps_agree(new.min_gap, old.min_gap) && gaps_agree(new.max_gap, old.max_gap), "{what}");
                     if place == "clear of the rack" {
-                        assert!(old.min_gap.is_infinite() && !old.overlap, "{what}");
+                        assert!(new.min_gap.is_infinite() && !old.overlap, "{what}");
                     } else {
-                        ends_in_reach += usize::from(place.starts_with("past") && old.min_gap.is_finite());
+                        ends_in_reach += usize::from(place.starts_with("past") && new.min_gap.is_finite());
                     }
                     compared += 1;
                     overlapping += usize::from(old.overlap);
@@ -1776,14 +1858,22 @@ mod tests {
         });
         assert_eq!(calls, 48);
         assert!(g.min_gap > 0.046 && g.max_gap < 0.048, "{g:?}");
-        // Gaps below the threshold everywhere (no backlash): every 1/1440 of the pitch, once.
+        // Steady gaps a third of the threshold (a pair near its fit) stop after two halvings.
+        let mut calls = 0;
+        sample_pitch(refined, &mut |_| {
+            calls += 1;
+            (0.0235 / 3.0, false)
+        });
+        assert!(calls <= 48 * 4 + 1, "{calls}");
+        // Gaps far below it everywhere (no backlash) are followed down to 1/1440 of the pitch,
+        // each position once.
         let mut calls = 0;
         let g = sample_pitch(refined, &mut |_| {
             calls += 1;
-            (0.0003, false)
+            (0.000001, false)
         });
         assert_eq!(calls, 1441);
-        assert_eq!(g.min_gap, 0.0003);
+        assert_eq!(g.min_gap, 0.000001);
         // The threshold: half the flanks' nominal gap, at least the floor.
         let z20 = spur(20, ShiftMode::None);
         assert!((refine_threshold(&z20, &rack_for(&z20, 10)) - 0.046985 / 2.0).abs() < 1e-6);
