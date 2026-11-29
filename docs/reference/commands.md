@@ -790,6 +790,30 @@ circle must lie at least `outline::MIN_SPLINE_CHORD`, 0.001 mm, outside the base
 and `every_spline_of_a_valid_gear_can_be_fitted` checks every spline of the sweep. Arcs are not
 fitted and build down to at least 0.0004 mm (the root arc of `spur-m03-400-tall-backlash-0-base`).
 
+Task 8 fix round 2: just inside that boundary the fitted fillet shrinks continuously towards a
+point, so a band of accepted dedenda (up to 0.0067 module wide; the review counted 59,452 of 71.5
+million typed values) kept a fillet spline under 0.001 mm (m0.3 z30 at 30 degrees, 1 / 1.84,
+backlash 0: chord 4.1e-5 mm). Such a fillet is now left out (`outline::fillet_fits`): the outline
+is the one the gear gets with the fillet switched off, and the reply warns `fillet_left_out` ("the
+root fillet does not fit at this dedendum and was left out: use a smaller dedendum to have one";
+case `create-fillet-left-out`, 630.521 mm³ against 630.478 calculated from the no-fillet outline).
+Rings and racks fit no fillet. `every_spline_of_a_valid_gear_can_be_fitted` also bisects the
+dedendum to the closing boundary for modules 0.3, 1 and 5, 30 to 400 teeth, 22.5 to 30 degrees,
+backlash 0 and 0.1, and checks the gears 1e-6 to 1e-2 module inside it; its corner sweep starts at
+4 teeth. No gear of standard heights (1 / 1.25) loses its fillet (15,693 valid gears at 20 and 25
+degrees, modules 0.5 to 5, 4 to 400 teeth), so no mesh script's gear changes.
+
+**The least root circle** (fix round 2). Module 0.3, 4 teeth, 14.5 degrees, addendum 0.35,
+dedendum 2 has a root radius of about 1e-16 and was accepted. On real solids (`plugin.run` of
+`create`, `inspect.measure`): root radius 3e-6 (dedendum 1.99999) gave 4 bodies of 1.71 mm³ in
+all; 0.0003 (1.999) failed to extrude without a fillet ("SMLib extrude: ... Face has Coincident
+Edges"); 0.001 (1.996667), 0.0015, 0.002, 0.003, 0.01, 0.05 and 0.1 each built one body (6.854 to
+7.066 mm³), with and without a fillet. So `validate` asks for a root radius of at least
+`MIN_SPLINE_CHORD` (0.001 mm), refused on `dedendum` ("the root circle would pass the centre: use
+a smaller dedendum or more teeth"). A tip circle less than 0.001 mm outside the base circle is now
+refused as "the tooth flank between the base circle and the tip circle would be under 0.001 mm,
+too short to draw" (a tip inside the base circle keeps its own message).
+
 ## Mating (stage 2a)
 
 Verified for the stage 2a plan (its Appendix A, V1-V17, `solidcraft-cli` 0.51.2, `run --results`

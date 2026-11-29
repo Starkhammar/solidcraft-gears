@@ -19,6 +19,9 @@ pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
     if wheel && dims.x < undercut_free_shift(spec.addendum, spec.teeth, dims.alpha_t, beta) - 1e-9 {
         warn("undercut", "this tooth count needs a positive profile shift to avoid undercut; try Auto".into());
     }
+    if wheel && spec.print.root_fillet && !crate::outline::fillet_fits(dims, spec.teeth) {
+        warn("fillet_left_out", "the root fillet does not fit at this dedendum and was left out: use a smaller dedendum to have one".into());
+    }
     if dims.tip_land < 0.4 {
         warn("thin_tip", format!("the tooth tip is only {:.2} mm wide and may print poorly", dims.tip_land));
     }
@@ -160,5 +163,24 @@ mod tests {
         for spec in [ring, rack] {
             assert!(!codes(&spec).contains(&"undercut"), "{:?}", spec.gear_type);
         }
+    }
+
+    /// A root fillet that does not fit (its chord under 0.001 mm, just inside the dedendum at
+    /// which the tooth spaces close) is left out, and said so.
+    #[test]
+    fn a_fillet_left_out_is_warned() {
+        let mut s = GearSpec { module: 0.3, teeth: 30, pressure_angle_deg: 30.0, dedendum: 1.84, shift: ShiftMode::None, ..GearSpec::default() };
+        s.centre.bore = crate::spec::Bore::None;
+        s.print.backlash = 0.0;
+        let w = warnings(&s, &cyl_dims(&s));
+        let left = w.iter().find(|w| w.code == "fillet_left_out").expect("a fillet_left_out warning");
+        assert_eq!(left.message, "the root fillet does not fit at this dedendum and was left out: use a smaller dedendum to have one");
+        s.print.root_fillet = false;
+        assert!(!codes_of(&s).contains(&"fillet_left_out"));
+        assert!(!codes_of(&GearSpec::default()).contains(&"fillet_left_out"));
+    }
+
+    fn codes_of(spec: &GearSpec) -> Vec<&'static str> {
+        warnings(spec, &cyl_dims(spec)).iter().map(|w| w.code).collect()
     }
 }

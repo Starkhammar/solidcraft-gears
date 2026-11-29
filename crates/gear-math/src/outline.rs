@@ -21,9 +21,9 @@ const FILLET_POINTS: usize = 41;
 const AREA_SUBDIVISIONS: usize = 50;
 /// The shortest spline the outline of a valid gear has, end to end, mm: SolidCraft fits a spline
 /// to its points within 0.001 mm and refuses one whose points coincide ("a curve needs at least 2
-/// distinct points"). `validate` refuses the gears whose flank or fillet would be shorter: tooth
-/// spaces that close above the root circle (the fillet shrinks to a point), and a tip circle
-/// within this of the base circle (the flank between them).
+/// distinct points"). `validate` refuses the gears whose flank would be shorter (a tip circle
+/// within this of the base circle) and whose tooth spaces close above the root circle; a root
+/// fillet shorter than this, just inside that boundary, is left out ([`fillet_fits`]).
 pub const MIN_SPLINE_CHORD: f64 = 0.001;
 /// Fillet radius as a multiple of the normal module (the rack tip radius).
 /// Uses the normal module in the transverse plane, without helix correction, by choice.
@@ -128,6 +128,26 @@ fn fitted_fillet(d: &CylDims, flank: &Flank, teeth: u32) -> (Fillet, bool) {
     (fillet_circle(d, flank, lo), true)
 }
 
+/// The fitted fillet ([`fitted_fillet`]) when it can be drawn: its chord, from its root point to
+/// where it touches the flank, at least [`MIN_SPLINE_CHORD`]. Just inside the dedendum at which the
+/// tooth spaces close the fitted fillet shrinks towards a point; there none is drawn.
+fn drawable_fillet(d: &CylDims, flank: &Flank, teeth: u32) -> Option<(Fillet, bool)> {
+    let (f, reduced) = fitted_fillet(d, flank, teeth);
+    let touch = match f.touch {
+        Touch::Line(u) => polar(u, -d.base_half_angle),
+        Touch::Involute(t) => flank.point(t),
+    };
+    let chord = (touch[0] - f.root_point[0]).hypot(touch[1] - f.root_point[1]);
+    (chord >= MIN_SPLINE_CHORD).then_some((f, reduced))
+}
+
+/// Whether a gear of `teeth` with `d` gets its root fillet: false when the fillet that fits its
+/// tooth space is too small to draw, so that [`tooth_segments`] leaves it out (the outline is then
+/// the one without a fillet) and `warnings` says so (`fillet_left_out`).
+pub fn fillet_fits(d: &CylDims, teeth: u32) -> bool {
+    drawable_fillet(d, &Flank { base_r: d.base_r, base_half_angle: d.base_half_angle }, teeth).is_some()
+}
+
 fn set_last_point(seg: &mut Seg, p: P) {
     match seg {
         Seg::Line { to, .. } | Seg::Arc { to, .. } => *to = p,
@@ -173,8 +193,8 @@ pub fn tooth_segments(d: &CylDims, teeth: u32, root_fillet: bool) -> Vec<Seg> {
     let mut lower: Vec<Seg> = Vec::new();
     let mut meets_middle = false;
     let start_roll;
-    if root_fillet {
-        let (f, reduced) = fitted_fillet(d, &flank, teeth);
+    // A fillet too small to draw is left out ([`fillet_fits`]).
+    if let Some((f, reduced)) = root_fillet.then(|| drawable_fillet(d, &flank, teeth)).flatten() {
         meets_middle = reduced;
         match f.touch {
             Touch::Line(u) => {
@@ -513,43 +533,64 @@ mod tests {
         }
     }
 
-    /// Every spline the outline emits is a curve SolidCraft can fit: its points, at least 2, run
-    /// further than the fit tolerance (`MIN_SPLINE_CHORD`, 0.001 mm) from end to end, over a sweep
-    /// of the corners of the valid range (module, teeth, pressure angle, tooth heights, shift,
-    /// backlash, fillet). Before the fix, 582 of the 12012 valid corners gave a fillet spline of
-    /// length 0 or under 0.001 mm (spur m0.3 z400 at 25 degrees with addendum 1.5 and dedendum 2,
-    /// Auto, backlash 0, failed in SolidCraft's `sketch.spline.fit_tolerance`): 574 of them have
-    /// tooth spaces that close above the root circle, so the fillet fitted into them shrinks to a
-    /// point (now refused by `validate`, on `dedendum`), 8 a tip circle less than 0.001 mm
-    /// outside the base circle, so the flank between them is that short (module 0.3 and 0.5, 10
-    /// teeth, heights 0.3 / 0.4, shift -0.6; now refused on `addendum`).
+    /// The shortest spline of a gear's outline, end to end (infinite when it has none).
+    fn shortest_spline(s: &crate::spec::GearSpec) -> f64 {
+        tooth_segments(&crate::dims::cyl_dims(s), s.teeth, s.print.root_fillet)
+            .into_iter()
+            .filter_map(|seg| match seg {
+                Seg::Spline { points } => {
+                    let (a, b) = (points[0], points[points.len() - 1]);
+                    Some(if points.len() < 2 { 0.0 } else { (b[0] - a[0]).hypot(b[1] - a[1]) })
+                }
+                _ => None,
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// What `every_spline_of_a_valid_gear_can_be_fitted` checks: for each gear `validate`
+    /// accepts, every spline `tooth_segments` emits (flank and fillet, with the fillet as the gear
+    /// asks for it) has at least 2 points and runs at least `MIN_SPLINE_CHORD` (0.001 mm) from end
+    /// to end, the shortest spline SolidCraft's fit takes. Two parts:
+    ///
+    /// - a sweep of the corners of the valid range: modules 0.3 to 20, 4 (the fewest teeth the
+    ///   plugin allows) to 400 teeth, pressure angles 14.5 to 30, six pairs of tooth heights, four
+    ///   shifts, backlash 0 and 0.1, fillet on and off;
+    /// - the "tooth spaces close" boundary, where `fitted_fillet` shrinks the fillet towards a
+    ///   point: for a spread of modules, tooth counts, pressure angles and backlash 0 and 0.1 the dedendum at which the
+    ///   spaces close is found by bisection, and the gears 1e-6, 1e-4, 1e-3 and 1e-2 module below
+    ///   it (where valid) are checked with the fillet on.
+    ///
+    /// Before the first fix, 582 of the 12012 valid corners then swept gave a fillet spline of
+    /// length 0 or under 0.001 mm: 574 with tooth spaces that close above the root circle (now
+    /// refused on `dedendum`), 8 with a tip circle less than 0.001 mm outside the base circle (now
+    /// refused on `addendum`). Before the second, gears just inside the boundary kept a fillet
+    /// shorter than 0.001 mm (a band up to 0.0067 module of dedendum wide); such a fillet is now
+    /// left out ([`fillet_fits`]).
     #[test]
     fn every_spline_of_a_valid_gear_can_be_fitted() {
-        use crate::dims::cyl_dims;
-        use crate::spec::{GearSpec, ShiftMode};
+        use crate::spec::{Bore, GearSpec, ShiftMode};
+        let gear = |m: f64, z: u32, pa: f64, ha: f64, hf: f64, shift: ShiftMode, backlash: f64, fillet: bool| {
+            let mut s = GearSpec { module: m, teeth: z, pressure_angle_deg: pa, addendum: ha, dedendum: hf, shift, ..GearSpec::default() };
+            s.centre.bore = Bore::None;
+            s.print.backlash = backlash;
+            s.print.root_fillet = fillet;
+            s
+        };
         let mut checked = 0;
         for &m in &[0.3, 0.5, 1.0, 2.0, 5.0, 20.0] {
-            for &z in &[6u32, 10, 20, 50, 100, 200, 300, 400] {
+            for &z in &[4u32, 6, 10, 20, 50, 100, 200, 300, 400] {
                 for &pa in &[14.5, 20.0, 25.0, 30.0] {
                     for &(ha, hf) in &[(1.0, 1.25), (1.5, 2.0), (1.0, 2.0), (1.5, 1.6), (0.3, 0.4), (1.25, 1.5)] {
                         for shift in [ShiftMode::None, ShiftMode::Auto, ShiftMode::Manual(1.0), ShiftMode::Manual(-0.6)] {
                             for &backlash in &[0.0, 0.1] {
                                 for &fillet in &[true, false] {
-                                    let mut s = GearSpec { module: m, teeth: z, pressure_angle_deg: pa, addendum: ha, dedendum: hf, shift: shift.clone(), ..GearSpec::default() };
-                                    s.centre.bore = crate::spec::Bore::None;
-                                    s.print.backlash = backlash;
-                                    s.print.root_fillet = fillet;
+                                    let s = gear(m, z, pa, ha, hf, shift.clone(), backlash, fillet);
                                     if s.validate().is_err() {
                                         continue;
                                     }
                                     checked += 1;
-                                    for seg in tooth_segments(&cyl_dims(&s), z, fillet) {
-                                        if let Seg::Spline { points } = seg {
-                                            let (a, b) = (points[0], points[points.len() - 1]);
-                                            let chord = (b[0] - a[0]).hypot(b[1] - a[1]);
-                                            assert!(points.len() >= 2 && chord >= MIN_SPLINE_CHORD, "m{m} z{z} pa{pa} {ha}/{hf} {shift:?} b{backlash} fillet {fillet}: chord {chord:e}");
-                                        }
-                                    }
+                                    let shortest = shortest_spline(&s);
+                                    assert!(shortest >= MIN_SPLINE_CHORD, "m{m} z{z} pa{pa} {ha}/{hf} {shift:?} b{backlash} fillet {fillet}: {shortest:e}");
                                 }
                             }
                         }
@@ -558,5 +599,57 @@ mod tests {
             }
         }
         assert!(checked > 10000, "{checked}");
+        let closes = |s: &GearSpec| matches!(s.validate(), Err(e) if e.reason.starts_with("the tooth spaces close"));
+        let mut near = 0;
+        for &m in &[0.3, 1.0, 5.0] {
+            for &z in &[30u32, 31, 50, 100, 400] {
+                for (pa, backlash) in [22.5, 25.0, 27.5, 29.5, 30.0].into_iter().flat_map(|pa| [(pa, 0.0), (pa, 0.1)]) {
+                    let at = |hf: f64| gear(m, z, pa, 1.0, hf, ShiftMode::None, backlash, true);
+                    if !closes(&at(2.0)) || closes(&at(1.1)) {
+                        continue;
+                    }
+                    let (mut open, mut shut) = (1.1, 2.0);
+                    for _ in 0..60 {
+                        let mid = (open + shut) / 2.0;
+                        if closes(&at(mid)) {
+                            shut = mid;
+                        } else {
+                            open = mid;
+                        }
+                    }
+                    for below in [1e-6, 1e-4, 1e-3, 1e-2] {
+                        let s = at(shut - below);
+                        if s.validate().is_ok() {
+                            near += 1;
+                            let shortest = shortest_spline(&s);
+                            assert!(shortest >= MIN_SPLINE_CHORD, "m{m} z{z} pa{pa} b{backlash} dedendum {} below the boundary: {shortest:e}", shut - below);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(near > 100, "{near}");
+    }
+
+    /// The reviewer's gears just inside the boundary (backlash 0): their fitted fillet's chord is under
+    /// `MIN_SPLINE_CHORD`, so the fillet is left out (the outline is the one without a fillet) and
+    /// `fillet_fits` says so.
+    #[test]
+    fn a_fillet_too_small_to_draw_is_left_out() {
+        use crate::dims::cyl_dims;
+        use crate::spec::{Bore, GearSpec, ShiftMode};
+        for (m, z, pa, hf) in [(0.3, 30u32, 30.0, 1.84), (0.3, 31, 29.5, 1.95), (0.3, 50, 27.5, 1.795)] {
+            let mut s = GearSpec { module: m, teeth: z, pressure_angle_deg: pa, addendum: 1.0, dedendum: hf, shift: ShiftMode::None, ..GearSpec::default() };
+            s.centre.bore = Bore::None;
+            s.print.backlash = 0.0;
+            assert_eq!(s.validate(), Ok(()), "z{z}");
+            let d = cyl_dims(&s);
+            assert!(!fillet_fits(&d, z), "z{z}");
+            assert_eq!(tooth_segments(&d, z, true), tooth_segments(&d, z, false), "z{z}");
+            assert!(shortest_spline(&s) >= MIN_SPLINE_CHORD);
+        }
+        // an ordinary gear keeps its fillet
+        let d = cyl_dims(&GearSpec::default());
+        assert!(fillet_fits(&d, 20) && tooth_segments(&d, 20, true) != tooth_segments(&d, 20, false));
     }
 }

@@ -239,13 +239,20 @@ impl GearSpec {
             GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => {}
         }
         let dims = cyl_dims(self);
-        if !(dims.root_r > 0.0) {
+        // A root circle of less than this radius does not build (commands.md, M1 of Task 8 fix round 2).
+        if !(dims.root_r >= crate::outline::MIN_SPLINE_CHORD) {
             return err("dedendum", "the root circle would pass the centre: use a smaller dedendum or more teeth");
         }
         // The flank runs from the base circle (or the root circle above it) to the tip circle:
         // SolidCraft cannot fit a spline shorter than `MIN_SPLINE_CHORD`.
-        if !(dims.tip_r - dims.base_r.max(dims.root_r) >= crate::outline::MIN_SPLINE_CHORD) {
+        if !(dims.tip_r > dims.base_r) {
             return err("addendum", "the tip circle would be inside the base circle: use a larger addendum or profile shift");
+        }
+        if !(dims.tip_r - dims.base_r.max(dims.root_r) >= crate::outline::MIN_SPLINE_CHORD) {
+            return err(
+                "addendum",
+                "the tooth flank between the base circle and the tip circle would be under 0.001 mm, too short to draw: use a larger addendum or profile shift",
+            );
         }
         // Copies of the tooth stop closing into a profile at several metres (commands.md).
         if 2.0 * dims.tip_r > MAX_TIP_DIAMETER {
@@ -1276,5 +1283,40 @@ mod tests {
         // the default gear and a deep one at 20 degrees are open
         assert_eq!(GearSpec::default().validate(), Ok(()));
         assert_eq!(GearSpec { dedendum: 2.0, ..GearSpec::default() }.validate(), Ok(()));
+    }
+
+    /// The root circle must keep a radius of at least `MIN_SPLINE_CHORD` (0.001 mm): module 0.3,
+    /// 4 teeth, 14.5 degrees, addendum 0.35, dedendum 2 has a root radius of about 1e-16 (on real
+    /// solids, root radius 0.0003 failed to extrude and 3e-6 gave four bodies; 0.001 builds).
+    #[test]
+    fn the_root_circle_keeps_a_least_radius() {
+        let gear = |ha: f64, hf: f64, shift: ShiftMode| {
+            let mut s = GearSpec { module: 0.3, teeth: 4, pressure_angle_deg: 14.5, addendum: ha, dedendum: hf, shift, ..GearSpec::default() };
+            s.centre.bore = Bore::None;
+            s
+        };
+        let e = gear(0.35, 2.0, ShiftMode::None).validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("dedendum", "the root circle would pass the centre: use a smaller dedendum or more teeth"));
+        assert_eq!(gear(0.7, 1.7, ShiftMode::Manual(-0.3)).validate().unwrap_err().field, "dedendum");
+        // root radius 0.3 (2 - 1.996) = 0.0012: accepted; 0.0009: refused
+        assert_eq!(gear(0.35, 1.996, ShiftMode::None).validate(), Ok(()));
+        assert_eq!(gear(0.35, 1.997, ShiftMode::None).validate().unwrap_err().field, "dedendum");
+    }
+
+    /// A tip circle just outside the base circle leaves a flank too short to draw: said so, not
+    /// that the tip is inside the base circle.
+    #[test]
+    fn a_flank_too_short_to_draw_is_said_so() {
+        let mut short = GearSpec { module: 0.3, teeth: 10, addendum: 0.3, dedendum: 0.4, shift: ShiftMode::Manual(-0.6), ..GearSpec::default() };
+        short.centre.bore = Bore::None;
+        let d = cyl_dims(&short);
+        assert!(d.tip_r > d.base_r);
+        let e = short.validate().unwrap_err();
+        assert_eq!(
+            (e.field, e.reason.as_str()),
+            ("addendum", "the tooth flank between the base circle and the tip circle would be under 0.001 mm, too short to draw: use a larger addendum or profile shift")
+        );
+        let s = GearSpec { teeth: 4, shift: ShiftMode::Manual(-0.6), addendum: 0.1, dedendum: 0.2, ..GearSpec::default() };
+        assert!(s.validate().unwrap_err().reason.starts_with("the tip circle would be inside the base circle"));
     }
 }

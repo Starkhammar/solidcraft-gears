@@ -290,10 +290,12 @@ fn plan_pinion_in_ring(picked: &Picked, params: &MateParams, teeth: u32) -> Resu
 /// picked pinion the rack takes the pinion's tooth values and the pair is judged on the endless
 /// rack, so a copied value the rack's teeth cannot take, a tip clearance, a collision, a contact
 /// ratio under 1 and a check too costly are the picked gear's to change and name the field it was
-/// picked by; only a rack too short names `teeth`. With a picked rack the pinion takes the rack's
-/// values: a rack too short for the pinion, or tooth heights that leave no tip clearance, no
-/// pinion tooth count can mend, so they name the pick field; a collision, contact ratio or cost
-/// the pinion's size may change stay on `teeth`. Everything else as [`on_shown_field`] puts it.
+/// picked by (the cost: "give it some backlash or fewer teeth"); only a rack too short names
+/// `teeth`. With a picked rack the pinion takes the rack's values: a rack too short for the
+/// pinion, or tooth heights that leave no tip clearance, no pinion tooth count can mend, so they
+/// name the pick field; a collision, contact ratio or cost the pinion's size may change stay on
+/// `teeth` (the cost saying that the backlash to give is the rack's). Everything else as
+/// [`on_shown_field`] puts it.
 fn on_rack_field(refusal: RackRefusal, params: &MateParams, picked: &Picked) -> SpecError {
     let RackRefusal { cause, error: e } = refusal;
     let id = &picked.id;
@@ -303,7 +305,18 @@ fn on_rack_field(refusal: RackRefusal, params: &MateParams, picked: &Picked) -> 
         (false, RackCause::Spec) if copied => {
             format!("gear {id}'s {} does not suit a rack ({}): change it with Edit Gear", e.field.replace('_', " "), e.reason)
         }
-        (false, RackCause::TipClearance | RackCause::Collision | RackCause::ContactRatio | RackCause::Cost) => {
+        // The check runs on the endless rack: only the pinion's backlash or teeth change its cost.
+        (false, RackCause::Cost) => format!(
+            "gear {id} and a rack take longer to check than a plugin run may: change gear {id} with Edit Gear: give it some backlash or fewer teeth"
+        ),
+        // The pinion copies the rack's backlash.
+        (true, RackCause::Cost) => {
+            let reason = format!(
+                "this pair takes longer to check than a plugin run may: give the rack (gear {id}) some backlash with Edit Gear, or use a pinion with fewer teeth"
+            );
+            return SpecError { field: size_field(params), reason };
+        }
+        (false, RackCause::TipClearance | RackCause::Collision | RackCause::ContactRatio) => {
             format!("gear {id} cannot mesh with a rack: {}", e.reason)
         }
         (true, RackCause::TooShort | RackCause::TipClearance) => format!("gear {id} cannot carry this pinion: {}", e.reason),
@@ -2104,6 +2117,16 @@ mod tests {
             let e = on_rack_field(refusal(cause, field), &params, gear);
             assert_eq!(e.field, shown, "{:?} {cause:?} {field}: {}", gear.record.spec.gear_type, e.reason);
         }
+        // the cost refusal says what to change, and where
+        let cost = |gear: &Picked| on_rack_field(refusal(RackCause::Cost, "teeth"), &params, gear).reason;
+        assert_eq!(
+            cost(&pinion),
+            "gear g1 and a rack take longer to check than a plugin run may: change gear g1 with Edit Gear: give it some backlash or fewer teeth"
+        );
+        assert_eq!(
+            cost(&rack),
+            "this pair takes longer to check than a plugin run may: give the rack (gear g1) some backlash with Edit Gear, or use a pinion with fewer teeth"
+        );
         // the same text with another cause is placed by the cause
         let e = on_rack_field(RackRefusal { cause: RackCause::TooShort, error: SpecError { field: "teeth", reason: "the teeth of the pinion and rack would collide".into() } }, &params, &pinion);
         assert_eq!(e.field, "teeth");

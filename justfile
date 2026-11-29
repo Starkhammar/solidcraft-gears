@@ -105,7 +105,8 @@ test-designs: build
 # with `results` under --timings), and a collision does not fail the run, so the results are
 # read from the file. A study that did not finish (`truncated`: motion.interference ran out of its
 # `budget_s`, as a kept herringbone ring pair can when the machine is busy) is reported UNFINISHED
-# and fails the run, never taken for a collision or a pass; a control that found its collision
+# (UNFINISHED and COLLIDES when it had already found a collision of volume above 0) and fails the
+# run, never taken for a plain collision or a pass; a control that found its collision
 # before stopping still passes. Run mesh-check alone, not alongside `just test` or another
 # SolidCraft run: it takes about 40 minutes and its studies are timed.
 mesh-check: build
@@ -127,7 +128,9 @@ mesh-check: build
         elif jq -e "$results | length > 0 and all(.clear or $touching)" "target/mesh/$name.out" > /dev/null; then
             echo "$name: touching only, shared volume 0"
         else
-            if jq -e "$results | any(.truncated)" "target/mesh/$name.out" > /dev/null; then
+            if jq -e "$results | any(.truncated and any(.collisions[]?; (.volume_mm3 | type) == \"number\" and .volume_mm3 > 0))" "target/mesh/$name.out" > /dev/null; then
+                echo "$name: UNFINISHED and COLLIDES, a study ran out of its budget_s after finding a collision of volume above 0 (target/mesh/$name.out)"
+            elif jq -e "$results | any(.truncated)" "target/mesh/$name.out" > /dev/null; then
                 echo "$name: UNFINISHED, a study ran out of its budget_s before its last sample (target/mesh/$name.out)"
             else
                 echo "$name: COLLIDES (target/mesh/$name.out)"
