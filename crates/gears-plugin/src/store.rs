@@ -25,6 +25,18 @@ pub struct GearRecord {
     pub joint: String,
     pub features: Vec<String>,
     pub sketches: Vec<String>,
+    /// The id of the gear's placement (`component.create`'s `occurrence`); none in a record
+    /// saved by stage 1.
+    pub occurrence_id: Option<u64>,
+    /// The gear's own joint when it is locked to another gear's shaft (`joint` is then the shared one).
+    pub lock: Option<String>,
+}
+
+impl GearRecord {
+    /// The joint that holds this gear's own placement: `lock` if set, else `joint`.
+    pub fn own_joint(&self) -> &str {
+        self.lock.as_deref().unwrap_or(&self.joint)
+    }
 }
 
 /// A relation between two gears, by id.
@@ -56,6 +68,8 @@ pub struct Store {
     pub unreadable: BTreeMap<String, Unreadable>,
     /// Links that cannot be read: kept aside and written back after the readable ones.
     pub unreadable_links: Vec<Unreadable>,
+    /// Every component name [`Store::reconcile`] saw in the design; not part of the document.
+    pub component_names: BTreeSet<String>,
 }
 
 /// A stored record that cannot be read: its JSON as saved, and why.
@@ -67,7 +81,12 @@ pub struct Unreadable {
 
 impl Default for Store {
     fn default() -> Self {
-        Store { next_id: 1, gears: BTreeMap::new(), links: Vec::new(), formats: Formats::default(), unreadable: BTreeMap::new(), unreadable_links: Vec::new() }
+        Store {
+            next_id: 1,
+            gears: BTreeMap::new(), links: Vec::new(), formats: Formats::default(), unreadable: BTreeMap::new(),
+            unreadable_links: Vec::new(),
+            component_names: BTreeSet::new(),
+        }
     }
 }
 
@@ -81,6 +100,10 @@ struct StoredRecord {
     joint: String,
     features: Vec<String>,
     sketches: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    occurrence_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    lock: Option<String>,
 }
 
 /// The document as `storage.set` writes it; each gear is read on its own.
@@ -173,10 +196,12 @@ impl Store {
                 joint: r.joint,
                 features: r.features,
                 sketches: r.sketches,
+                occurrence_id: r.occurrence_id,
+                lock: r.lock,
             };
             gears.insert(id, record);
         }
-        Ok(Store { next_id: stored.next_id, gears, links, formats, unreadable, unreadable_links })
+        Ok(Store { next_id: stored.next_id, gears, links, formats, unreadable, unreadable_links, component_names: BTreeSet::new() })
     }
 
     /// Writes the store into the design (one undo step with the rest of the run).
@@ -193,6 +218,8 @@ impl Store {
                     joint: r.joint.clone(),
                     features: r.features.clone(),
                     sketches: r.sketches.clone(),
+                    occurrence_id: r.occurrence_id,
+                    lock: r.lock.clone(),
                 };
                 (id.clone(), serde_json::to_value(stored))
             })
@@ -223,12 +250,14 @@ impl Store {
     /// `<id> ...`; otherwise the stored name stays. An unreadable record is left as it is, except
     /// that one whose raw `component` names no component, or one without a body, is dropped too
     /// (a record without a text `component` is kept); unreadable links naming a dropped id go.
-    /// Nothing is saved here.
+    /// Every component name seen is kept in `component_names`. Nothing is saved here.
     pub fn reconcile(&mut self, host: &mut dyn Host) -> Result<Reconciled, HostError> {
         let reply = host.run("component.list", json!({}))?;
         let mut bodies: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        self.component_names.clear();
         for c in reply["components"].as_array().into_iter().flatten() {
             if let Some(name) = c["name"].as_str() {
+                self.component_names.insert(name.to_string());
                 let names = c["bodies"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from);
                 bodies.entry(name.to_string()).or_default().extend(names);
             }
@@ -332,6 +361,8 @@ mod tests {
             joint: format!("g{n} Axis"),
             features: vec![format!("g{n} Teeth"), format!("g{n} Bore")],
             sketches: vec![format!("g{n} Profile"), format!("g{n} Bore")],
+            occurrence_id: None,
+            lock: None,
         }
     }
 
@@ -374,6 +405,21 @@ mod tests {
         keys.sort();
         assert_eq!(keys, ["body", "component", "features", "joint", "occurrence", "sketches", "spec"]);
         assert_eq!(host.document["next_id"], 3);
+    }
+
+    #[test]
+    fn occurrence_id_and_lock_are_stored_only_when_set() {
+        let mut store = two_gears();
+        let g2 = store.gears.get_mut("g2").unwrap();
+        assert_eq!(g2.own_joint(), "g2 Axis");
+        g2.occurrence_id = Some(5);
+        g2.lock = Some("g2 Shaft".into());
+        assert_eq!(g2.own_joint(), "g2 Shaft");
+        let mut host = FakeHost::default();
+        store.save(&mut host).unwrap();
+        assert_eq!((&host.document["gears"]["g2"]["occurrence_id"], &host.document["gears"]["g2"]["lock"]), (&json!(5), &json!("g2 Shaft")));
+        assert!(host.document["gears"]["g1"].get("occurrence_id").is_none() && host.document["gears"]["g1"].get("lock").is_none());
+        assert_eq!(Store::load(&mut host).unwrap().gears, store.gears);
     }
 
     #[test]

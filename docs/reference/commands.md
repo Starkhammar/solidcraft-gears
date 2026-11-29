@@ -174,7 +174,26 @@ Not tried on spur or herringbone, since none works on helical. `build/teeth.rs` 
   land in it (`component.list`: `"bodies": ["g1 Gear"], "features": ["g1 Teeth"], "sketches":
   ["g1 Profile"]` on the component, nothing on the root). `build_teeth`/`build_centre` run
   between `begin_component` and `finish_component` unchanged; no `component.move_bodies` needed.
-- A new component's placement is named `<component>:1` (`"Spur m2 z20:1"`, `"Spur m2 z20 (g2):1"`).
+- A new component's placement is named `<component>:1` (`"Spur m2 z20:1"`, `"Spur m2 z20 (g2):1"`)
+  when no other component has its name (see the next point).
+- **Numeric component ids (V5).** `component.activate` and `component.rename` also take a numeric
+  component id: `{"component": 6}` → `{"active": 6}`; rename → `{"component": 6, "name": "P2
+  renamed"}`. With two components named `Spur m2 z20`, `component.activate {"component": "Spur m2
+  z20"}` fails: "ambiguous component `Spur m2 z20`; matching IDs: 1, 8; use a numeric component
+  ID". The second one's placement is `Spur m2 z20:2`. Ids survive a `.sc` save and reopen
+  (`one-spur.sc`: component 1, occurrence 2, joint `g1 Axis` id 7). So the plugin stores each
+  gear's placement id (`occurrence_id`, from `component.create`'s `occurrence`), finds its
+  component by that placement, activates and renames it by name unless another component shares
+  the name (then by its id), and names a new gear's component `<name> (<id>)`, also for g1, when
+  the design already has a component of that name. Records saved by stage 1 (no `occurrence_id`)
+  are found by name, or among same-named components by one of their features. Case
+  `edit-rebuild-beside-same-named` (design `same-named-spur.sc`: `one-spur.sc` plus an empty user
+  component `Spur m2 z20`, id 8, placement 9 `Spur m2 z20:2`; stage 1 failed it with the error
+  above).
+- **`component.list {}` (V6)** lists each component with its `id`, and each occurrence as
+  `{"component", "grounded", "id", "name", "parent", "transform"}` (identity transforms included);
+  `compact: true` leaves identity transforms out. The root is listed too (id 0, named after the
+  design).
 - A design with plugin data cannot be saved as `.json` ("this design holds plugin files that a
   .json design can't carry: save it as a .sc design"), so a plugin case's `design` holding gears
   data is a `.sc` file (`gears/tests/one-spur.sc`, made by `gears/tests/make/one-spur.json`;
@@ -383,7 +402,7 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   `to_params` writes them (`type`, `module`, ..., `pos_x`, `pos_y`, `pos_z`, `axis`; no `gear_id`),
   read back with `read_create` (the same reading, without `GearSpec::validate`, so a gear saved
   before a rule was tightened still loads; `create` validates what is submitted); the record also holds `component`, `occurrence`, `body`, `joint`,
-  `features` and `sketches`. `data_format` stays 1. `Store::load` keeps `format` and
+  `features` and `sketches`, and, only when set, `occurrence_id` and `lock`. `data_format` stays 1. `Store::load` keeps `format` and
   `plugin_format` from the `storage.get` reply and refuses data whose `format` is higher than
   `plugin_format`. A record that cannot be read (a field of the wrong type, a missing key) is kept
   aside as its raw JSON: every save writes it back unchanged, reconcile leaves it alone, new ids

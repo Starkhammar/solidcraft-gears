@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "component.create", "params": {"name": "Spur m2 z20", "parent": "root", "activate": false}}
+]}

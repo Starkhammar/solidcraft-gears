@@ -1,0 +1,10 @@
+{
+  "description": "create with gear_id g1 rebuilds g1 (face width 12) in a design that also has a user's empty component named Spur m2 z20, like g1's: the gear's component is found by its placement id and activated by its numeric id. Stage 1 failed this with \"ambiguous component `Spur m2 z20`; matching IDs: 1, 8\" (commands.md, V5).",
+  "entry": "create",
+  "params": {"gear_id": "g1", "face_width": 12},
+  "design": "same-named-spur.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1"}},
+    "model": {"body_count": 1}
+  }
+}

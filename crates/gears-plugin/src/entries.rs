@@ -1,6 +1,8 @@
 //! The plugin's entries, against any host.
 
-use crate::build::assembly::{begin_component, component_frame, finish_component, remove_geometry, rename_component};
+use crate::build::assembly::{
+    begin_component, component_frame_from, component_ref, find_component, finish_component, remove_geometry, rename_component,
+};
 use crate::build::centre::build_centre;
 use crate::build::teeth::build_teeth;
 use crate::frame::Frame;
@@ -70,7 +72,7 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
             let id = store.new_id();
             let placement = params.placement.clone();
             let frame = Frame::new(placement.origin, placement.axis);
-            let (component, occurrence) = begin_component(host, &id, &component_name(spec, &id))?;
+            let (component, occurrence, occurrence_id) = begin_component(host, &id, &unique_component_name(&store, spec, &id))?;
             let mut built = build_teeth(host, &id, spec, &frame, preview)?;
             build_centre(host, &id, spec, &dims, &frame, &mut built, preview)?;
             let joint = finish_component(host, &id, &occurrence, &frame)?;
@@ -83,6 +85,8 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
                 joint,
                 features: built.features,
                 sketches: built.sketches,
+                occurrence_id,
+                lock: None,
             };
             (id, record)
         }
@@ -148,8 +152,10 @@ fn rebuild(
     dims: &CylDims,
     preview: bool,
 ) -> Result<GearRecord, HostError> {
-    let frame = component_frame(host, id, old)?;
-    host.run("component.activate", json!({"component": old.component}))?;
+    let list = host.run("component.list", json!({}))?;
+    let frame = component_frame_from(&list, id, old)?;
+    // By name, as stage 1 did, unless another component shares it (then by id, V5).
+    host.run("component.activate", json!({"component": component_ref(&list, find_component(&list, id, old)?)}))?;
     remove_geometry(host, id, old)?;
     let mut built = build_teeth(host, id, spec, &frame, preview)?;
     build_centre(host, id, spec, dims, &frame, &mut built, preview)?;
@@ -256,6 +262,17 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     Ok(json!({"gear": id}))
 }
 
+/// [`component_name`], or, when the design already has a component of that name (the user's),
+/// `<name> (<id>)`, also for g1: so the new component's placement is `<name>:1` (V5).
+fn unique_component_name(store: &Store, spec: &GearSpec, id: &str) -> String {
+    let name = component_name(spec, id);
+    if store.component_names.contains(&name) {
+        format!("{name} ({id})")
+    } else {
+        name
+    }
+}
+
 /// "Spur m2 z20", "Helical m2 z20 β20", "Herringbone m2 z20 β20", "Double helical m2 z20 β20"; from the second gear on the id
 /// is appended, "Spur m2 z20 (g2)", so names stay unique.
 fn component_name(spec: &GearSpec, id: &str) -> String {
@@ -277,8 +294,8 @@ fn component_name(spec: &GearSpec, id: &str) -> String {
 mod tests {
     use super::*;
     use crate::frame::Axis;
-    use crate::host::FakeHost;
     use crate::host::HostErrorKind;
+    use crate::host::{FakeComponent, FakeHost};
     use crate::params::Placement;
     use crate::store::Store;
     use serde_json::json;
@@ -988,6 +1005,55 @@ mod tests {
         assert_eq!(e.field, "gear_id");
         // reconcile reads component.list; nothing is made, activated or saved
         assert!(commands(&host).iter().all(|c| !c.starts_with("sketch.") && !c.starts_with("solid.") && (!c.starts_with("component.") || *c == "component.list") && *c != "storage.set"), "{:?}", host.calls);
+    }
+
+    #[test]
+    fn create_stores_the_occurrence_id() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        assert_eq!(host.document["gears"]["g1"]["occurrence_id"], 3);
+        assert!(host.document["gears"]["g1"].get("lock").is_none());
+        assert_eq!(Store::load(&mut host).unwrap().gears["g1"].occurrence_id, Some(3));
+    }
+
+    #[test]
+    fn rebuild_activates_by_id_when_the_name_is_shared() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        let user = FakeComponent { name: "Spur m2 z20".into(), id: 100, occurrence_id: 101, features: vec!["Extrude1".into()], ..FakeComponent::default() };
+        host.parts.insert(0, user);
+        host.calls.clear();
+        execute(&mut host, "create", &json!({"gear_id": "g1", "face_width": 12})).unwrap();
+        assert_eq!(find(&host, "component.activate"), [&json!({"component": 2})]);
+        let deleted = find(&host, "timeline.delete")[0]["features"].as_array().unwrap();
+        assert!(!deleted.is_empty() && deleted.iter().all(|n| n.as_str().unwrap().starts_with("g1 ")), "{deleted:?}");
+        assert_eq!(host.parts[0].features, ["Extrude1"]);
+        assert!(host.parts[1].features.contains(&"g1 Teeth".to_string()));
+    }
+
+    #[test]
+    fn create_names_the_component_uniquely() {
+        let mut host = FakeHost::default();
+        host.parts.push(FakeComponent { name: "Spur m2 z20".into(), ..FakeComponent::default() });
+        let reply = execute(&mut host, "create", &json!({})).unwrap();
+        assert_eq!(reply["component"], "Spur m2 z20 (g1)");
+        assert_eq!(find(&host, "occurrence.ground")[0]["occurrence"], "Spur m2 z20 (g1):1");
+        assert_eq!(find(&host, "joint.as_built")[0]["b"], "Spur m2 z20 (g1):1");
+        let record = Store::load(&mut host).unwrap().gears["g1"].clone();
+        assert_eq!((record.component.as_str(), record.occurrence.as_str()), ("Spur m2 z20 (g1)", "Spur m2 z20 (g1):1"));
+    }
+
+    #[test]
+    fn a_stage_1_record_without_occurrence_id_still_rebuilds() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        host.document["gears"]["g1"].as_object_mut().unwrap().remove("occurrence_id");
+        assert_eq!(Store::load(&mut host).unwrap().gears["g1"].occurrence_id, None);
+        host.calls.clear();
+        let reply = execute(&mut host, "create", &json!({"gear_id": "g1", "face_width": 12})).unwrap();
+        assert_eq!(reply["gear"], "g1");
+        // a design without a same-named component: activated by name, as stage 1 did
+        assert_eq!(find(&host, "component.activate"), [&json!({"component": "Spur m2 z20"})]);
     }
 
     #[test]

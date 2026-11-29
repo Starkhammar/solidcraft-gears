@@ -63,12 +63,23 @@ pub struct FakeHost {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FakeComponent {
     pub name: String,
+    /// Its id and its placement's id (`component.create` gives 2k and 2k + 1 for the k-th).
+    pub id: u64,
+    pub occurrence_id: u64,
     /// Its placement's transform, column-major (`m[column][row]`); none leaves it out.
     pub transform: Option<[[f64; 4]; 4]>,
     /// Every `body_name` a feature made in it gave, until a test changes the list.
     pub bodies: Vec<String>,
     pub features: Vec<String>,
     pub sketches: Vec<String>,
+}
+
+#[cfg(test)]
+impl FakeComponent {
+    /// Whether a command's `component` names this one: by name, or by its numeric id (V5).
+    fn is(&self, component: &Value) -> bool {
+        *component == self.name.as_str() || component.as_u64() == Some(self.id)
+    }
 }
 
 #[cfg(test)]
@@ -136,12 +147,13 @@ impl Host for FakeHost {
                 json!({})
             }
             "component.create" => {
-                self.parts.push(FakeComponent { name: params["name"].as_str().unwrap_or_default().to_string(), ..FakeComponent::default() });
+                self.components += 1;
+                let n = self.components * 2;
+                let name = params["name"].as_str().unwrap_or_default().to_string();
+                self.parts.push(FakeComponent { name, id: n, occurrence_id: n + 1, ..FakeComponent::default() });
                 if params["activate"] == true {
                     self.active = Some(self.parts.len() - 1);
                 }
-                self.components += 1;
-                let n = self.components * 2;
                 json!({"component": n, "occurrence": n + 1, "grounded": self.components == 1, "name": params["name"], "parent": 0})
             }
             "joint.as_built" => {
@@ -149,7 +161,7 @@ impl Host for FakeHost {
                 json!({"joint": self.features, "name": params["name"]})
             }
             "component.activate" => {
-                let Some(i) = self.parts.iter().position(|p| params["component"] == p.name.as_str()) else {
+                let Some(i) = self.parts.iter().position(|p| p.is(&params["component"])) else {
                     let message = format!("component.activate: no component {}", params["component"]);
                     self.calls.push((command.to_string(), params));
                     return Err(HostError { kind: HostErrorKind::CommandFailed, message });
@@ -159,7 +171,7 @@ impl Host for FakeHost {
             }
             "component.rename" => {
                 // The placement is renamed with it ("<name>:1", commands.md).
-                let Some(i) = self.parts.iter().position(|p| params["component"] == p.name.as_str()) else {
+                let Some(i) = self.parts.iter().position(|p| p.is(&params["component"])) else {
                     let message = format!("component.rename: no component {}", params["component"]);
                     self.calls.push((command.to_string(), params));
                     return Err(HostError { kind: HostErrorKind::CommandFailed, message });
@@ -176,11 +188,11 @@ impl Host for FakeHost {
                     self.parts
                         .iter()
                         .map(|p| {
-                            let mut occurrence = json!({"name": format!("{}:1", p.name)});
+                            let mut occurrence = json!({"id": p.occurrence_id, "component": p.id, "name": format!("{}:1", p.name)});
                             if let Some(t) = p.transform {
                                 occurrence["transform"] = json!(t);
                             }
-                            json!({"name": p.name, "bodies": p.bodies, "features": p.features, "sketches": p.sketches, "occurrences": [occurrence]})
+                            json!({"id": p.id, "name": p.name, "bodies": p.bodies, "features": p.features, "sketches": p.sketches, "occurrences": [occurrence]})
                         })
                         .collect();
                 json!({"components": parts})

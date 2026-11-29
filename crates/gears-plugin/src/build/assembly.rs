@@ -6,13 +6,14 @@ use crate::host::{Host, HostError, HostErrorKind};
 use crate::store::GearRecord;
 use serde_json::{json, Value};
 
-/// Makes the gear's component in the root and activates it. Returns its name and the name of its
-/// placement (occurrence).
-pub fn begin_component(host: &mut dyn Host, id: &str, name: &str) -> Result<(String, String), HostError> {
+/// Makes the gear's component in the root and activates it. Returns its name, the name of its
+/// placement (occurrence) and the placement's id.
+pub fn begin_component(host: &mut dyn Host, id: &str, name: &str) -> Result<(String, String, Option<u64>), HostError> {
     let reply = host.run("component.create", json!({"name": name, "parent": "root", "activate": true}))?;
     let component = reply["name"].as_str().ok_or_else(|| failed(format!("component.create for gear {id} replied without a name: {reply}")))?;
-    // A new component's only placement is named "<component>:1".
-    Ok((component.to_string(), format!("{component}:1")))
+    // A new component's only placement is named "<component>:1" when no other component has its
+    // name (the create entry makes sure of that; V5).
+    Ok((component.to_string(), format!("{component}:1"), reply["occurrence"].as_u64()))
 }
 
 /// Returns to the root, frees the gear's placement (the design's first part is grounded) and
@@ -31,19 +32,65 @@ pub fn finish_component(host: &mut dyn Host, id: &str, occurrence: &str, frame: 
     Ok(name)
 }
 
-/// The gear's frame where its component now is: the stored placement carried by the transform of
-/// the gear's placement (a joint may have turned it). Every positioned command of a rebuild takes
-/// world coordinates (`solid.cylinder` base and axis, `solid.mirror` plane, `sketch.create` plane
-/// by default), so building in this frame puts the new geometry where the component is.
-pub fn component_frame(host: &mut dyn Host, id: &str, record: &GearRecord) -> Result<Frame, HostError> {
-    let reply = host.run("component.list", json!({}))?;
+fn components(list: &Value) -> impl Iterator<Item = &Value> {
+    list["components"].as_array().into_iter().flatten()
+}
+
+fn occurrences(component: &Value) -> impl Iterator<Item = &Value> {
+    component["occurrences"].as_array().into_iter().flatten()
+}
+
+/// The gear's component in a `component.list` reply. With the placement's id: the component one
+/// of whose placements has that id and the stored placement name (a component the user renamed
+/// renames its placement with it, and that gear counts as gone). Without it (a record saved by
+/// stage 1): the only component of the stored name, or among several the one holding one of the
+/// gear's features.
+pub fn find_component<'a>(list: &'a Value, id: &str, record: &GearRecord) -> Result<&'a Value, HostError> {
+    let gone = || failed(format!("the component of gear {id} is not in the design"));
+    if let Some(occurrence) = record.occurrence_id {
+        return components(list)
+            .find(|c| occurrences(c).any(|o| o["id"].as_u64() == Some(occurrence) && o["name"] == record.occurrence.as_str()))
+            .ok_or_else(gone);
+    }
+    let named: Vec<&Value> = components(list).filter(|c| c["name"] == record.component.as_str()).collect();
+    let holds_a_feature = |c: &Value| {
+        c["features"].as_array().is_some_and(|names| names.iter().any(|n| record.features.iter().any(|f| n == f.as_str())))
+    };
+    match named.as_slice() {
+        [] => Err(gone()),
+        [only] => Ok(only),
+        several => match several.iter().copied().filter(|c| holds_a_feature(c)).collect::<Vec<_>>().as_slice() {
+            [one] => Ok(one),
+            _ => Err(failed(format!(
+                "the design has several components named {} and none can be told to be gear {id}'s",
+                record.component
+            ))),
+        },
+    }
+}
+
+/// How a command names `component`: its name when no other component in `list` has it, else its
+/// numeric id (a shared name is refused as ambiguous, V5).
+pub fn component_ref(list: &Value, component: &Value) -> Value {
+    let shared = components(list).filter(|c| c["name"] == component["name"]).count() > 1;
+    if shared {
+        component["id"].clone()
+    } else {
+        component["name"].clone()
+    }
+}
+
+/// The gear's frame where its component now is, from a `component.list` reply: the stored
+/// placement carried by the transform of the gear's placement (a joint may have turned it). The
+/// placement is found by its id, else by its stored name inside the gear's component.
+pub fn component_frame_from(list: &Value, id: &str, record: &GearRecord) -> Result<Frame, HostError> {
+    let component = find_component(list, id, record)?;
     let frame = Frame::new(record.placement.origin, record.placement.axis);
-    let transform = reply["components"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|c| c["occurrences"].as_array().into_iter().flatten())
-        .find(|o| o["name"] == record.occurrence.as_str())
+    let transform = occurrences(component)
+        .find(|o| match record.occurrence_id {
+            Some(occurrence) => o["id"].as_u64() == Some(occurrence),
+            None => o["name"] == record.occurrence.as_str(),
+        })
         .map(|o| &o["transform"]);
     match transform {
         None => Err(failed(format!("the placement {} of gear {id} is not in the design", record.occurrence))),
@@ -57,17 +104,21 @@ pub fn component_frame(host: &mut dyn Host, id: &str, record: &GearRecord) -> Re
     }
 }
 
+/// The gear's frame where its component now is ([`component_frame_from`] on a fresh
+/// `component.list`). Every positioned command of a rebuild takes world coordinates
+/// (`solid.cylinder` base and axis, `solid.mirror` plane, `sketch.create` plane by default), so
+/// building in this frame puts the new geometry where the component is.
+pub fn component_frame(host: &mut dyn Host, id: &str, record: &GearRecord) -> Result<Frame, HostError> {
+    let list = host.run("component.list", json!({}))?;
+    component_frame_from(&list, id, record)
+}
+
 /// Deletes the gear's features and sketches, which takes its body with them; the component, its
 /// placement and the joint stay. The gear's component must be active. Only what is still in the
 /// component is deleted, so a feature the user deleted by hand does not fail the rebuild.
 pub fn remove_geometry(host: &mut dyn Host, id: &str, record: &GearRecord) -> Result<(), HostError> {
-    let reply = host.run("component.list", json!({}))?;
-    let part = reply["components"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|c| c["name"] == record.component.as_str())
-        .ok_or_else(|| failed(format!("the component {} of gear {id} is not in the design", record.component)))?;
+    let list = host.run("component.list", json!({}))?;
+    let part = find_component(&list, id, record)?;
     let has = |key: &str, name: &str| part[key].as_array().is_some_and(|names| names.iter().any(|n| n == name));
     // A name shared by a sketch and its feature ("g1 Bore") is listed twice and both go.
     let names: Vec<&String> = record
@@ -85,7 +136,9 @@ pub fn remove_geometry(host: &mut dyn Host, id: &str, record: &GearRecord) -> Re
 /// Renames the gear's component to `name` and returns the names of the component and of its
 /// placement, which SolidCraft renames with it: "Spur m2 z20:1" becomes "<name>:1".
 pub fn rename_component(host: &mut dyn Host, id: &str, record: &GearRecord, name: &str) -> Result<(String, String), HostError> {
-    let reply = host.run("component.rename", json!({"component": record.component, "name": name}))?;
+    let list = host.run("component.list", json!({}))?;
+    let target = component_ref(&list, find_component(&list, id, record)?);
+    let reply = host.run("component.rename", json!({"component": target, "name": name}))?;
     let component = reply["name"]
         .as_str()
         .ok_or_else(|| failed(format!("component.rename for gear {id} replied without a name: {reply}")))?;
@@ -118,7 +171,40 @@ mod tests {
             joint: "g1 Axis".into(),
             features: vec!["g1 Teeth".into(), "g1 Bore".into()],
             sketches: vec!["g1 Profile".into(), "g1 Bore".into()],
+            occurrence_id: None,
+            lock: None,
         }
+    }
+
+    /// Two components named `Spur m2 z20`, ids 1 and 8, placements 2 and 9 (V5, V6).
+    fn same_named() -> Value {
+        json!({"components": [
+            {"id": 1, "name": "Spur m2 z20", "features": ["Extrude1"], "occurrences": [{"id": 2, "component": 1, "name": "Spur m2 z20:1"}]},
+            {"id": 8, "name": "Spur m2 z20", "features": ["g1 Teeth"], "occurrences": [{"id": 9, "component": 8, "name": "Spur m2 z20:2"}]},
+            {"id": 12, "name": "Other", "features": [], "occurrences": [{"id": 13, "component": 12, "name": "Other:1"}]},
+        ]})
+    }
+
+    #[test]
+    fn find_component_by_occurrence_id_among_same_named() {
+        let list = same_named();
+        let record = GearRecord { occurrence: "Spur m2 z20:2".into(), occurrence_id: Some(9), features: vec![], ..record() };
+        let found = find_component(&list, "g1", &record).unwrap();
+        assert_eq!(found["id"], 8);
+        assert_eq!(component_ref(&list, found), json!(8));
+        let other = &list["components"][2];
+        assert_eq!(component_ref(&list, other), json!("Other"));
+    }
+
+    #[test]
+    fn find_component_without_an_id_uses_the_name_then_the_features() {
+        let mut list = same_named();
+        let record = GearRecord { features: vec!["g1 Teeth".into()], ..record() };
+        assert_eq!(find_component(&list, "g1", &record).unwrap()["id"], 8);
+        list["components"][1]["features"] = json!([]);
+        let e = find_component(&list, "g1", &record).unwrap_err();
+        assert_eq!(e.kind, HostErrorKind::CommandFailed);
+        assert!(e.message.contains("several components named Spur m2 z20"), "{}", e.message);
     }
 
     fn design(features: &[&str], sketches: &[&str]) -> FakeHost {
