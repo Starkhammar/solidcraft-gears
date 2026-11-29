@@ -195,6 +195,94 @@ Not tried on spur or herringbone, since none works on helical. `build/teeth.rs` 
   `compact: true` leaves identity transforms out. The root is listed too (id 0, named after the
   design).
 
+### Preview through `plugin.run`
+
+The plugin test format has no way to ask for a preview (case keys are `entry`, `description`,
+`params`, `design`, `file`, `grants`, `expect`). Tried by hand with `solidcraft-cli run
+--results --timings` of `plugin.run {path: "gears", approval, entry: "create", preview: true,
+params: {"type": "herringbone"}}` (approval from `plugin.inspect {path: "gears"}`), then
+`storage.get {plugin: "gears"}` and `component.list {compact: true, bodies: true}`:
+
+- 2 bodies, `g1 Gear` and `g1 Gear Upper`, 6865.617 mm³ each, both in component
+  `Herringbone m2 z20 β20`, whose occurrence is not grounded; the joint `g1 Axis` is made.
+- The `storage.set` was accepted: `storage.get` gives the g1 record (features `g1 Teeth`,
+  `g1 Mirror`, `g1 Bore`; sketches `g1 Profile`, `g1 Path`, `g1 Bore`).
+- The reply has `"view": {"kind": "fit"}`. `plugin.run` took 9216 ms, against 3.4-3.6 s for the
+  teeth alone (table above): the default 5 mm bore cuts through both twisted halves.
+
+### Sketch solver limit: large tooth counts
+
+`sketch.pattern.circular` of the tooth outline fails above about 4000 unknowns: "the sketch joins
+9602 unknowns (point coordinates and radii) in one connected group, more than the 4000 the solver
+takes at once; a pattern joins all its copies: make fewer copies, or split them over several
+patterns or sketches". The count is teeth x (unknowns per tooth) + 2, and the unknowns per tooth
+grow with module (the spline fit tolerance is an absolute 0.001 mm) and with a smaller pressure
+angle or a root fillet (`plugin test`, `bore_type: "none"`):
+
+| Teeth | Module | Other | Unknowns | Per tooth |
+|---|---|---|---|---|
+| 200 | 0.3 | no fillet / fillet | 4002 / 8002 | 20 / 40 |
+| 200 | 1 | no fillet / fillet | 5602 / 9602 | 28 / 48 |
+| 200 | 5 | no fillet / fillet | 7202 / 13602 | 36 / 68 |
+| 200 | 20 | no fillet / fillet | 8802 / 19202 | 44 / 96 |
+| 41 | 20 | fillet, pressure angle 14.5 (or addendum 1.3, dedendum 1.6) | 5250 | 128 |
+| 41 | 20 | fillet, pressure angle 20 (spur, or helical 45 deg) | 4430 | 108 |
+| 42 | 20 | fillet, pressure angle 30 | 4034 | 96 |
+
+Module 20 passes at 30 teeth for pressure angles 14.5, 20 and 30; 41 teeth passes only at 30.
+Module 1 with a fillet also fails at 80 teeth (4482 unknowns, 56 per tooth: the count per tooth
+changes with the tooth shape too). No tooth count is the switch for every spec.
+
+### The outline by plain copies (what `build_teeth` does)
+
+`sketch.move {entities, angle, center: [0, 0], copy: true}` copies curves without pattern
+constraints. `build_teeth` draws one tooth and doubles it (1, 2, 4, ... teeth, each copy turned
+by the teeth drawn so far x 360/z), then adds the rest one binary digit at a time from the first
+2^j teeth: floor(log2 z) + popcount(z) - 1 copies, at most 2 floor(log2 z), 15 for z <= 400
+(383 teeth), 9 for 200. The copies' curve ids come in `created.curves`, in the order of
+`entities`. The ends of the copies meet their neighbours' to a few ulps, and the profile closes
+(`sketch.solve`: `"profiles": 1`). It is the only route, at every tooth count: at 20 teeth it is
+as fast as the pattern, with the same body.
+
+| Gear (script: sketch, `sketch.solve`, extrude 10) | Copies | `sketch.solve` dof | Profiles | Run | Volume |
+|---|---|---|---|---|---|
+| 20 teeth, module 1 | 5 | | 1 | 517 ms (pattern route 575 ms) | 3054.756 (pattern route 3054.756), 162 faces |
+| 80 teeth, module 1 (pattern route fails) | 7 | | 1 | 2310 ms | 50020.988, 482 faces |
+| 200 teeth, module 1 | 9 | 9196 | 1 | 10144 ms: copies 100-2272 ms each, extrude 2338-4358 | 313585.809, 1202 faces (same as the cylinder + `solid.pattern.circular` route) |
+| 40 teeth, module 20, pressure angle 14.5 | 6 | 5036 | 1 | | |
+| 400 teeth, module 1 / module 0.3 | 10 | 15196 | 1 | | |
+| 400 teeth, module 1 / 5, pressure angle 14.5 | 10 | 18396 / 24796 | 1 | | |
+| 200 teeth, module 20, pressure angle 14.5 | 9 | 18796 | 1 | | |
+| 300 teeth, module 20 (root r 2975) | 11 | 28196 | 1 | | |
+| 400 teeth, module 20, pressure angle 14.5 | 10 | 37596 | **0** | | |
+
+`dof` is not the pattern's "unknowns": 200 teeth at module 1 has dof 9196 but 9602 unknowns.
+
+`plugin test` of the whole `create` (default bore and fillet unless stated): 200 teeth module 1
+15.0-15.2 s; 40 teeth module 20 pressure angle 14.5, no bore, 2.4-3.0 s.
+
+**Known limit: very large gears.** 350 teeth module 20 pressure angle 14.5 (root r about 3475),
+400 teeth module 20 (pressure angle 14.5 or 20) fail with `solid.extrude failed: g1 Profile has
+no closed profiles`. A circle of diameter 8400 extrudes, so size alone is not the cause. The
+ends of copies meet to 2e-13 at r 199, 2.3e-12 at r 1975 and 4.5e-12 at r 2975 (`2975` closes),
+which points at an absolute tolerance for closing a profile of about 5e-12 mm. No sketch command
+welds near points in one call (`sketch.constraint.coincident` takes one pair). Gears up to a
+root radius of 2975 mm are verified to close. `GearSpec::validate` refuses a tip
+diameter above 2000 mm (field `module`), well inside that.
+
+### Rejected: one tooth body on a root cylinder
+
+One closed tooth (root closed at root_r - 0.5 mm) on a `solid.cylinder` of the root diameter, then
+`solid.pattern.circular`, tried by script for 200 teeth, module 1, fillet, width 10:
+
+| Route | Slow step | Run | Result |
+|---|---|---|---|
+| Tooth `solid.extrude` `operation: "join"` into the cylinder, `solid.pattern.circular {features: ["g1 Teeth"], count: 200}` | pattern 22114 ms | 22.2 s | 1 body, 1202 faces, 313585.809 mm³ |
+| Tooth extruded as a new body, `solid.pattern.circular {bodies}` (199 copies `g1 Tooth (2)`..), `solid.combine` join into the cylinder | combine 21886 ms | 21.9 s | the same body |
+| Helical: tooth `solid.sweep` (twist 1.96 deg) as a new body, pattern, `solid.combine` | combine 59945 ms | 60.1 s | |
+
+The union of the teeth with the cylinder is the cost.
+
 ## Mating (stage 2a)
 
 Verified for the stage 2a plan (its Appendix A, V1-V17, `solidcraft-cli` 0.51.2, `run --results`
@@ -216,7 +304,9 @@ on scratch scripts) and while building `mate`. The facts not repeated in the sub
 - **`list` reports links with their geometry** (0.2.0): each link `{a, b, kind}`, and for two
   readable gears a `gear` link's `ratio` (teeth of b / teeth of a) and `centre_distance` (the
   working distance, `parallel_geometry`), a `crossed` link's `ratio`, `centre_distance` and
-  unsigned `shaft_angle` (deg, `crossed_geometry`); a `shaft` link nothing more. `lost_links` and
+  unsigned `shaft_angle` (deg, `crossed_geometry`); a `shaft` link nothing more. A `gear` link's
+  `centre_distance` is `null` when the stored pair has no zero-backlash distance (`parallel_geometry`
+  gives NaN, which JSON writes as `null`); `ratio` is teeth over teeth and never null. `lost_links` and
   `unreadable_links` appear only when not empty. Cases `list-links` (`spur-pair.sc`: ratio 2,
   centre distance 60) and `list-lost-link` (`spur-pair-lost-link.sc`, `spur-pair.sc` after
   `joint.delete {"link": 0}`: `links: []`, `lost_links: [{g1, g2, gear}]`). A real run (`mate
@@ -224,6 +314,15 @@ on scratch scripts) and while building `mate`. The facts not repeated in the sub
   `spur-base.sc`) listed `{a: g1, b: g2, kind: gear, ratio: 1, centre_distance:
   40.00000000000001}` and `{a: g1, b: g3, kind: gear, ratio: 2, centre_distance: 60}`: the first
   partner had 20 teeth, since SolidCraft dropped `ratio` (its controller was not sent).
+- **`list` gives where each gear stands** (fix round 1): each gear item also has `axis_now` (the
+  z of its placement's frame, from `component.list`), `origin_now` (that frame's origin, the
+  centre of the lower face) and `shaft_of` (`Store::shaft_base`: the gear owning the axis joint
+  the item names, its own id when it has no `lock`). `axis_now` and `origin_now` are `null` when
+  the placement cannot be found; `list` still answers. A crossed partner's record keeps the axis it
+  was built on, the picked gear's (`mate` passes the picked gear's stored axis to `build_partner`),
+  so its saved `axis` is Z only when the picked gear is on Z; `axis_now` is its real direction.
+  Case `list-crossed-axis` (`crossed-pair.sc`, picked gear on Z: g2 `axis_now` (0, h, h), h =
+  1/sqrt 2, `origin_now` C − 5·axis).
 
 ### Placing a partner, gear links and the joint check (stage 2a)
 
@@ -258,7 +357,10 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   then locked by the rigid joint `<id> Shaft` to the placement of the gear that owns the shaft's
   revolute joint (the picked gear, or the base of the shaft when the picked gear is itself on a
   shaft, so one deleted lock strands no other gear); a gear whose lock is gone is refused as a
-  pick ("gear <id> has lost its lock <lock>"); it has no revolute
+  pick ("gear <id> has lost its lock <lock>") and is on no shaft for the edit rules; stacking on
+  a shaft whose base gear cannot be read is refused ("the base gear <id> of gear <id>'s shaft
+  cannot be read, so nothing can be locked to the shaft") unless the unreadable record still
+  holds its `occurrence_id`, which then is the lock's base; it has no revolute
   joint, its record's `joint` is the picked gear's (the shared axis joint) and its `lock` the
   rigid one. A gear meshing with it is linked to that shared joint. Checked on real bodies
   (`run --results`, dialog defaults unless stated): g1 spur z20, g2 on its shaft (spur m1.5 z18,
@@ -354,7 +456,7 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   its volume (`volume_mm3: null`, `not_measured`: SMLib refuses the intersection body, "Bad
   CurveCusp"); a collision is still reported (`clear: false`).
 - **Editing linked gears** (`create` with `gear_id`, `edit_rules::check_edit`, before any build
-  command; one more `component.list` when the gear has links). A gear with a `gear` or `crossed`
+  command; one more `component.list` on every edit, for the frames of all gears). A gear with a `gear` or `crossed`
   link keeps type, module, teeth, pressure angle, helix angle, hand, effective profile shift,
   addendum, dedendum, backlash and (double helical) groove; a meshing herringbone or double
   helical gear also its face width. A face width change must keep 1 mm of axial overlap with a
@@ -396,94 +498,6 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   .json design can't carry: save it as a .sc design"), so a plugin case's `design` holding gears
   data is a `.sc` file (`gears/tests/one-spur.sc`, made by `gears/tests/make/one-spur.json`;
   `just test-designs` remakes every test design, see `gears/tests/make/README.md`).
-
-### Preview through `plugin.run`
-
-The plugin test format has no way to ask for a preview (case keys are `entry`, `description`,
-`params`, `design`, `file`, `grants`, `expect`). Tried by hand with `solidcraft-cli run
---results --timings` of `plugin.run {path: "gears", approval, entry: "create", preview: true,
-params: {"type": "herringbone"}}` (approval from `plugin.inspect {path: "gears"}`), then
-`storage.get {plugin: "gears"}` and `component.list {compact: true, bodies: true}`:
-
-- 2 bodies, `g1 Gear` and `g1 Gear Upper`, 6865.617 mm³ each, both in component
-  `Herringbone m2 z20 β20`, whose occurrence is not grounded; the joint `g1 Axis` is made.
-- The `storage.set` was accepted: `storage.get` gives the g1 record (features `g1 Teeth`,
-  `g1 Mirror`, `g1 Bore`; sketches `g1 Profile`, `g1 Path`, `g1 Bore`).
-- The reply has `"view": {"kind": "fit"}`. `plugin.run` took 9216 ms, against 3.4-3.6 s for the
-  teeth alone (table above): the default 5 mm bore cuts through both twisted halves.
-
-### Sketch solver limit: large tooth counts
-
-`sketch.pattern.circular` of the tooth outline fails above about 4000 unknowns: "the sketch joins
-9602 unknowns (point coordinates and radii) in one connected group, more than the 4000 the solver
-takes at once; a pattern joins all its copies: make fewer copies, or split them over several
-patterns or sketches". The count is teeth x (unknowns per tooth) + 2, and the unknowns per tooth
-grow with module (the spline fit tolerance is an absolute 0.001 mm) and with a smaller pressure
-angle or a root fillet (`plugin test`, `bore_type: "none"`):
-
-| Teeth | Module | Other | Unknowns | Per tooth |
-|---|---|---|---|---|
-| 200 | 0.3 | no fillet / fillet | 4002 / 8002 | 20 / 40 |
-| 200 | 1 | no fillet / fillet | 5602 / 9602 | 28 / 48 |
-| 200 | 5 | no fillet / fillet | 7202 / 13602 | 36 / 68 |
-| 200 | 20 | no fillet / fillet | 8802 / 19202 | 44 / 96 |
-| 41 | 20 | fillet, pressure angle 14.5 (or addendum 1.3, dedendum 1.6) | 5250 | 128 |
-| 41 | 20 | fillet, pressure angle 20 (spur, or helical 45 deg) | 4430 | 108 |
-| 42 | 20 | fillet, pressure angle 30 | 4034 | 96 |
-
-Module 20 passes at 30 teeth for pressure angles 14.5, 20 and 30; 41 teeth passes only at 30.
-Module 1 with a fillet also fails at 80 teeth (4482 unknowns, 56 per tooth: the count per tooth
-changes with the tooth shape too). No tooth count is the switch for every spec.
-
-### The outline by plain copies (what `build_teeth` does)
-
-`sketch.move {entities, angle, center: [0, 0], copy: true}` copies curves without pattern
-constraints. `build_teeth` draws one tooth and doubles it (1, 2, 4, ... teeth, each copy turned
-by the teeth drawn so far x 360/z), then adds the rest one binary digit at a time from the first
-2^j teeth: floor(log2 z) + popcount(z) - 1 copies, at most 2 floor(log2 z), 15 for z <= 400
-(383 teeth), 9 for 200. The copies' curve ids come in `created.curves`, in the order of
-`entities`. The ends of the copies meet their neighbours' to a few ulps, and the profile closes
-(`sketch.solve`: `"profiles": 1`). It is the only route, at every tooth count: at 20 teeth it is
-as fast as the pattern, with the same body.
-
-| Gear (script: sketch, `sketch.solve`, extrude 10) | Copies | `sketch.solve` dof | Profiles | Run | Volume |
-|---|---|---|---|---|---|
-| 20 teeth, module 1 | 5 | | 1 | 517 ms (pattern route 575 ms) | 3054.756 (pattern route 3054.756), 162 faces |
-| 80 teeth, module 1 (pattern route fails) | 7 | | 1 | 2310 ms | 50020.988, 482 faces |
-| 200 teeth, module 1 | 9 | 9196 | 1 | 10144 ms: copies 100-2272 ms each, extrude 2338-4358 | 313585.809, 1202 faces (same as the cylinder + `solid.pattern.circular` route) |
-| 40 teeth, module 20, pressure angle 14.5 | 6 | 5036 | 1 | | |
-| 400 teeth, module 1 / module 0.3 | 10 | 15196 | 1 | | |
-| 400 teeth, module 1 / 5, pressure angle 14.5 | 10 | 18396 / 24796 | 1 | | |
-| 200 teeth, module 20, pressure angle 14.5 | 9 | 18796 | 1 | | |
-| 300 teeth, module 20 (root r 2975) | 11 | 28196 | 1 | | |
-| 400 teeth, module 20, pressure angle 14.5 | 10 | 37596 | **0** | | |
-
-`dof` is not the pattern's "unknowns": 200 teeth at module 1 has dof 9196 but 9602 unknowns.
-
-`plugin test` of the whole `create` (default bore and fillet unless stated): 200 teeth module 1
-15.0-15.2 s; 40 teeth module 20 pressure angle 14.5, no bore, 2.4-3.0 s.
-
-**Known limit: very large gears.** 350 teeth module 20 pressure angle 14.5 (root r about 3475),
-400 teeth module 20 (pressure angle 14.5 or 20) fail with `solid.extrude failed: g1 Profile has
-no closed profiles`. A circle of diameter 8400 extrudes, so size alone is not the cause. The
-ends of copies meet to 2e-13 at r 199, 2.3e-12 at r 1975 and 4.5e-12 at r 2975 (`2975` closes),
-which points at an absolute tolerance for closing a profile of about 5e-12 mm. No sketch command
-welds near points in one call (`sketch.constraint.coincident` takes one pair). Gears up to a
-root radius of 2975 mm are verified to close. `GearSpec::validate` refuses a tip
-diameter above 2000 mm (field `module`), well inside that.
-
-### Rejected: one tooth body on a root cylinder
-
-One closed tooth (root closed at root_r - 0.5 mm) on a `solid.cylinder` of the root diameter, then
-`solid.pattern.circular`, tried by script for 200 teeth, module 1, fillet, width 10:
-
-| Route | Slow step | Run | Result |
-|---|---|---|---|
-| Tooth `solid.extrude` `operation: "join"` into the cylinder, `solid.pattern.circular {features: ["g1 Teeth"], count: 200}` | pattern 22114 ms | 22.2 s | 1 body, 1202 faces, 313585.809 mm³ |
-| Tooth extruded as a new body, `solid.pattern.circular {bodies}` (199 copies `g1 Tooth (2)`..), `solid.combine` join into the cylinder | combine 21886 ms | 21.9 s | the same body |
-| Helical: tooth `solid.sweep` (twist 1.96 deg) as a new body, pattern, `solid.combine` | combine 59945 ms | 60.1 s | |
-
-The union of the teeth with the cylinder is the cost.
 
 ## Rebuild in place, body names and forms
 

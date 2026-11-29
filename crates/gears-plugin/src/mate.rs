@@ -1002,6 +1002,9 @@ mod tests {
         assert_eq!(chamfer(json!({"tooth_chamfer": 0.5}), sent(json!({"relation": "meshes", "type": "spur"}))), 0.4);
         let unsent = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 30});
         assert_eq!(chamfer(json!({"tooth_chamfer": 0.5}), unsent), 0.0);
+        // SolidCraft removes the hidden `tooth_chamfer` of a `type: "same"` mate before the plugin
+        // runs, so a script cannot set it. Were it to arrive on a spur pick, the plugin would use it.
+        assert_eq!(chamfer(json!({}), sent(json!({"relation": "meshes"}))), 0.4);
         assert_eq!(chamfer(json!({"type": "helical"}), sent(json!({"relation": "same_shaft", "type": "spur"}))), 0.4);
     }
 

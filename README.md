@@ -14,7 +14,7 @@ Version 0.2.0, for SolidCraft 0.51.2.
 2. In SolidCraft open **Preferences > Plugins** and choose **Install plugin...**, then pick `gears.zip`.
 3. Read the confirmation screen and click **Install**. No restart is needed.
 
-The **Gears** button then appears in the **Model** ribbon tab, in the Plugins group. Its menu holds the four commands, in this order: Create Gear, Mate Gear, Edit Gear and List. All four are also in the Plugins menu.
+The **Gears** button then appears in the **Model** ribbon tab, in the Plugins group. Its menu holds the four entries, in this order, labelled with their entry names: `create`, `mate`, `edit` and `list` (a plugin entry cannot carry a display title, so SolidCraft shows the name from the manifest). This README calls them Create Gear, Mate Gear, Edit Gear and List. All four are also in the Plugins menu.
 
 ## Calling Gears from a script
 
@@ -58,7 +58,9 @@ The tables below are generated from the manifest (`gears/plugin.json`). "Safe al
 | | `face_width` | `relation` is `same_shaft`, or `own_face_width` is `true` | no |
 | | `groove_width` | `relation` is `same_shaft` and `type` is `double_helical` | no |
 | `size_by` | `ratio` | `size_by` is `ratio` | no |
-| `type` | `tooth_chamfer` | `type` is `spur` | no |
+| `type` | `helix_angle`, `hand` | `relation` is `same_shaft` and `type` is `helical`, `herringbone` or `double_helical` (or `relation` is `crossed`) | no |
+| | `groove_width` | `relation` is `same_shaft` and `type` is `double_helical` | no |
+| | `tooth_chamfer` | `type` is `spur` | no |
 | `own_face_width` | `face_width` | see `relation` | no |
 | `profile_shift_mode` (needs `relation`) | `profile_shift` | `profile_shift_mode` is `manual` | no |
 | `bore_type` | `bore_diameter` | `bore_type` is `round`, `d` or `hex` | no |
@@ -110,9 +112,9 @@ There are three relations.
 
 - You choose: its type, teeth, module, pressure angle, profile shift, addendum, dedendum, backlash, face width, `side` (`above` or `below`) and `gap`, plus centre and print settings. With `type: "same"` it also copies the picked gear's helix angle, hand and groove. With a type of its own, the helix angle, hand and groove come from the fields.
 - Placed: `above` starts beyond the picked gear's top face and its hub; `below` ends below the picked gear's bottom face, with its own hub (if any) towards the picked gear. `gap` is the space between them.
-- Joined: a rigid joint named `<id> Shaft` locks it to the gear whose axis joint turns the shaft, and it turns on that axis joint. When you stack on a gear that is itself on a shaft, the new gear is locked to the base gear of the shaft, not to the gear you picked. Deleting one gear's lock then strands no other gear.
+- Joined: a rigid joint named `<id> Shaft` locks it to the gear whose axis joint turns the shaft, and it turns on that axis joint. When you stack on a gear that is itself on a shaft, the new gear is locked to the base gear of the shaft (the gear that owns the axis joint), not to the gear you picked. Deleting one gear's lock then strands no other gear.
 
-**Position angle.** `angle` is measured, in degrees, around the picked gear's axis from its reference direction to the partner's centre. The reference is the picked gear's own x direction as it was built: +X for a gear on the Z axis (90° is +Y), +Y for a gear on the X axis (90° is +Z), +Z for a gear on the Y axis (90° is +X). It does not change when the gear turns, so turning a gear before mating it does not move where the partner goes.
+**Position angle.** `angle` is measured, in degrees, around the picked gear's axis from its reference direction to the partner's centre. The reference is the picked gear's own x direction as it was built, made square to the gear's current axis: +X for a gear on the Z axis (90° is +Y), +Y for a gear on the X axis (90° is +Z), +Z for a gear on the Y axis (90° is +X). For a gear that is tilted (a crossed partner), the built x is its x for the axis it was built on (its saved `axis`), with the part along its real axis (`axis_now`) taken away; if nothing is left of it, its built y is used. It does not change when the gear turns, so turning a gear before mating it does not move where the partner goes.
 
 **Ratio.** `ratio` is partner teeth / picked teeth. It must land within 0.01 tooth of a whole number, so `1.3333` on a 30-tooth gear means 40 teeth. Otherwise it is refused, and the refusal names the two nearest ratios that give whole teeth: on a 20-tooth gear, 1.53 gives 30.6 teeth, and the refusal offers 1.5 (30 teeth) and 1.55 (31 teeth). The partner needs 4 to 400 teeth.
 
@@ -146,7 +148,7 @@ Lengths are in mm, angles in degrees. "Applies when" says which field must be se
 | `bore_oversize`, `root_fillet` | As create | 0.2, on | as create | always |
 | `tooth_chamfer` | As create | 0 | as create | `type` is `spur` |
 
-A tooth chamfer is only offered when `type` is `spur`. With the default `type: "same"` it is not offered, even when the picked gear is a spur gear, and the partner gets no chamfer: choose Spur to give it one. A partner of any other type always gets chamfer 0, whatever is sent. The picked gear's chamfer is never copied.
+A tooth chamfer is only offered when `type` is `spur`. With the default `type: "same"` it is not offered, even when the picked gear is a spur gear, so neither the dialog nor a script can set it, and the partner gets none: choose Spur to give it one. (SolidCraft removes the hidden `tooth_chamfer` before the plugin runs. A chamfer that did reach the plugin for a spur partner, whether the pick is a spur gear or the type is Spur, would be used.) A partner of any other type always gets chamfer 0, whatever is sent. The picked gear's chamfer is never copied.
 
 #### What Mate Gear replies
 
@@ -160,7 +162,7 @@ A tooth chamfer is only offered when `type` is `spur`. With the default `type: "
 
 Nothing is built when a mate is refused. The message names the field to change. When a copied value is the cause, it names the field the dialog shows (for example `bore_type` for a copied bore that does not fit a small partner).
 
-- **The pick:** a body not made by Gears; another placement (copy) of a gear's component; a gear whose saved data cannot be read; a gear whose axis joint is gone; a gear on a shaft that has lost its lock (`gear g2 has lost its lock g2 Shaft`).
+- **The pick:** a body not made by Gears; another placement (copy) of a gear's component; a gear whose saved data cannot be read; a gear whose axis joint is gone; a gear on a shaft that has lost its lock (`gear g2 has lost its lock g2 Shaft`); for the same-shaft relation, a shaft whose base gear (the one that owns the axis joint) cannot be read, so nothing can be locked to it (`the base gear g1 of gear g2's shaft cannot be read, so nothing can be locked to the shaft`; it is not refused when the damaged data still names the base gear's placement). The pick refusals name `gear_id` when the gear was named by id and `gear` when it was picked in the model.
 - **The ratio:** one that does not give a whole tooth count (see "Ratio"), or a count outside 4 to 400.
 - **Type:** meshes with another type of gear (a spur gear meshes only with a spur gear, and so on); crossed axes with anything but two helical gears.
 - **Pairs that would collide.** Every parallel pair is checked as a 2D section through one tooth pitch before it is built. A pair whose teeth would touch is refused. The usual cause is a small pinion with too little profile shift: it is undercut, and the partner's tips run into its flank. The message says which gear: an unshifted 7-tooth pinion gives `the teeth of this pair would collide: the 7-tooth gear has too little profile shift and is undercut; use automatic profile shift on the 7-tooth gear`. The remedy: edit that gear to profile shift Auto before you mate it. The partner always gets its own Auto shift.
@@ -168,9 +170,10 @@ Nothing is built when a mate is refused. The message names the field to change. 
 - **Crossed pairs:** a picked gear with any profile shift (a helical gear with few teeth gets one from Auto: give it profile shift None and enough teeth); a partner with too few teeth to go without shift (the message names the least tooth count); helix angles and hands that would put the shafts parallel (shaft angle under 1°: use Meshes with instead).
 - Any value of the new gear that Create Gear would refuse (see "Refusals").
 
-#### Mate Gear warnings
+#### Overlap warnings (Mate Gear and edits)
 
-- **Overlaps a gear** (`overlaps_gear`): the new gear's bounding cylinder (its tip radius, from its lower face to the top of its hub) reaches into another gear's that is not its mate (on parallel axes: overlapping spans along the axis and centres closer than the two tip radii). The gear is still made. Move it with another `angle`, or delete it. On axes that are not parallel (a crossed partner and a third gear) the two cylinders' bounding spheres are compared: this never misses an overlap, but it can warn about two gears that only come close.
+- **Overlaps a gear** (`overlaps_gear`): the new gear's bounding cylinder (its tip radius, from its lower face to the top of its hub) reaches into the bounding cylinder of another gear. Mate Gear compares the new gear with every readable gear except the gear it was mated with (for a crossed partner too; a gear whose placement cannot be read is left out). On parallel axes the cylinders overlap when their spans along the axis overlap and their centres are closer than the two tip radii. Where the axes are not parallel (a crossed partner and a third gear), the two cylinders' bounding spheres are compared: this never misses an overlap, but it can warn about two gears that only come close. The gear is still made. Move it with another `angle`, or delete it.
+- An edit gives the same warning for a gear it newly runs into: see "Editing linked gears".
 
 ### Edit Gear
 
@@ -190,16 +193,18 @@ A rebuild never moves, re-links or re-joins a gear or its partners. So a gear li
 | Hub height | allowed | allowed | as face width |
 | Bore, keyway, hub, set screw, nut trap, spokes or holes, bore oversize, tooth chamfer (spur), root fillet | allowed | allowed | allowed |
 
-A gear with several kinds of link follows each rule. A neighbour on the shaft is never moved: growth into it is refused (`face_width`, or `hub_height` when the hub grew). The gears on a shaft are the gears that turn on the same axis joint, so a gear stacked two up still counts after the gear between was deleted. A link that SolidCraft no longer holds (see "List") no longer locks anything. A refused profile shift names `profile_shift_mode` unless the new mode is manual.
+A gear with several kinds of link follows each rule. A neighbour on the shaft is never moved: growth into it is refused (`face_width`, or `hub_height` when the hub grew). The gears on a shaft are the gears that turn on the same axis joint, so a gear stacked two up still counts after the gear between was deleted. A link that SolidCraft no longer holds (see "List") no longer locks anything. A gear whose own `<id> Shaft` lock is gone is on no shaft: it is not checked against the gears it was stacked with, and the other gears on the shaft do not count it. A refused profile shift names `profile_shift_mode` unless the new mode is manual.
 
-A change of a meshing gear's tooth profile (root fillet, tooth chamfer) is checked again against each parallel mate and refused if the pair no longer meshes. An edit that makes the gear reach into any other gear that is not its mate or on its shaft (for example a gear meshing with a shaft gear, widened into the gear at the other end of the shaft) is built and warned `overlaps_gear` (`gear g3 now overlaps gear g1`), as Mate Gear warns. An overlap that was there before the edit is not reported again.
+A change of a meshing gear's tooth profile (root fillet, tooth chamfer) is checked again against each parallel mate and refused if the pair no longer meshes. An edit that makes the gear's bounding cylinder (see "Overlap warnings") reach into a gear that is not one of its mates (a gear it meshes with) and not on its shaft is built and warned `overlaps_gear` (`gear g3 now overlaps gear g1`; for example a gear meshing with a shaft gear, widened into the gear at the other end of the shaft). It is never refused for this. An overlap that was there before the edit, with the old settings, is not reported again.
+
+A linked gear or shaft neighbour whose placement cannot be found in the design makes the edit refuse (`the placement of gear g2, linked to gear g1, cannot be found`, on `gear_id`). A gear that is neither linked nor on the shaft is then simply not checked.
 
 ### List
 
 Lists the gears in the design with their ids and settings, and the links between them. It changes nothing.
 
-- `gears`: each gear's `gear` (id), `component`, `body`, `joint` and `spec` (its Create Gear parameters, as saved). A gear on a shaft lists the shared axis joint as its `joint`. Each gear also gives where it stands now, read from its placement: `axis_now` (its axis direction, `[x, y, z]`) and `origin_now` (the centre of its lower face). It also gives `shaft_of`, the id of the gear that owns its axis joint: its own id, unless it is on another gear's shaft. Turning a gear on its joint changes neither `axis_now` nor `origin_now`. A crossed partner's `axis_now` is its real, tilted axis. When a gear's placement cannot be found, `axis_now` and `origin_now` are `null`; `list` still answers. The scripted `edit` reply still returns the saved Create Gear fields (`spec`), not these.
-- `links`: each link `{a, b, kind}`, where `kind` is `gear` (meshing on parallel axes), `crossed` (meshing on crossed axes) or `shaft` (`b` is on `a`'s shaft). A `gear` link also gives `ratio` (teeth of b / teeth of a) and `centre_distance`; a `crossed` link gives `ratio`, `centre_distance` and `shaft_angle` (degrees). A `shaft` link has nothing more. The numbers are left out when either gear's saved data cannot be read.
+- `gears`: each gear's `gear` (id), `component`, `body`, `joint` and `spec` (its Create Gear parameters, as saved). A gear on a shaft lists the shared axis joint (the base gear's) as its `joint`. Each gear also gives where it stands now, read from its placement: `axis_now` (its axis direction, `[x, y, z]`) and `origin_now` (the centre of its lower face). It also gives `shaft_of`, the id of the gear that owns the axis joint it names: its own id for a gear without a lock, the base gear's id for a gear stacked on a shaft (`null` if no gear owns that joint any more). Turning a gear on its joint changes neither `axis_now` nor `origin_now`. A crossed partner's `axis_now` is its real, tilted axis. When a gear's placement cannot be found, `axis_now` and `origin_now` are `null`; `list` still answers. The scripted `edit` reply still returns the saved Create Gear fields (`spec`), not these.
+- `links`: each link `{a, b, kind}`, where `kind` is `gear` (meshing on parallel axes), `crossed` (meshing on crossed axes) or `shaft` (`b` is on `a`'s shaft). A `gear` link also gives `ratio` (teeth of b / teeth of a) and `centre_distance`; a `crossed` link gives `ratio`, `centre_distance` and `shaft_angle` (degrees). A `shaft` link has nothing more. The numbers are left out when either gear's saved data cannot be read. A `gear` link's `centre_distance` is `null` when the saved pair has no working distance (profile shifts too large or too negative to mesh without play).
 - `lost_links` (only when there are some): links the design no longer holds. A `gear` or `crossed` link is lost when SolidCraft's gear link between the two joints is gone, and a `shaft` link when the gear's lock joint is gone. The next Create, Mate or Edit saves the design without them.
 - `dropped`: gears whose component or body is gone. Their links go with them.
 - `unreadable`: a gear whose saved data cannot be read (damaged, or written in a shape this version does not know), with the reason. It is kept in the design as it is, and the other gears work as usual. Only editing, rebuilding or mating that gear is refused. A link that cannot be read is listed under `unreadable_links`, only when there is one.
@@ -255,7 +260,7 @@ The gear is still made; these are hints.
 - **Small module**: a module under 0.8 is too fine for most printers.
 - **Thin face**: a face width (for a double helical gear, one row's width) under 0.4 mm is thinner than a print line.
 - **Placement ignored** (`placement_ignored`): a rebuild was given another position or axis than where the gear stands; the gear stays where it is.
-- **Overlaps a gear** (`overlaps_gear`, Mate Gear): see "Mate Gear warnings".
+- **Overlaps a gear** (`overlaps_gear`, Mate Gear and an edit): the new gear, or the edited gear, reaches into another gear. See "Overlap warnings".
 - **Shaft gap** (`shaft_gap`, an edit of a gear on a shaft): the gap to the neighbour on the shaft changed, for example "the gap to gear g2 on the same shaft is now 2.00 mm". The neighbour is not moved.
 
 ## Refusals
@@ -271,18 +276,18 @@ The plugin refuses to build, and tells you which field to change, when:
 - the gear would be more than 2000 mm across;
 - the bore, hub, keyway, set screw or nut trap does not fit (see the limits column);
 - the spokes or holes do not fit: the rim is thinner than one module, the ring for the pockets is under 2 mm wide, the holes would be under 2 mm across, or the spokes would overlap next to the hub or bore. Use fewer, or a thinner rim;
-- a rebuild of a linked gear would break its mesh or shaft (see "Editing linked gears");
+- a rebuild of a linked gear would break its mesh or shaft (see "Editing linked gears"), or a gear it is linked to, or one on its shaft, cannot be found in the design;
 - for Mate Gear, see "What Mate Gear refuses".
 
 ## Things worth knowing
 
 - A herringbone gear takes about 20 seconds for the final run (the two twisted halves are joined). A kept herringbone rebuild with the default bore took 35.5 seconds in testing. The preview is quick and shows two halves.
 - A double helical gear takes about 10 seconds for the final run (10.3 to 10.5 seconds for the default gear with its 5 mm bore in testing; 22.6 seconds for the default herringbone and 3.5 seconds for the default helical gear on the same machine). Its preview shows the two rows as two bodies and takes about 9 seconds: mirroring the twisted row costs most of the time, not the join.
-- A gear with 200 teeth takes about 15 seconds. Large pairs take long to build: a 400-tooth partner for a 400-tooth gear takes about half a minute. SolidCraft's sketch and extrude of so many teeth take the time; the mesh check is quick.
+- A gear with 200 teeth takes about 15 seconds. Large pairs take long to build: in one measured run (module 1, no bore, root fillet on), the mate step for a 400-tooth partner of a 400-tooth gear took 33 s wall time on the development machine, after 56 s to create the 400-tooth gear; times on another computer will differ. SolidCraft's sketch and extrude of so many teeth take the time; the mesh check takes a few milliseconds.
 - Rebuilding a gear that has been turned keeps its angle and its joint.
 - The plugin checks the design each time you use it, by each gear's component. If you rename a gear's body, it still finds the gear and uses the new name. If you rename a gear's component, the plugin can no longer find it (SolidCraft renames the component's placement with it): the gear drops out of the list with its links, and its id can no longer be edited, though its body stays in the design. If you delete the body by hand, the gear drops out the same way.
-- **Joint names matter.** The plugin finds a gear's joints and links by their names (`g1 Axis`, `g2 Shaft`). If you rename a gear's joint by hand, the plugin considers its links lost (`lost_links`). It then no longer protects that mesh when you edit the gear, and it refuses to mate with the gear ("has lost its axis joint"). Deleting SolidCraft's gear link between two joints, or a shaft gear's `<id> Shaft` joint, loses the link the same way.
-- **A crossed partner reports axis Z.** Its saved `axis` (in List's `spec` and in Edit's reply) is the axis it was built on, Z. The tilt lives in its component's placement, and a rebuild keeps it tilted in place. List gives the real axis in `axis_now` (and its lower-face centre in `origin_now`).
+- **Joint names matter.** The plugin finds a gear's joints and links by their names (`g1 Axis`, `g2 Shaft`). If you rename a gear's joint by hand, the plugin considers its links lost (`lost_links`). It then no longer protects that mesh when you edit the gear, and it refuses to mate with the gear ("has lost its axis joint"). Deleting SolidCraft's gear link between two joints, or a shaft gear's `<id> Shaft` joint, loses the link the same way; the shaft gear is then also refused as a pick ("has lost its lock") and counts as on no shaft.
+- **A crossed partner's saved `axis` is not its real axis.** Its saved `axis` (in List's `spec` and in Edit's reply) is the axis it was built on, which is the picked gear's axis: Z only when the picked gear is on Z. The tilt lives in its component's placement, and a rebuild keeps it tilted in place. List gives the real axis in `axis_now` (and the centre of its lower face in `origin_now`).
 - A tooth chamfer is only offered on spur gears; the swept helical, herringbone and double helical bodies cannot take it. A `tooth_chamfer` sent from a script for one of them is ignored, not refused.
 
 ## Checks
