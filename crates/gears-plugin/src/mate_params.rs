@@ -130,11 +130,13 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     if !angle_deg.is_finite() {
         return Err(refuse("angle", "angle must be a number"));
     }
-    if !ratio.is_finite() || ratio <= 0.0 {
+    let same_shaft = relation == "same_shaft";
+    // `ratio` is shown (and counts) only when it sizes the partner.
+    let by_ratio = !same_shaft && size_by == "ratio";
+    if by_ratio && (!ratio.is_finite() || ratio <= 0.0) {
         return Err(refuse("ratio", "ratio must be more than 0"));
     }
 
-    let same_shaft = relation == "same_shaft";
     Ok(MateParams {
         target,
         relation: match relation {
@@ -149,7 +151,7 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
             "double_helical" => Some(GearType::DoubleHelical),
             _ => None,
         },
-        size: if !same_shaft && size_by == "ratio" { Size::Ratio(ratio) } else { Size::Teeth(teeth) },
+        size: if by_ratio { Size::Ratio(ratio) } else { Size::Teeth(teeth) },
         angle_deg,
         face_width: (same_shaft || own_face_width).then_some(face_width),
         helix_angle_deg,
@@ -270,5 +272,66 @@ mod tests {
         assert_eq!(base(json!({"own_face_width": "yes"})), "own_face_width");
         // create does not take "same"
         assert_eq!(read_create(&json!({"bore_type": "same"})).unwrap_err().field, "bore_type");
+    }
+
+    /// The fields `mate` shares with `create` are copies of create's definitions: each has the same
+    /// title, type, default, limits, unit and options, except where the manifest differs on
+    /// purpose. Visibility conditions and sections are not compared: they follow each dialog's
+    /// own layout (mate shows the tooth fields only on the same shaft, the others come from the
+    /// picked gear).
+    #[test]
+    fn shared_fields_match_create() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
+        let entry = |name: &str| {
+            manifest["runtime"]["entries"].as_array().unwrap().iter().find(|e| e["name"] == name).unwrap()["input_schema"]["properties"]
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+        let (create, mate) = (entry("create"), entry("mate"));
+        // Deliberate differences, (field, attribute):
+        let deliberate = [
+            // A partner's type defaults to the picked gear's ("same", decision 2), an option create has not.
+            ("type", "default"),
+            ("type", "oneOf"),
+            // Likewise the partner's bore defaults to the picked gear's bore and keyway.
+            ("bore_type", "default"),
+            ("bore_type", "oneOf"),
+        ];
+        let compared = ["title", "type", "default", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "unit", "oneOf"];
+        let mut shared = 0;
+        for (key, field) in &mate {
+            let Some(theirs) = create.get(key) else { continue };
+            shared += 1;
+            for attribute in compared {
+                if deliberate.contains(&(key.as_str(), attribute)) {
+                    continue;
+                }
+                assert_eq!(field.get(attribute), theirs.get(attribute), "mate's {key} {attribute} differs from create's");
+            }
+        }
+        assert_eq!(shared, 31);
+        // The deliberate option lists are create's with "same" first.
+        for key in ["type", "bore_type"] {
+            let options = mate[key]["oneOf"].as_array().unwrap();
+            assert_eq!(options[0]["const"], "same", "{key}");
+            assert_eq!(&options[1..], create[key]["oneOf"].as_array().unwrap().as_slice(), "{key}");
+            assert_eq!(mate[key]["default"], "same", "{key}");
+        }
+    }
+
+    /// `ratio` is shown only when sizing by ratio, so its range counts only then; its type is
+    /// still read first, as every key's is.
+    #[test]
+    fn ratio_is_range_checked_only_when_it_sizes_the_partner() {
+        let p = parse(json!({"gear_id": "g1", "ratio": 0})).unwrap();
+        assert_eq!(p.size, Size::Teeth(20));
+        let p = parse(json!({"gear_id": "g1", "size_by": "teeth", "ratio": -3, "teeth": 30})).unwrap();
+        assert_eq!(p.size, Size::Teeth(30));
+        let p = parse(json!({"gear_id": "g1", "relation": "same_shaft", "size_by": "ratio", "ratio": 0})).unwrap();
+        assert_eq!(p.size, Size::Teeth(20));
+        assert_eq!(parse(json!({"gear_id": "g1", "size_by": "ratio", "ratio": 0})).unwrap_err().field, "ratio");
+        assert_eq!(parse(json!({"gear_id": "g1", "relation": "crossed", "size_by": "ratio", "ratio": -1})).unwrap_err().field, "ratio");
+        assert_eq!(parse(json!({"gear_id": "g1", "ratio": "two"})).unwrap_err().field, "ratio");
     }
 }

@@ -194,6 +194,37 @@ Not tried on spur or herringbone, since none works on helical. `build/teeth.rs` 
   `{"component", "grounded", "id", "name", "parent", "transform"}` (identity transforms included);
   `compact: true` leaves identity transforms out. The root is listed too (id 0, named after the
   design).
+
+## Mating (stage 2a)
+
+Verified for the stage 2a plan (its Appendix A, V1-V17, `solidcraft-cli` 0.51.2, `run --results`
+on scratch scripts) and while building `mate`. The facts not repeated in the subsections below:
+
+- **A tilted revolute joint (V11).** `occurrence.move` turning a placement -40 deg about +X through
+  (0, 40, 5), then `joint.as_built {type: "revolute", ..., at: {point, z: [0, 0.6428, 0.7660]}}`
+  and `joint.gear {ra: 20, rb: 10}` with an upright gear's joint: `ratio` -2; driving the upright
+  gear +10 deg turned the tilted one -20 deg about its own z. So a gear link works between joints of
+  any directions; `mate` links a crossed partner the same way as a parallel one.
+- **`motion.interference` needs `budget_s` (V12).** Without it the check stopped after one sample
+  (`truncated: true`, `clear: false`); with `budget_s: 300`, all 19 samples of an 18-step study.
+  A spur z20 pair at 40 mm, g2 turned 9 deg (= its phase) before `joint.gear`, study g1 0 -> 18 deg:
+  `clear: true` in about 1 s; g2 left at 0 deg: collision 164.69 mm³, depth 1.70 mm. The mesh
+  scripts pass `budget_s: 600`.
+- **The run approval follows the module (V17).** `plugin.inspect`'s `approval` changes whenever
+  `gears.wasm` changes, so every script that runs the plugin (`just test-designs`, `just
+  mesh-check`) fetches it just before its run; an approval from an earlier build is refused.
+- **`list` reports links with their geometry** (0.2.0): each link `{a, b, kind}`, and for two
+  readable gears a `gear` link's `ratio` (teeth of b / teeth of a) and `centre_distance` (the
+  working distance, `parallel_geometry`), a `crossed` link's `ratio`, `centre_distance` and
+  unsigned `shaft_angle` (deg, `crossed_geometry`); a `shaft` link nothing more. `lost_links` and
+  `unreadable_links` appear only when not empty. Cases `list-links` (`spur-pair.sc`: ratio 2,
+  centre distance 60) and `list-lost-link` (`spur-pair-lost-link.sc`, `spur-pair.sc` after
+  `joint.delete {"link": 0}`: `links: []`, `lost_links: [{g1, g2, gear}]`). A real run (`mate
+  {gear_id: "g1", ratio: 2}` without `size_by`, then the same with `size_by: "ratio"`, on
+  `spur-base.sc`) listed `{a: g1, b: g2, kind: gear, ratio: 1, centre_distance:
+  40.00000000000001}` and `{a: g1, b: g3, kind: gear, ratio: 2, centre_distance: 60}`: the first
+  partner had 20 teeth, since SolidCraft dropped `ratio` (its controller was not sent).
+
 ### Placing a partner, gear links and the joint check (stage 2a)
 
 Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, while building
@@ -610,6 +641,10 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   annotation. The gears icons draw with `fill="none"`, `stroke="currentColor"`, a 64 x 64 `viewBox`,
   and only `<path>` (absolute `M L Z`) and `<circle>`; `plugin check` reports no problems for them.
   The `type` pictures only show when all three options name an image that passes.
+- The manifest's top-level `description` takes at most 240 printable characters: a longer one
+  makes `plugin.inspect` fail with "plugin: invalid manifest field description: requires at most
+  240 printable characters", and `plugin check` reports it as an error ("description: requires
+  at most 240 printable characters", fix: "longer help goes in a README in the package").
 - `just zip` makes `gears.zip` with `plugin.json`, `gears.wasm` and `icons/`; `plugin check gears.zip`
   accepts it.
 - Install into a scratch folder: `solidcraft-cli --plugins-dir DIR exec plugin.install

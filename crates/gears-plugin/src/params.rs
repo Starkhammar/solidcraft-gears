@@ -174,6 +174,9 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
     let addendum = r.number("addendum", 1.0)?;
     let dedendum = r.number("dedendum", 1.25)?;
 
+    // The centre keys are read here, where stage 1 read them, so the first bad key reported stays the same.
+    let (centre, _) = read_centre(&r, false)?;
+
     let backlash = r.number("backlash", 0.1)?;
     let bore_oversize = r.number("bore_oversize", 0.2)?;
     let tooth_chamfer = r.number("tooth_chamfer", 0.0)?;
@@ -189,8 +192,6 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
         None => None,
         Some(v) => Some(v.as_str().ok_or_else(|| Reader::wrong("gear_id", "text"))?.to_string()),
     };
-
-    let (centre, _) = read_centre(&r, false)?;
 
     // Then derive each feature from its controlling field.
     let spur = gear_type == "spur";
@@ -566,6 +567,16 @@ mod tests {
         bad(json!({"hub": false, "hub_diameter": "wide"}), "hub_diameter");
         bad(json!({"type": "spur", "helix_angle": "steep"}), "helix_angle");
         assert_eq!(parse_create(&json!([1])).unwrap_err().field, "params");
+    }
+
+    /// With several bad keys the first in stage 1's reading order is reported: the centre keys
+    /// come after `dedendum` and before `backlash`, the placement and `gear_id`.
+    #[test]
+    fn the_first_bad_key_in_stage_1_order_is_reported() {
+        bad(json!({"hub_diameter": "wide", "backlash": "x"}), "hub_diameter");
+        bad(json!({"bore_type": "star", "pos_x": "0"}), "bore_type");
+        bad(json!({"web_thickness": [1], "gear_id": 5}), "web_thickness");
+        bad(json!({"dedendum": "deep", "bore_diameter": "big"}), "dedendum");
     }
 
     #[test]

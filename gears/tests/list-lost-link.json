@@ -1,0 +1,14 @@
+{
+  "description": "spur-pair-lost-link.sc is spur-pair.sc after joint.delete {link: 0}: the gear link between g1 Axis and g2 Axis is gone in SolidCraft while the gears data still holds it. list reports it under lost_links, not under links, and changes nothing (a read entry).",
+  "entry": "list",
+  "params": {},
+  "design": "spur-pair-lost-link.sc",
+  "expect": {
+    "reply": {"result": {
+      "gears": [{"gear": "g1"}, {"gear": "g2"}],
+      "links": [],
+      "lost_links": [{"a": "g1", "b": "g2", "kind": "gear"}],
+      "dropped": []
+    }}
+  }
+}

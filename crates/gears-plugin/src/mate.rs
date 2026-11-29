@@ -900,6 +900,40 @@ mod tests {
         assert_eq!(on_shown_field(e("face_width"), &params(json!({"own_face_width": true})), "g1", &picked).field, "face_width");
     }
 
+    /// A tooth chamfer is cut on spur gears only: a partner of any other type gets 0 whatever is
+    /// sent, and a spur partner gets the sent chamfer, never the picked gear's.
+    #[test]
+    fn only_a_spur_partner_takes_a_tooth_chamfer() {
+        let chamfer = |g1: Value, params: Value| {
+            let mut host = with_g1(g1);
+            execute(&mut host, "mate", &params).unwrap();
+            Store::load(&mut host).unwrap().gears["g2"].spec.print.tooth_chamfer
+        };
+        let sent = |extra: Value| {
+            let mut p = json!({"gear_id": "g1", "size_by": "teeth", "teeth": 30, "tooth_chamfer": 0.4});
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p
+        };
+        for g1 in ["helical", "herringbone", "double_helical"] {
+            // meshes: the partner has the picked gear's type
+            assert_eq!(chamfer(json!({"type": g1}), sent(json!({"relation": "meshes"}))), 0.0, "{g1}");
+            assert_eq!(chamfer(json!({"type": g1}), sent(json!({"relation": "meshes", "type": g1}))), 0.0, "{g1}");
+            // on the same shaft, type same
+            assert_eq!(chamfer(json!({"type": g1}), sent(json!({"relation": "same_shaft"}))), 0.0, "{g1}");
+        }
+        let crossed = sent(json!({"relation": "crossed", "helix_angle": 25, "hand": "right", "teeth": 15}));
+        assert_eq!(chamfer(json!({"type": "helical", "bore_type": "none"}), crossed), 0.0);
+        // a type of its own on a spur gear's shaft
+        for own in ["helical", "herringbone", "double_helical"] {
+            assert_eq!(chamfer(json!({}), sent(json!({"relation": "same_shaft", "type": own}))), 0.0, "{own}");
+        }
+        // a spur partner: the chamfer sent, not the picked gear's 0.5
+        assert_eq!(chamfer(json!({"tooth_chamfer": 0.5}), sent(json!({"relation": "meshes", "type": "spur"}))), 0.4);
+        let unsent = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 30});
+        assert_eq!(chamfer(json!({"tooth_chamfer": 0.5}), unsent), 0.0);
+        assert_eq!(chamfer(json!({"type": "helical"}), sent(json!({"relation": "same_shaft", "type": "spur"}))), 0.4);
+    }
+
     fn close_to(a: &Value, b: &[f64], tol: f64) -> bool {
         let a: Vec<f64> = a.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < tol)

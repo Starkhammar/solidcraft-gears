@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "joint.delete", "params": {"link": 0}}
+]}

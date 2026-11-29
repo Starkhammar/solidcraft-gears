@@ -10,8 +10,10 @@ use crate::build::teeth::build_teeth;
 use crate::frame::Frame;
 use crate::host::{Host, HostError};
 use crate::params::{parse_create, read_target, to_params, Placement, Target};
-use crate::store::{read_joints, GearRecord, Store};
+use crate::store::{kinds, read_joints, GearRecord, Link, Store};
+use gear_math::crossed::crossed_geometry;
 use gear_math::dims::{cyl_dims, CylDims};
+use gear_math::mesh::parallel_geometry;
 use gear_math::spec::{GearSpec, GearType, SpecError};
 use gear_math::warnings::warnings;
 use serde_json::{json, Value};
@@ -226,7 +228,7 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
             })
         })
         .collect();
-    let links: Vec<Value> = store.links.iter().map(|l| json!({"a": l.a, "b": l.b, "kind": l.kind})).collect();
+    let links: Vec<Value> = store.links.iter().map(|l| link_reply(&store, l)).collect();
     let unreadable: Vec<Value> = store.unreadable.iter().map(|(id, u)| json!({"gear": id, "reason": u.reason})).collect();
     let mut reply = json!({"gears": gears, "links": links, "dropped": dropped, "unreadable": unreadable});
     if !store.unreadable_links.is_empty() {
@@ -236,6 +238,29 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
         reply["lost_links"] = lost.iter().map(|l| json!({"a": l.a, "b": l.b, "kind": l.kind})).collect();
     }
     Ok(reply)
+}
+
+/// A link as `list` gives it: `{a, b, kind}`, and, when both gears' specs are readable, a mesh's
+/// `ratio` (teeth of b / teeth of a) and `centre_distance`, plus the unsigned `shaft_angle`
+/// (degrees) of a crossed pair. A shaft link has nothing more.
+fn link_reply(store: &Store, link: &Link) -> Value {
+    let mut reply = json!({"a": link.a, "b": link.b, "kind": link.kind});
+    let (Some(a), Some(b)) = (store.gears.get(&link.a), store.gears.get(&link.b)) else { return reply };
+    match link.kind.as_str() {
+        kinds::GEAR => {
+            let pair = parallel_geometry(&a.spec, &b.spec);
+            reply["ratio"] = json!(pair.ratio);
+            reply["centre_distance"] = json!(pair.centre_distance);
+        }
+        kinds::CROSSED => {
+            let pair = crossed_geometry(&a.spec, &b.spec);
+            reply["ratio"] = json!(pair.ratio);
+            reply["centre_distance"] = json!(pair.centre_distance);
+            reply["shaft_angle"] = json!(pair.shaft_angle.to_degrees().abs());
+        }
+        _ => {}
+    }
+    reply
 }
 
 const EDIT_NOTE: &str = "call gears.create with these params and gear_id to change the gear";
@@ -1120,7 +1145,11 @@ mod tests {
         host.document["links"] = json!([{"a": "g1", "b": "g2", "kind": "gear"}]);
         // SolidCraft holds the link: it is listed, nothing lost
         let reply = execute(&mut host, "list", &json!({})).unwrap();
-        assert_eq!(reply["links"], json!([{"a": "g1", "b": "g2", "kind": "gear"}]));
+        // (since 0.2.0 a link of two readable gears also gives its ratio and centre distance)
+        let link = &reply["links"][0];
+        assert_eq!(reply["links"].as_array().unwrap().len(), 1);
+        assert_eq!((&link["a"], &link["b"], &link["kind"], &link["ratio"]), (&json!("g1"), &json!("g2"), &json!("gear"), &json!(1.0)));
+        assert!((link["centre_distance"].as_f64().unwrap() - 40.0).abs() < 1e-9, "{link}");
         assert!(reply.get("lost_links").is_none(), "{reply}");
 
         // the link was deleted in SolidCraft
@@ -1139,6 +1168,62 @@ mod tests {
         execute(&mut host, "create", &json!({"pos_x": 100})).unwrap();
         assert_eq!(host.document["links"], json!([]));
         assert_eq!(host.document["gears"].as_object().unwrap().len(), 3);
+    }
+
+    /// g1 made by `create` with `g1`, then g2 by `mate` with `mate`.
+    fn mated(g1: Value, mate: Value) -> FakeHost {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &g1).unwrap();
+        execute(&mut host, "mate", &mate).unwrap();
+        host.calls.clear();
+        host
+    }
+
+    #[test]
+    fn list_reports_links_with_their_geometry() {
+        let mut host = mated(json!({}), json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 40}));
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(reply["links"], json!([{"a": "g1", "b": "g2", "kind": "gear", "ratio": 2.0, "centre_distance": 60.0}]));
+
+        let crossed = json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 15, "helix_angle": 25, "hand": "right"});
+        let mut host = mated(json!({"type": "helical", "bore_type": "none"}), crossed);
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        let link = reply["links"][0].as_object().unwrap();
+        let mut keys: Vec<&str> = link.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["a", "b", "centre_distance", "kind", "ratio", "shaft_angle"]);
+        assert_eq!((&link["a"], &link["b"], &link["kind"]), (&json!("g1"), &json!("g2"), &json!("crossed")));
+        let approx = |key: &str, expected: f64| (link[key].as_f64().unwrap() - expected).abs() < 1e-6;
+        assert!(approx("shaft_angle", 45.0) && approx("centre_distance", 37.834224) && approx("ratio", 0.75), "{link:?}");
+
+        let mut host = mated(json!({}), json!({"gear_id": "g1", "relation": "same_shaft", "side": "above", "teeth": 30}));
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(reply["links"], json!([{"a": "g1", "b": "g2", "kind": "shaft"}]));
+        // a read entry: nothing saved
+        assert!(!commands(&host).contains(&"storage.set"));
+    }
+
+    #[test]
+    fn list_gives_a_link_without_geometry_when_a_spec_cannot_be_read() {
+        let mut host = mated(json!({}), json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 40}));
+        host.document["gears"]["g2"]["spec"]["teeth"] = json!("many");
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!(reply["links"], json!([{"a": "g1", "b": "g2", "kind": "gear"}]));
+    }
+
+    #[test]
+    fn list_keeps_stage_1_gear_items() {
+        let mut host = mated(json!({}), json!({"gear_id": "g1", "relation": "same_shaft", "side": "above", "teeth": 30}));
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        let gears = reply["gears"].as_array().unwrap();
+        assert_eq!(gears.len(), 2);
+        for gear in gears {
+            let mut keys: Vec<&str> = gear.as_object().unwrap().keys().map(String::as_str).collect();
+            keys.sort();
+            assert_eq!(keys, ["body", "component", "gear", "joint", "spec"], "{gear}");
+        }
+        // the shaft gear lists the shared axis joint, as stage 1 lists a gear's joint
+        assert_eq!(gears[1]["joint"], "g1 Axis");
     }
 
     #[test]

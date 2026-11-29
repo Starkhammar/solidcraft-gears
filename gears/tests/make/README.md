@@ -24,6 +24,7 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `herringbone-base.sc` | `herringbone-base.json`: the same as a herringbone gear (kept: one body) | an empty design |
 | `double-helical-base.sc` | `double-helical-base.json`: the same as a double helical gear (groove 3) | an empty design |
 | `spur-pair.sc` | `spur-pair.json`: `mate` of g1 with a 40-tooth partner (g2, `Spur m2 z40 (g2)`, at 60 mm), `bore_type: "none"`, `root_fillet: false` | `spur-base.sc` |
+| `spur-pair-lost-link.sc` | `spur-pair-lost-link.json`: `joint.delete {"link": 0}`, the gear link between `g1 Axis` and `g2 Axis` (the gears data still holds the link) | `spur-pair.sc` |
 | `shaft-pair.sc` | `shaft-pair.json`: `mate` of g1 `on the same shaft` with a spur m1.5 z30 (g2, `Spur m1.5 z30 (g2)`, above g1 with no gap: z 10..20, locked by the rigid joint `g2 Shaft`), `bore_type: "none"`, `root_fillet: false` | `spur-base.sc` |
 | `crossed-pair.sc` | `crossed-pair.json`: `mate` of g1 on a crossed axis with a right-hand 25 degree z15 partner (g2, `Helical m2 z15 β25 (g2)`, shaft angle 45, centre distance 37.834224; its stored axis is Z, the tilt is its placement's transform), `bore_type: "none"`, `root_fillet: false` | `helical-base.sc` |
 | `spur-300-base.sc` | `spur-300-base.json`: `create` of a spur, module 1, 300 teeth, `bore_type: "none"`, root fillet on (the default) (g1, `Spur m1 z300`) | an empty design |

@@ -1,12 +1,12 @@
 {
   "id": "gears",
   "name": "Gears",
-  "version": "0.1.0",
-  "description": "Make spur, helical, herringbone and double helical gears for 3D printing, with bore, hub, set screw and spokes, and edit them later.",
+  "version": "0.2.0",
+  "description": "Make spur, helical, herringbone and double helical gears for 3D printing, with bore, hub, set screw and spokes; mate partners that mesh on parallel or crossed axes or share a shaft, linked to turn together; edit them later.",
   "capabilities": ["commands@0.2", "storage@0.1", "forms@0.1"],
   "runtime": {
     "module": "gears.wasm",
-    "ribbon_groups": [{"label": "Gears", "icon": "icons/gear.svg", "entries": ["create", "edit", "list"]}],
+    "ribbon_groups": [{"label": "Gears", "icon": "icons/gear.svg", "entries": ["create", "mate", "edit", "list"]}],
     "data_format": 1,
     "commands": [
       "plugin.preview",
@@ -106,7 +106,7 @@
         "rim_thickness": {"type": "number", "title": "Rim thickness", "default": 3, "unit": "mm", "x-solidcraft-visible-when": {"field": "body_style", "in": ["spokes", "holes"]}},
         "web_thickness": {"type": "number", "title": "Web thickness", "default": 0, "minimum": 0, "unit": "mm", "x-solidcraft-visible-when": {"field": "body_style", "in": ["spokes", "holes"]}},
         "bore_oversize": {"type": "number", "title": "Bore oversize", "default": 0.2, "minimum": 0, "maximum": 1, "unit": "mm", "x-solidcraft-section": "Printing"},
-        "tooth_chamfer": {"type": "number", "title": "Tooth chamfer", "default": 0, "minimum": 0, "unit": "mm", "x-solidcraft-visible-when": {"field": "type", "eq": "spur"}},
+        "tooth_chamfer": {"type": "number", "title": "Tooth chamfer", "description": "Spur partners only, offered when Type is Spur (not with Same as the picked gear)", "default": 0, "minimum": 0, "unit": "mm", "x-solidcraft-visible-when": {"field": "type", "eq": "spur"}},
         "root_fillet": {"type": "boolean", "title": "Root fillet", "default": true}
       }}
     }, {
