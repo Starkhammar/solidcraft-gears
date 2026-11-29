@@ -1,6 +1,7 @@
 //! Print warnings: specs that are valid but likely to give a weak or poor gear.
 
 use crate::dims::{undercut_free_shift, CylDims};
+use crate::limits::{SMALL_MODULE, THIN_FACE, THIN_TIP};
 use crate::spec::{GearSpec, GearType};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,10 +23,10 @@ pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
     if wheel && spec.print.root_fillet && !crate::outline::fillet_fits(dims, spec.teeth) {
         warn("fillet_left_out", "the root fillet does not fit at this dedendum and was left out: use a smaller dedendum to have one".into());
     }
-    if dims.tip_land < 0.4 {
+    if dims.tip_land < THIN_TIP {
         warn("thin_tip", format!("the tooth tip is only {:.2} mm wide and may print poorly", dims.tip_land));
     }
-    if spec.module < 0.8 {
+    if spec.module < SMALL_MODULE {
         warn("small_module", "a module under 0.8 is too fine for most printers".into());
     }
     // A double helical gear's rows print apart, so the row counts; other types print in one piece.
@@ -33,7 +34,7 @@ pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
         GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::Ring | GearType::Rack => spec.face_width,
         GearType::DoubleHelical => dims.row_width,
     };
-    if printed_width < 0.4 {
+    if printed_width < THIN_FACE {
         let message = match spec.gear_type {
             GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::Ring | GearType::Rack => {
                 "a face width under 0.4 mm is thinner than a print line"

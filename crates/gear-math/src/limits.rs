@@ -1,0 +1,234 @@
+//! The limits the plugin applies, by name, so that the manual can quote them.
+//!
+//! `warnings` uses these constants. `GearSpec::validate` (spec.rs) still holds the same values as
+//! literals: this branch leaves spec.rs as it is because another branch changes it, and its
+//! literals are to be replaced by these constants after that merge. Until then the tests below
+//! keep the two in step: each limit is accepted at its value and refused just past it.
+//!
+//! Limits quoted as they already are elsewhere: `spec::{MAX_TIP_DIAMETER, MAX_TWIST_TURNS}`,
+//! `pockets::{MIN_HOLE_DIAMETER, MIN_RING_WIDTH, POCKET_CLEARANCE}`,
+//! `dims::stated_least_ring_backlash(module)`.
+
+/// Module, mm.
+pub const MODULE_MIN: f64 = 0.3;
+pub const MODULE_MAX: f64 = 20.0;
+/// Teeth of a spur, helical, herringbone or double helical gear.
+pub const TEETH_MIN: u32 = 4;
+pub const TEETH_MAX: u32 = 400;
+/// Teeth of a ring gear (at most `TEETH_MAX`).
+pub const RING_TEETH_MIN: u32 = 10;
+/// Teeth of a rack.
+pub const RACK_TEETH_MIN: u32 = 4;
+pub const RACK_TEETH_MAX: u32 = 200;
+/// Pressure angle, degrees.
+pub const PRESSURE_ANGLE_MIN: f64 = 14.5;
+pub const PRESSURE_ANGLE_MAX: f64 = 30.0;
+/// Helix angle, degrees (from 0).
+pub const HELIX_ANGLE_MAX: f64 = 45.0;
+/// Face width, mm (above 0).
+pub const FACE_WIDTH_MAX: f64 = 500.0;
+/// The groove of a double helical gear, mm.
+pub const GROOVE_WIDTH_MIN: f64 = 0.5;
+/// Each tooth row of a double helical gear, (face width - groove width) / 2, mm.
+pub const ROW_WIDTH_MIN: f64 = 1.0;
+/// A manual profile shift, in modules.
+pub const SHIFT_MIN: f64 = -0.6;
+pub const SHIFT_MAX: f64 = 1.0;
+/// Addendum and dedendum, in modules; the dedendum is at least the addendum plus this much.
+pub const ADDENDUM_MAX: f64 = 1.5;
+pub const DEDENDUM_MAX: f64 = 2.0;
+pub const DEDENDUM_OVER_ADDENDUM: f64 = 0.1;
+/// Backlash and bore oversize, mm (from 0).
+pub const BACKLASH_MAX: f64 = 1.0;
+pub const BORE_OVERSIZE_MAX: f64 = 1.0;
+/// A tooth chamfer stays below this many modules.
+pub const CHAMFER_PER_MODULE: f64 = 0.4;
+/// Spokes or holes of the body.
+pub const BODY_COUNT_MIN: u32 = 3;
+pub const BODY_COUNT_MAX: u32 = 12;
+/// A hub's diameter exceeds the bore by more than this, mm.
+pub const HUB_OVER_BORE: f64 = 2.0;
+/// A set screw needs a hub at least the screw's diameter plus this high, mm.
+pub const SET_SCREW_HUB_EXTRA: f64 = 3.0;
+/// A nut trap needs a hub wall of at least the nut's thickness plus this, mm.
+pub const NUT_WALL_EXTRA: f64 = 2.0;
+/// A keyway ends at least this far inside the hub, mm.
+pub const KEYWAY_HUB_MARGIN: f64 = 1.0;
+/// A rack is at least this much taller than its teeth, mm.
+pub const RACK_OVER_TEETH: f64 = 1.0;
+/// Warnings: a tip land under this (mm), a module under this, a printed width under this (mm).
+pub const THIN_TIP: f64 = 0.4;
+pub const SMALL_MODULE: f64 = 0.8;
+pub const THIN_FACE: f64 = 0.4;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spec::{Bore, BodyStyle, Form, GearSpec, GearType, SetScrew, ShiftMode};
+
+    fn d() -> GearSpec {
+        GearSpec::default()
+    }
+
+    fn ring() -> GearSpec {
+        GearSpec { gear_type: GearType::Ring, teeth: 60, ring_rim: 5.0, ..d() }
+    }
+
+    fn rack() -> GearSpec {
+        GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, form: Form::Straight, ..d() }
+    }
+
+    fn double_helical() -> GearSpec {
+        GearSpec { gear_type: GearType::DoubleHelical, face_width: 10.0, groove_width: 3.0, ..d() }
+    }
+
+    fn accepted(s: GearSpec) {
+        assert_eq!(s.validate(), Ok(()), "{s:?}");
+    }
+
+    fn refused(s: GearSpec) -> &'static str {
+        s.validate().unwrap_err().field
+    }
+
+    /// A spur gear m2 z20 with a round bore of 5 mm (cut at 5.2 with the default oversize) and a hub.
+    fn with_hub(hub_d: f64, hub_h: f64) -> GearSpec {
+        let mut s = d();
+        s.centre.bore = Bore::Round { d: 5.0 };
+        s.centre.hub = Some((hub_d, hub_h));
+        s
+    }
+
+    #[test]
+    fn limits_are_the_rules_validate_applies() {
+        // module, at z20: 440 mm across at the largest
+        accepted(GearSpec { module: MODULE_MAX, ..d() });
+        assert_eq!(refused(GearSpec { module: MODULE_MAX + 0.01, ..d() }), "module");
+        accepted(GearSpec { module: MODULE_MIN, ..d() });
+        assert_eq!(refused(GearSpec { module: MODULE_MIN - 0.01, ..d() }), "module");
+
+        // teeth of a wheel, a ring and a rack
+        accepted(GearSpec { teeth: TEETH_MAX, module: 1.0, ..d() });
+        assert_eq!(refused(GearSpec { teeth: TEETH_MAX + 1, module: 1.0, ..d() }), "teeth");
+        // four teeth come to a point unless they are short
+        accepted(GearSpec { teeth: TEETH_MIN, addendum: 0.5, ..d() });
+        assert_eq!(refused(GearSpec { teeth: TEETH_MIN - 1, addendum: 0.5, ..d() }), "teeth");
+        accepted(GearSpec { teeth: RING_TEETH_MIN, ..ring() });
+        assert_eq!(refused(GearSpec { teeth: RING_TEETH_MIN - 1, ..ring() }), "teeth");
+        accepted(GearSpec { teeth: RACK_TEETH_MIN, ..rack() });
+        assert_eq!(refused(GearSpec { teeth: RACK_TEETH_MIN - 1, ..rack() }), "teeth");
+        accepted(GearSpec { teeth: RACK_TEETH_MAX, module: 1.0, ..rack() });
+        assert_eq!(refused(GearSpec { teeth: RACK_TEETH_MAX + 1, module: 1.0, ..rack() }), "teeth");
+
+        // pressure angle, helix angle, face width
+        accepted(GearSpec { pressure_angle_deg: PRESSURE_ANGLE_MIN, ..d() });
+        assert_eq!(refused(GearSpec { pressure_angle_deg: PRESSURE_ANGLE_MIN - 0.1, ..d() }), "pressure_angle");
+        accepted(GearSpec { pressure_angle_deg: PRESSURE_ANGLE_MAX, ..d() });
+        assert_eq!(refused(GearSpec { pressure_angle_deg: PRESSURE_ANGLE_MAX + 0.1, ..d() }), "pressure_angle");
+        let helical = GearSpec { gear_type: GearType::Helical, ..d() };
+        accepted(GearSpec { helix_angle_deg: HELIX_ANGLE_MAX, ..helical.clone() });
+        assert_eq!(refused(GearSpec { helix_angle_deg: HELIX_ANGLE_MAX + 0.1, ..helical }), "helix_angle");
+        accepted(GearSpec { face_width: FACE_WIDTH_MAX, ..d() });
+        assert_eq!(refused(GearSpec { face_width: FACE_WIDTH_MAX + 0.1, ..d() }), "face_width");
+
+        // a double helical gear's groove and rows (face width 10)
+        accepted(GearSpec { groove_width: GROOVE_WIDTH_MIN, ..double_helical() });
+        assert_eq!(refused(GearSpec { groove_width: GROOVE_WIDTH_MIN - 0.01, ..double_helical() }), "groove_width");
+        accepted(GearSpec { groove_width: 10.0 - 2.0 * ROW_WIDTH_MIN, ..double_helical() });
+        assert_eq!(refused(GearSpec { groove_width: 10.0 - 2.0 * ROW_WIDTH_MIN + 0.1, ..double_helical() }), "groove_width");
+
+        // profile shift, at 30 teeth
+        let shifted = |x| GearSpec { teeth: 30, shift: ShiftMode::Manual(x), ..d() };
+        accepted(shifted(SHIFT_MIN));
+        assert_eq!(refused(shifted(SHIFT_MIN - 0.01)), "profile_shift");
+        accepted(shifted(SHIFT_MAX));
+        assert_eq!(refused(shifted(SHIFT_MAX + 0.01)), "profile_shift");
+
+        // addendum and dedendum, in modules
+        accepted(GearSpec { addendum: ADDENDUM_MAX, dedendum: 1.75, ..d() });
+        assert_eq!(refused(GearSpec { addendum: ADDENDUM_MAX + 0.01, dedendum: 1.75, ..d() }), "addendum");
+        accepted(GearSpec { dedendum: DEDENDUM_MAX, ..d() });
+        assert_eq!(refused(GearSpec { dedendum: DEDENDUM_MAX + 0.01, ..d() }), "dedendum");
+        accepted(GearSpec { addendum: 1.0, dedendum: 1.0 + DEDENDUM_OVER_ADDENDUM, ..d() });
+        assert_eq!(refused(GearSpec { addendum: 1.0, dedendum: 1.0 + DEDENDUM_OVER_ADDENDUM - 0.01, ..d() }), "dedendum");
+
+        // fit for printing (backlash at module 5, where a full millimetre leaves the tips a land)
+        let mut s = GearSpec { module: 5.0, ..d() };
+        s.print.backlash = BACKLASH_MAX;
+        accepted(s.clone());
+        s.print.backlash = BACKLASH_MAX + 0.01;
+        assert_eq!(refused(s), "backlash");
+        let mut s = d();
+        s.print.bore_oversize = BORE_OVERSIZE_MAX;
+        accepted(s.clone());
+        s.print.bore_oversize = BORE_OVERSIZE_MAX + 0.01;
+        assert_eq!(refused(s), "bore_oversize");
+        // the chamfer must be below 0.4 module: 0.8 mm at module 2
+        let mut s = d();
+        s.print.tooth_chamfer = CHAMFER_PER_MODULE * 2.0 - 0.01;
+        accepted(s.clone());
+        s.print.tooth_chamfer = CHAMFER_PER_MODULE * 2.0;
+        assert_eq!(refused(s), "tooth_chamfer");
+
+        // spokes or holes, at m2 z60 with a rim of 3 mm (twelve spokes meet at the centre: holes)
+        let body = |body| {
+            let mut s = GearSpec { teeth: 60, ..d() };
+            s.centre.body = body;
+            s.centre.rim_thickness = 3.0;
+            s
+        };
+        accepted(body(BodyStyle::Spokes { count: BODY_COUNT_MIN }));
+        assert_eq!(refused(body(BodyStyle::Spokes { count: BODY_COUNT_MIN - 1 })), "body_count");
+        accepted(body(BodyStyle::Holes { count: BODY_COUNT_MAX }));
+        assert_eq!(refused(body(BodyStyle::Holes { count: BODY_COUNT_MAX + 1 })), "body_count");
+
+        // the hub must exceed the 5 mm bore by more than 2 mm (the rule counts a round bore without
+        // its oversize: centre::bore_size)
+        accepted(with_hub(5.0 + HUB_OVER_BORE + 0.1, 5.0));
+        assert_eq!(refused(with_hub(5.0 + HUB_OVER_BORE, 5.0)), "hub_diameter");
+
+        // an M3 set screw needs a hub 3 + 3 mm high
+        let mut s = with_hub(16.0, 3.0 + SET_SCREW_HUB_EXTRA);
+        s.centre.set_screw = SetScrew::M3;
+        accepted(s.clone());
+        s.centre.hub = Some((16.0, 3.0 + SET_SCREW_HUB_EXTRA - 0.1));
+        assert_eq!(refused(s), "set_screw");
+
+        // an M3 nut (2.4 mm thick) needs a hub wall of 2.4 + 2 mm round the 5 mm bore
+        let nut_trap = |hub_d: f64| {
+            let mut s = with_hub(hub_d, 10.0);
+            s.centre.set_screw = SetScrew::M3;
+            s.centre.nut_trap = true;
+            s
+        };
+        accepted(nut_trap(5.0 + 2.0 * (2.4 + NUT_WALL_EXTRA) + 0.1));
+        assert_eq!(refused(nut_trap(5.0 + 2.0 * (2.4 + NUT_WALL_EXTRA) - 0.1)), "nut_trap");
+
+        // a keyway in a 5 mm bore (2.6 mm to its edge) must end 1 mm inside a 16 mm hub
+        let keyway = |depth| {
+            let mut s = with_hub(16.0, 5.0);
+            s.centre.keyway = Some((2.0, depth));
+            s
+        };
+        accepted(keyway(8.0 - KEYWAY_HUB_MARGIN - 2.6 - 0.01));
+        assert_eq!(refused(keyway(8.0 - KEYWAY_HUB_MARGIN - 2.6 + 0.01)), "keyway_depth");
+
+        // a rack m2 must be 1 mm taller than its 4.5 mm teeth
+        accepted(GearSpec { module: 2.0, rack_height: 4.5 + RACK_OVER_TEETH, ..rack() });
+        assert_eq!(refused(GearSpec { module: 2.0, rack_height: 4.5 + RACK_OVER_TEETH - 0.1, ..rack() }), "rack_height");
+    }
+
+    #[test]
+    fn warnings_use_the_limits() {
+        use crate::dims::cyl_dims;
+        use crate::warnings::warnings;
+        let codes = |s: &GearSpec| -> Vec<&'static str> {
+            assert_eq!(s.validate(), Ok(()), "{s:?}");
+            warnings(s, &cyl_dims(s)).iter().map(|w| w.code).collect()
+        };
+        let small = |module| GearSpec { module, teeth: 40, shift: ShiftMode::Auto, ..d() };
+        assert!(codes(&small(SMALL_MODULE - 0.01)).contains(&"small_module"));
+        assert!(!codes(&small(SMALL_MODULE)).contains(&"small_module"));
+        assert!(codes(&GearSpec { face_width: THIN_FACE - 0.01, ..d() }).contains(&"thin_face"));
+        assert!(!codes(&GearSpec { face_width: THIN_FACE, ..d() }).contains(&"thin_face"));
+    }
+}
