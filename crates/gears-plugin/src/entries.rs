@@ -12,9 +12,10 @@ use crate::host::{Host, HostError};
 use crate::params::{parse_create, read_target, to_params, Placement, Target};
 use crate::store::{kinds, read_joints, GearRecord, Link, Store};
 use gear_math::crossed::crossed_geometry;
-use gear_math::dims::{cyl_dims, CylDims};
+use gear_math::dims::{cyl_dims, ring_outer_radius, CylDims};
 use gear_math::mesh::parallel_geometry;
-use gear_math::spec::{GearSpec, GearType, SpecError};
+use gear_math::rack::{rack_length, rack_pitch};
+use gear_math::spec::{Form, GearSpec, GearType, SpecError};
 use gear_math::warnings::warnings;
 use serde_json::{json, Value};
 
@@ -120,7 +121,7 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         "component": record.component,
         "body": record.body,
         "joint": record.joint,
-        "dims": dims_reply(&dims),
+        "dims": reply_dims(spec),
         "warnings": warnings_reply(spec, &dims, notes),
     });
     store.gears.insert(id, record);
@@ -128,6 +129,27 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     // Also in a preview: the first preview drawn applies the run's last view command.
     host.run("view.fit", json!({}))?;
     Ok(reply)
+}
+
+/// A gear's dimensions as a reply gives them: [`dims_reply`] for spur to double helical gears; a
+/// ring's diameters (`tip_diameter` the inner circle of its tooth tips, `root_diameter` the outer
+/// circle of its roots) and `outside_diameter`; a rack's `pitch`, `length`, `height` (tips to
+/// back) and `pitch_line_height` (from the back).
+pub(crate) fn reply_dims(spec: &GearSpec) -> Value {
+    match spec.gear_type {
+        GearType::Ring => {
+            let mut reply = dims_reply(&cyl_dims(spec));
+            reply["outside_diameter"] = json!(2.0 * ring_outer_radius(spec));
+            reply
+        }
+        GearType::Rack => json!({
+            "pitch": rack_pitch(spec),
+            "length": rack_length(spec),
+            "height": spec.rack_height,
+            "pitch_line_height": spec.rack_height - spec.addendum * spec.module,
+        }),
+        GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => dims_reply(&cyl_dims(spec)),
+    }
 }
 
 /// A gear's diameters and profile shift, as a reply gives them.
@@ -317,17 +339,21 @@ pub(crate) fn unique_component_name(store: &Store, spec: &GearSpec, id: &str) ->
         .expect("an endless list of names has a free one")
 }
 
-/// "Spur m2 z20", "Helical m2 z20 β20", "Herringbone m2 z20 β20", "Double helical m2 z20 β20"; from the second gear on the id
-/// is appended, "Spur m2 z20 (g2)", so names stay unique.
+/// "Spur m2 z20", "Helical m2 z20 β20", "Herringbone m2 z20 β20", "Double helical m2 z20 β20";
+/// "Ring m2 z60", "Ring m2 z60 β20" (helical), "Herringbone ring m2 z60 β20", "Rack m2 z10", "Rack
+/// m2 z10 β20" (helical). From the second gear on the id is appended, "Spur m2 z20 (g2)", so
+/// names stay unique.
 fn component_name(spec: &GearSpec, id: &str) -> String {
-    let (kind, helix) = match spec.gear_type {
-        GearType::Spur => ("Spur", String::new()),
-        GearType::Helical => ("Helical", format!(" β{}", spec.helix_angle_deg)),
-        GearType::Herringbone => ("Herringbone", format!(" β{}", spec.helix_angle_deg)),
-        GearType::DoubleHelical => ("Double helical", format!(" β{}", spec.helix_angle_deg)),
-        // Stage 2b: placeholders until rings and racks can be made (Task 2 names them).
-        GearType::Ring => ("Ring", String::new()),
-        GearType::Rack => ("Rack", String::new()),
+    let helix = if spec.family() == GearType::Spur { String::new() } else { format!(" β{}", spec.helix_angle_deg) };
+    let kind = match (&spec.gear_type, &spec.form) {
+        (GearType::Spur, _) => "Spur",
+        (GearType::Helical, _) => "Helical",
+        (GearType::Herringbone, _) => "Herringbone",
+        (GearType::DoubleHelical, _) => "Double helical",
+        (GearType::Ring, Form::Herringbone) => "Herringbone ring",
+        (GearType::Ring, _) => "Ring",
+        (GearType::Rack, Form::Herringbone) => "Herringbone rack",
+        (GearType::Rack, _) => "Rack",
     };
     let name = format!("{kind} m{} z{}{helix}", spec.module, spec.teeth);
     if id == "g1" {
@@ -418,6 +444,54 @@ pub(crate) mod tests {
         assert_eq!(name(&mut host, json!({"type": "double_helical"})), "Double helical m2 z20 β20 (g3)");
         let mut first = FakeHost::default();
         assert_eq!(name(&mut first, json!({"type": "double_helical", "module": 1.5, "teeth": 31, "helix_angle": 30})), "Double helical m1.5 z31 β30");
+    }
+
+    #[test]
+    fn component_names_of_rings_and_racks() {
+        let spec = |v: Value| parse_create(&v).unwrap().spec;
+        assert_eq!(component_name(&spec(json!({"type": "ring", "teeth": 60})), "g1"), "Ring m2 z60");
+        assert_eq!(component_name(&spec(json!({"type": "ring", "teeth": 60, "form": "helical"})), "g1"), "Ring m2 z60 β20");
+        assert_eq!(component_name(&spec(json!({"type": "ring", "teeth": 60, "form": "herringbone"})), "g1"), "Herringbone ring m2 z60 β20");
+        assert_eq!(component_name(&spec(json!({"type": "rack", "teeth": 10})), "g1"), "Rack m2 z10");
+        assert_eq!(component_name(&spec(json!({"type": "rack", "teeth": 10, "form": "helical"})), "g1"), "Rack m2 z10 β20");
+        assert_eq!(component_name(&spec(json!({"type": "rack", "teeth": 10})), "g3"), "Rack m2 z10 (g3)");
+    }
+
+    #[test]
+    fn reply_dims_of_a_ring_and_a_rack() {
+        let close = |v: &Value, expected: f64| assert!((v.as_f64().unwrap() - expected).abs() < 1e-6, "{v} against {expected}");
+        let ring = reply_dims(&parse_create(&json!({"type": "ring", "teeth": 60, "ring_rim": 5})).unwrap().spec);
+        close(&ring["pitch_diameter"], 120.0);
+        close(&ring["tip_diameter"], 116.0);
+        close(&ring["root_diameter"], 125.0);
+        close(&ring["outside_diameter"], 135.0);
+        close(&ring["base_diameter"], 120.0 * 20f64.to_radians().cos());
+        assert_eq!(ring["profile_shift"], 0.0);
+        let rack = reply_dims(&parse_create(&json!({"type": "rack", "teeth": 10})).unwrap().spec);
+        // pi m = 6.283185, ten pitches 62.831853
+        close(&rack["pitch"], 2.0 * std::f64::consts::PI);
+        close(&rack["length"], 20.0 * std::f64::consts::PI);
+        close(&rack["height"], 12.0);
+        close(&rack["pitch_line_height"], 10.0);
+        assert_eq!(rack.as_object().unwrap().len(), 4, "{rack}");
+        // a wheel's are dims_reply's, unchanged
+        let spur = GearSpec::default();
+        assert_eq!(reply_dims(&spur), dims_reply(&cyl_dims(&spur)));
+    }
+
+    #[test]
+    fn rings_and_racks_are_refused_until_they_are_built() {
+        for params in [json!({"type": "ring", "teeth": 60}), json!({"type": "rack", "teeth": 10})] {
+            let mut host = FakeHost::default();
+            match execute(&mut host, "create", &params) {
+                Err(EntryError::Host(e)) => {
+                    assert_eq!(e.kind, HostErrorKind::CommandFailed);
+                    assert_eq!(e.message, "gear g1: ring gears and racks are built from stage 2b Tasks 3 and 4 on");
+                }
+                other => panic!("{other:?}"),
+            }
+            assert!(find(&host, "sketch.create").is_empty());
+        }
     }
 
     #[test]

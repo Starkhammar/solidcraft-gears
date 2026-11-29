@@ -713,6 +713,16 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
 - Dropdown values are exact: `oneOf` constants `M3`/`M4` reject `m3`.
 - `plugin check` accepts `unit` as free text (`"module"` on addendum) and lists fields alphabetically,
   not in declared order; the declared order is only used by the dialog.
+- **A conditional choice** (`x-solidcraft-when` on a `oneOf` option; 2026-11-29, stage 2b Task 2,
+  scratch copy of the package with the 0.3.0 create schema and the 0.2.0 `gears.wasm`): `form`'s
+  `herringbone` option carries `{"field": "type", "eq": "ring"}`. `plugin check` reports `no
+  problems`. `plugin.run {entry: "create", params: {"type": "rack", "form": "herringbone"}}` fails
+  before the plugin runs with `Gears: is not an available choice`: the kind is `invalid_input` (a
+  plugin case expecting `"error": "invalid_input"` passes), but **the message does not name the
+  field**, against plugins.md ("an `invalid_input` error naming that field"); a case expecting
+  `"message": "form"` fails ("the error does not say \"form\""). The same params with `"type":
+  "ring"` pass the schema and reach the plugin. So a script that asks for a herringbone rack gets
+  this unnamed refusal, never the plugin's own `form` refusal ("a rack is straight or helical").
 
 ## Icons and the package
 

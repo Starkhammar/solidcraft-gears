@@ -287,8 +287,10 @@ impl GearSpec {
             ("bore_oversize", p.bore_oversize),
             ("tooth_chamfer", p.tooth_chamfer),
         ];
-        if let ShiftMode::Manual(x) = self.shift {
-            fields.push(("profile_shift", x));
+        // A ring or rack has no shift (its dimensions ignore it), as the range check in validate.
+        let wheel = !matches!(self.gear_type, GearType::Ring | GearType::Rack);
+        if let (true, ShiftMode::Manual(x)) = (wheel, &self.shift) {
+            fields.push(("profile_shift", *x));
         }
         match self.gear_type {
             GearType::DoubleHelical => fields.push(("groove_width", self.groove_width)),
@@ -1106,6 +1108,18 @@ mod tests {
 
     fn field_of(s: &GearSpec) -> Result<(), &'static str> {
         s.validate().map_err(|e| e.field)
+    }
+
+    /// A ring or rack has no profile shift (the dialog does not show it): a shift it holds is
+    /// neither range- nor finite-checked, so no refusal names `profile_shift`.
+    #[test]
+    fn rings_and_racks_ignore_a_profile_shift() {
+        for x in [f64::NAN, f64::INFINITY, 5.0] {
+            assert_eq!(field_of(&ring(|s| s.shift = ShiftMode::Manual(x))), Ok(()), "ring {x}");
+            assert_eq!(field_of(&rack(|s| s.shift = ShiftMode::Manual(x))), Ok(()), "rack {x}");
+        }
+        // a wheel's is still checked
+        assert_eq!(field_of(&GearSpec { shift: ShiftMode::Manual(f64::NAN), ..GearSpec::default() }), Err("profile_shift"));
     }
 
     #[test]

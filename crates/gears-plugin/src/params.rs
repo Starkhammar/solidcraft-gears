@@ -151,6 +151,9 @@ pub fn parse_create(params: &Value) -> Result<CreateParams, SpecError> {
     Ok(p)
 }
 
+/// The dialog's bore oversize, also what a ring or rack (which has no bore field) keeps.
+const BORE_OVERSIZE_DEFAULT: f64 = 0.2;
+
 /// Reads the Create Gear parameters and applies the dialog's defaults, without validating the
 /// spec: a key of the wrong type or an unknown choice is still an error. Stored gears are read
 /// with this, so a gear saved before a rule was tightened still loads.
@@ -161,7 +164,8 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
     let r = Reader(map);
 
     // Read every key first, so a wrongly typed one is an error even when its controller hides it.
-    let gear_type = r.choice("type", "spur", &["spur", "helical", "herringbone", "double_helical"])?;
+    let gear_type = r.choice("type", "spur", &["spur", "helical", "herringbone", "double_helical", "ring", "rack"])?;
+    let form = r.choice("form", "straight", &["straight", "helical", "herringbone"])?;
     let module = r.number("module", 2.0)?;
     let teeth = r.integer("teeth", 20)?;
     let pressure_angle = r.number("pressure_angle", 20.0)?;
@@ -173,12 +177,14 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
     let profile_shift = r.number("profile_shift", 0.0)?;
     let addendum = r.number("addendum", 1.0)?;
     let dedendum = r.number("dedendum", 1.25)?;
+    let ring_rim = r.number("ring_rim", 5.0)?;
+    let rack_height = r.number("rack_height", 12.0)?;
 
     // The centre keys are read here, where stage 1 read them, so the first bad key reported stays the same.
     let (centre, _) = read_centre(&r, false)?;
 
     let backlash = r.number("backlash", 0.1)?;
-    let bore_oversize = r.number("bore_oversize", 0.2)?;
+    let bore_oversize = r.number("bore_oversize", BORE_OVERSIZE_DEFAULT)?;
     let tooth_chamfer = r.number("tooth_chamfer", 0.0)?;
     let root_fillet = r.boolean("root_fillet", true)?;
 
@@ -193,39 +199,55 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
         Some(v) => Some(v.as_str().ok_or_else(|| Reader::wrong("gear_id", "text"))?.to_string()),
     };
 
-    // Then derive each feature from its controlling field.
-    let spur = gear_type == "spur";
+    // Then derive each feature from its controlling field. A ring or rack shows its tooth form
+    // instead of the wheel's centre, shift, chamfer and fillet fields: those take empty values.
+    let (ring, rack) = (gear_type == "ring", gear_type == "rack");
+    let plain = ring || rack;
+    let form = if plain {
+        match form {
+            "helical" => Form::Helical,
+            "herringbone" => Form::Herringbone,
+            _ => Form::Straight,
+        }
+    } else {
+        Form::Straight
+    };
+    // No helix: a spur gear, a straight ring or rack.
+    let straight = gear_type == "spur" || (plain && form == Form::Straight);
     let spec = GearSpec {
         gear_type: match gear_type {
             "helical" => GearType::Helical,
             "herringbone" => GearType::Herringbone,
             "double_helical" => GearType::DoubleHelical,
+            "ring" => GearType::Ring,
+            "rack" => GearType::Rack,
             _ => GearType::Spur,
         },
         module,
         teeth,
         pressure_angle_deg: pressure_angle,
         face_width,
-        helix_angle_deg: if spur { 20.0 } else { helix_angle },
-        hand: if !spur && hand == "left" { Hand::Left } else { Hand::Right },
+        helix_angle_deg: if straight { 20.0 } else { helix_angle },
+        hand: if !straight && hand == "left" { Hand::Left } else { Hand::Right },
         groove_width: if gear_type == "double_helical" { groove_width } else { 0.0 },
         shift: match shift_mode {
+            _ if plain => ShiftMode::None,
             "none" => ShiftMode::None,
             "manual" => ShiftMode::Manual(profile_shift),
             _ => ShiftMode::Auto,
         },
         addendum,
         dedendum,
-        centre,
+        centre: if plain { GearSpec::default().centre } else { centre },
         print: Print {
             backlash,
-            bore_oversize,
-            tooth_chamfer: if spur { tooth_chamfer } else { 0.0 },
-            root_fillet,
+            bore_oversize: if plain { BORE_OVERSIZE_DEFAULT } else { bore_oversize },
+            tooth_chamfer: if gear_type == "spur" { tooth_chamfer } else { 0.0 },
+            root_fillet: root_fillet && !plain,
         },
-        form: Form::Straight,
-        ring_rim: 0.0,
-        rack_height: 0.0,
+        form,
+        ring_rim: if ring { ring_rim } else { 0.0 },
+        rack_height: if rack { rack_height } else { 0.0 },
     };
     Ok(CreateParams { spec, placement: Placement { origin, axis }, gear_id })
 }
@@ -237,6 +259,7 @@ pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) 
     let mut put = |key: &str, value: Value| {
         p.insert(key.to_string(), value);
     };
+    let plain = matches!(spec.gear_type, GearType::Ring | GearType::Rack);
     put(
         "type",
         match spec.gear_type {
@@ -244,88 +267,107 @@ pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) 
             GearType::Helical => "helical",
             GearType::Herringbone => "herringbone",
             GearType::DoubleHelical => "double_helical",
-            // Stage 2b: parse_create does not read these yet (Task 2).
             GearType::Ring => "ring",
             GearType::Rack => "rack",
         }
         .into(),
     );
+    if plain {
+        let form = match spec.form {
+            Form::Straight => "straight",
+            Form::Helical => "helical",
+            Form::Herringbone => "herringbone",
+        };
+        put("form", form.into());
+    }
     put("module", spec.module.into());
     put("teeth", spec.teeth.into());
     put("pressure_angle", spec.pressure_angle_deg.into());
     put("face_width", spec.face_width.into());
-    if spec.gear_type != GearType::Spur {
+    if spec.family() != GearType::Spur {
         put("helix_angle", spec.helix_angle_deg.into());
         put("hand", if spec.hand == Hand::Left { "left" } else { "right" }.into());
     }
     if spec.gear_type == GearType::DoubleHelical {
         put("groove_width", spec.groove_width.into());
     }
-    match spec.shift {
-        ShiftMode::None => put("profile_shift_mode", "none".into()),
-        ShiftMode::Auto => put("profile_shift_mode", "auto".into()),
-        ShiftMode::Manual(x) => {
-            put("profile_shift_mode", "manual".into());
-            put("profile_shift", x.into());
+    if !plain {
+        match spec.shift {
+            ShiftMode::None => put("profile_shift_mode", "none".into()),
+            ShiftMode::Auto => put("profile_shift_mode", "auto".into()),
+            ShiftMode::Manual(x) => {
+                put("profile_shift_mode", "manual".into());
+                put("profile_shift", x.into());
+            }
         }
     }
     put("addendum", spec.addendum.into());
     put("dedendum", spec.dedendum.into());
+    match spec.gear_type {
+        GearType::Ring => put("ring_rim", spec.ring_rim.into()),
+        GearType::Rack => put("rack_height", spec.rack_height.into()),
+        _ => {}
+    }
 
-    let c = &spec.centre;
-    match c.bore {
-        Bore::None => put("bore_type", "none".into()),
-        Bore::Round { d } => {
-            put("bore_type", "round".into());
-            put("bore_diameter", d.into());
-            put("keyway", c.keyway.is_some().into());
+    if plain {
+        // A ring or rack shows no centre, shift, chamfer or fillet field.
+        put("backlash", spec.print.backlash.into());
+    } else {
+        let c = &spec.centre;
+        match c.bore {
+            Bore::None => put("bore_type", "none".into()),
+            Bore::Round { d } => {
+                put("bore_type", "round".into());
+                put("bore_diameter", d.into());
+                put("keyway", c.keyway.is_some().into());
+            }
+            Bore::D { d, flat_depth } => {
+                put("bore_type", "d".into());
+                put("bore_diameter", d.into());
+                put("d_flat_depth", flat_depth.into());
+            }
+            Bore::Hex { across_flats } => {
+                put("bore_type", "hex".into());
+                put("bore_diameter", across_flats.into());
+            }
         }
-        Bore::D { d, flat_depth } => {
-            put("bore_type", "d".into());
-            put("bore_diameter", d.into());
-            put("d_flat_depth", flat_depth.into());
+        if let Some((width, depth)) = c.keyway {
+            put("keyway_width", width.into());
+            put("keyway_depth", depth.into());
         }
-        Bore::Hex { across_flats } => {
-            put("bore_type", "hex".into());
-            put("bore_diameter", across_flats.into());
+        put("hub", c.hub.is_some().into());
+        if let Some((d, h)) = c.hub {
+            put("hub_diameter", d.into());
+            put("hub_height", h.into());
+            let screw = match c.set_screw {
+                SetScrew::None => "none",
+                SetScrew::M3 => "M3",
+                SetScrew::M4 => "M4",
+            };
+            put("set_screw", screw.into());
+            if c.set_screw != SetScrew::None {
+                put("nut_trap", c.nut_trap.into());
+            }
         }
-    }
-    if let Some((width, depth)) = c.keyway {
-        put("keyway_width", width.into());
-        put("keyway_depth", depth.into());
-    }
-    put("hub", c.hub.is_some().into());
-    if let Some((d, h)) = c.hub {
-        put("hub_diameter", d.into());
-        put("hub_height", h.into());
-        let screw = match c.set_screw {
-            SetScrew::None => "none",
-            SetScrew::M3 => "M3",
-            SetScrew::M4 => "M4",
+        let (style, count) = match c.body {
+            BodyStyle::Solid => ("solid", None),
+            BodyStyle::Spokes { count } => ("spokes", Some(count)),
+            BodyStyle::Holes { count } => ("holes", Some(count)),
         };
-        put("set_screw", screw.into());
-        if c.set_screw != SetScrew::None {
-            put("nut_trap", c.nut_trap.into());
+        put("body_style", style.into());
+        if let Some(count) = count {
+            put("body_count", count.into());
+            put("rim_thickness", c.rim_thickness.into());
+            put("web_thickness", c.web_thickness.into());
         }
-    }
-    let (style, count) = match c.body {
-        BodyStyle::Solid => ("solid", None),
-        BodyStyle::Spokes { count } => ("spokes", Some(count)),
-        BodyStyle::Holes { count } => ("holes", Some(count)),
-    };
-    put("body_style", style.into());
-    if let Some(count) = count {
-        put("body_count", count.into());
-        put("rim_thickness", c.rim_thickness.into());
-        put("web_thickness", c.web_thickness.into());
-    }
 
-    put("backlash", spec.print.backlash.into());
-    put("bore_oversize", spec.print.bore_oversize.into());
-    if spec.gear_type == GearType::Spur {
-        put("tooth_chamfer", spec.print.tooth_chamfer.into());
+        put("backlash", spec.print.backlash.into());
+        put("bore_oversize", spec.print.bore_oversize.into());
+        if spec.gear_type == GearType::Spur {
+            put("tooth_chamfer", spec.print.tooth_chamfer.into());
+        }
+        put("root_fillet", spec.print.root_fillet.into());
     }
-    put("root_fillet", spec.print.root_fillet.into());
 
     let [x, y, z] = placement.origin;
     put("pos_x", x.into());
@@ -339,7 +381,7 @@ pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -686,7 +728,7 @@ mod tests {
 
     /// The conditional fields shown when the params hold `given`, a hidden controller counting
     /// as missing (worked out until nothing changes).
-    fn shown(props: &serde_json::Map<String, Value>, given: &serde_json::Map<String, Value>) -> Vec<String> {
+    pub(crate) fn shown(props: &serde_json::Map<String, Value>, given: &serde_json::Map<String, Value>) -> Vec<String> {
         let mut values = given.clone();
         loop {
             let hidden: Vec<String> = props
@@ -717,6 +759,123 @@ mod tests {
             let absent = serde_json::Map::new();
             assert_eq!(shown(props, &absent), shown(props, &defaults), "entry {}", entry["name"]);
         }
+    }
+
+    #[test]
+    fn ring_and_rack_read_without_centre_shift_or_fillet() {
+        let s = parse(json!({"type": "ring", "teeth": 60, "bore_type": "round", "hub": true, "profile_shift_mode": "manual",
+                             "profile_shift": 0.5, "root_fillet": true}))
+        .unwrap()
+        .spec;
+        assert_eq!(s.gear_type, GearType::Ring);
+        assert_eq!(s.centre, GearSpec::default().centre);
+        assert_eq!((s.centre.bore.clone(), s.centre.hub), (Bore::None, None));
+        assert_eq!(s.shift, ShiftMode::None);
+        assert!(!s.print.root_fillet);
+        assert_eq!((s.ring_rim, s.rack_height, s.form.clone()), (5.0, 0.0, Form::Straight));
+        assert_eq!((s.groove_width, s.print.tooth_chamfer, s.helix_angle_deg, s.hand.clone()), (0.0, 0.0, 20.0, Hand::Right));
+
+        let s = parse(json!({"type": "rack", "form": "helical", "hand": "left", "helix_angle": 15})).unwrap().spec;
+        assert_eq!(s.gear_type, GearType::Rack);
+        assert_eq!((s.rack_height, s.ring_rim, s.form.clone()), (12.0, 0.0, Form::Helical));
+        assert_eq!((s.hand.clone(), s.helix_angle_deg), (Hand::Left, 15.0));
+        assert_eq!(s.centre, GearSpec::default().centre);
+
+        // the hidden bore oversize keeps the dialog's value, so the stored params give the spec back
+        assert_eq!(parse(json!({"type": "ring", "bore_oversize": 0.9})).unwrap().spec.print.bore_oversize, 0.2);
+        // a straight ring takes no helix, as a spur gear does
+        let s = parse(json!({"type": "ring", "form": "straight", "hand": "left", "helix_angle": 15})).unwrap().spec;
+        assert_eq!((s.helix_angle_deg, s.hand), (20.0, Hand::Right));
+        // the centre keys are still type-checked, and so are the new ones
+        bad(json!({"type": "ring", "bore_type": 5}), "bore_type");
+        bad(json!({"type": "ring", "form": "spiral"}), "form");
+        bad(json!({"type": "spur", "ring_rim": "thick"}), "ring_rim");
+        bad(json!({"type": "spur", "rack_height": [12]}), "rack_height");
+        // other types keep their reading: no form, rim or height
+        let s = parse(json!({"type": "helical", "form": "herringbone", "ring_rim": 8, "rack_height": 20})).unwrap().spec;
+        assert_eq!((s.form, s.ring_rim, s.rack_height), (Form::Straight, 0.0, 0.0));
+    }
+
+    /// A ring or rack spec as `read_create` gives it.
+    fn ring_or_rack(gear_type: GearType, teeth: u32, form: Form) -> GearSpec {
+        let ring = gear_type == GearType::Ring;
+        let base = GearSpec::default();
+        GearSpec {
+            gear_type,
+            teeth,
+            form,
+            ring_rim: if ring { 5.0 } else { 0.0 },
+            rack_height: if ring { 0.0 } else { 12.0 },
+            print: Print { root_fillet: false, ..base.print.clone() },
+            ..base
+        }
+    }
+
+    #[test]
+    fn rings_and_racks_round_trip() {
+        let placement = Placement { origin: [1.0, -2.0, 3.0], axis: Axis::Y };
+        let helical_ring =
+            GearSpec { hand: Hand::Left, ring_rim: 6.0, ..ring_or_rack(GearType::Ring, 45, Form::Helical) };
+        let herringbone_ring = GearSpec { helix_angle_deg: 25.0, ..ring_or_rack(GearType::Ring, 60, Form::Herringbone) };
+        let straight_rack = ring_or_rack(GearType::Rack, 10, Form::Straight);
+        let helical_rack = GearSpec { helix_angle_deg: 15.0, rack_height: 14.0, ..ring_or_rack(GearType::Rack, 12, Form::Helical) };
+        for spec in [helical_ring.clone(), herringbone_ring, straight_rack, helical_rack] {
+            assert_eq!(spec.validate(), Ok(()), "{spec:?}");
+            let back = parse(to_params(&spec, &placement, None)).unwrap();
+            assert_eq!((back.spec, back.placement), (spec, placement.clone()));
+        }
+        let p = to_params(&helical_ring, &placement, None);
+        for key in ["bore_type", "hub", "profile_shift_mode", "root_fillet", "bore_oversize", "tooth_chamfer", "body_style", "rack_height"] {
+            assert!(p.get(key).is_none(), "{key} in {p}");
+        }
+        assert_eq!((&p["form"], &p["hand"], &p["ring_rim"]), (&json!("helical"), &json!("left"), &json!(6.0)));
+        let straight = to_params(&ring_or_rack(GearType::Rack, 10, Form::Straight), &placement, None);
+        assert!(straight.get("helix_angle").is_none() && straight.get("hand").is_none() && straight.get("ring_rim").is_none());
+        assert_eq!(straight["rack_height"], 12.0);
+        // the default spur's params carry none of the new keys
+        let spur = to_params(&dialog_default(), &placement, None);
+        for key in ["form", "ring_rim", "rack_height"] {
+            assert!(spur.get(key).is_none(), "{key}");
+        }
+    }
+
+    /// The stored shape (Review Focus 5): a ring's record has a `type` that 0.2.0 does not know,
+    /// so 0.2.0's `read_create` refuses it and keeps the record aside as unreadable.
+    #[test]
+    fn a_ring_record_is_unknown_to_0_2_0() {
+        let p = to_params(&ring_or_rack(GearType::Ring, 60, Form::Straight), &Placement { origin: [0.0; 3], axis: Axis::Z }, None);
+        assert_eq!(p["type"], "ring");
+        assert!(!["spur", "helical", "herringbone", "double_helical"].contains(&p["type"].as_str().unwrap()));
+        assert_eq!(p["form"], "straight");
+        let rack = to_params(&ring_or_rack(GearType::Rack, 10, Form::Straight), &Placement { origin: [0.0; 3], axis: Axis::Z }, None);
+        assert_eq!((&rack["type"], &rack["form"]), (&json!("rack"), &json!("straight")));
+    }
+
+    #[test]
+    fn create_hides_centre_fields_for_rings_and_racks() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
+        let props = manifest["runtime"]["entries"][0]["input_schema"]["properties"].as_object().unwrap();
+        let shown_for = |given: Value| shown(props, given.as_object().unwrap());
+        let ring = shown_for(json!({"type": "ring", "form": "helical"}));
+        for key in ["form", "ring_rim", "helix_angle", "hand"] {
+            assert!(ring.iter().any(|k| k == key), "{key} not shown for a ring: {ring:?}");
+        }
+        for key in [
+            "bore_type", "bore_diameter", "keyway", "hub", "body_style", "profile_shift_mode", "root_fillet", "bore_oversize",
+            "tooth_chamfer", "rack_height",
+        ] {
+            assert!(!ring.iter().any(|k| k == key), "{key} shown for a ring: {ring:?}");
+        }
+        let rack = shown_for(json!({"type": "rack"}));
+        for key in ["form", "rack_height"] {
+            assert!(rack.iter().any(|k| k == key), "{key} not shown for a rack: {rack:?}");
+        }
+        for key in ["helix_angle", "hand", "ring_rim", "bore_type", "root_fillet"] {
+            assert!(!rack.iter().any(|k| k == key), "{key} shown for a rack: {rack:?}");
+        }
+        let default = shown_for(json!({}));
+        assert!(default.iter().any(|k| k == "bore_diameter") && default.iter().any(|k| k == "keyway"), "{default:?}");
+        assert!(!default.iter().any(|k| k == "form"), "{default:?}");
     }
 
     #[test]

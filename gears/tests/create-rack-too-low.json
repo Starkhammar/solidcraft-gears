@@ -1,0 +1,6 @@
+{
+  "description": "A rack must be at least 1 mm taller than its teeth: at module 2 the teeth are (1 + 1.25) x 2 = 4.5 mm high, so a height of 5 (below 5.5) is refused by validation, naming rack_height, before any host call.",
+  "entry": "create",
+  "params": {"type": "rack", "rack_height": 5},
+  "expect": {"error": "invalid_input", "message": "rack_height"}
+}

@@ -97,7 +97,8 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     let r = Reader(map);
 
     let relation = r.choice("relation", "meshes", &["meshes", "crossed", "same_shaft"])?;
-    let gear_type = r.choice("type", "same", &["same", "spur", "helical", "herringbone", "double_helical"])?;
+    let gear_type =
+        r.choice("type", "same", &["same", "spur", "helical", "herringbone", "double_helical", "ring", "rack"])?;
     let size_by = r.choice("size_by", "teeth", &["teeth", "ratio"])?;
     let teeth = r.integer("teeth", 20)?;
     let ratio = r.number("ratio", 1.0)?;
@@ -124,6 +125,10 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     let root_fillet = r.boolean("root_fillet", true)?;
 
     let refuse = |field, reason: &str| SpecError { field, reason: reason.into() };
+    // Stage 2b: replaced by the ring and rack rows of Task 7.
+    if matches!(gear_type, "ring" | "rack") {
+        return Err(refuse("type", "ring gears and racks are mated from stage 2b Task 7 on"));
+    }
     if !gap.is_finite() || gap < 0.0 {
         return Err(refuse("gap", "gap must be 0 or more"));
     }
@@ -317,6 +322,15 @@ mod tests {
             assert_eq!(options[0]["const"], "same", "{key}");
             assert_eq!(&options[1..], create[key]["oneOf"].as_array().unwrap().as_slice(), "{key}");
             assert_eq!(mate[key]["default"], "same", "{key}");
+        }
+    }
+
+    /// Until rings and racks can be mated (stage 2b Task 7), a ring or rack partner is refused.
+    #[test]
+    fn a_ring_or_rack_partner_is_refused_for_now() {
+        for t in ["ring", "rack"] {
+            let e = parse(json!({"gear_id": "g1", "type": t})).unwrap_err();
+            assert_eq!((e.field, e.reason.as_str()), ("type", "ring gears and racks are mated from stage 2b Task 7 on"));
         }
     }
 

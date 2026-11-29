@@ -36,9 +36,12 @@ pub struct Built {
 /// helical preview saves only about 1.2 s, as the mirror itself is the slow part) and the tooth
 /// chamfer is not cut.
 pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame, preview: bool) -> Result<Built, HostError> {
-    // Stage 2b: the ring and rack builders replace this refusal.
+    // Stage 2b: the ring and rack builders of Tasks 3 and 4 replace this refusal.
     if matches!(spec.gear_type, GearType::Ring | GearType::Rack) {
-        return Err(HostError { kind: HostErrorKind::Other, message: "ring gears and racks are not built yet".into() });
+        return Err(HostError {
+            kind: HostErrorKind::CommandFailed,
+            message: format!("gear {id}: ring gears and racks are built from stage 2b Tasks 3 and 4 on"),
+        });
     }
     let d = cyl_dims(spec);
     let profile = format!("{id} Profile");
