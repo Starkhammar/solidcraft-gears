@@ -2,6 +2,8 @@
 //! Lengths in mm, angles in radians.
 
 use crate::dims::{cyl_dims, inv, CylDims};
+use crate::mesh_check::{external_mesh_gap, MESH_SAMPLES};
+use crate::phase::external_phase;
 use crate::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError};
 use std::f64::consts::PI;
 
@@ -144,6 +146,12 @@ pub fn check_external(picked: &GearSpec, partner: &GearSpec) -> Result<ParallelP
             ),
         );
     }
+    // The rules above can miss a collision; the sections through one pitch cannot.
+    let partner_rotation = external_phase(picked, partner, 0.0, 0.0);
+    let gap = external_mesh_gap(picked, partner, pair.centre_distance, 0.0, partner_rotation, 0.0, MESH_SAMPLES);
+    if gap.overlap || gap.min_gap <= 0.0 {
+        return refuse("teeth", "the teeth of this pair would collide");
+    }
     Ok(pair)
 }
 
@@ -214,19 +222,33 @@ pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> 
     let z1 = picked_teeth as f64;
     let n = ratio * z1;
     let whole = n.round();
+    let given = format!("a ratio of {} gives", format_ratio(ratio));
+    let in_range = |teeth: f64| (4.0..=400.0).contains(&teeth);
+    let out_of_range = || {
+        format!(
+            "the partner needs 4 to 400 teeth: ratios from {} to {}",
+            format_ratio(4.0 / z1),
+            format_ratio(400.0 / z1)
+        )
+    };
     if (n - whole).abs() > 0.01 {
-        let (floor, ceil) = (n.floor(), n.ceil());
-        return refuse(
-            "ratio",
-            format!(
-                "a ratio of {ratio} gives {n:.1} teeth; the nearest ratios with whole teeth are {} ({floor} teeth) and {} ({ceil} teeth)",
+        let neighbours: Vec<f64> = [n.floor(), n.ceil()].into_iter().filter(|&t| in_range(t)).collect();
+        let suggestion = match neighbours[..] {
+            [floor, ceil] => format!(
+                "the nearest ratios with whole teeth are {} ({floor} teeth) and {} ({ceil} teeth)",
                 format_ratio(floor / z1),
                 format_ratio(ceil / z1)
             ),
-        );
+            [one] => format!(
+                "the nearest ratio with a whole tooth count from 4 to 400 is {} ({one} teeth)",
+                format_ratio(one / z1)
+            ),
+            _ => out_of_range(),
+        };
+        return refuse("ratio", format!("{given} {n:.1} teeth; {suggestion}"));
     }
-    if !(4.0..=400.0).contains(&whole) {
-        return refuse("ratio", format!("a ratio of {ratio} gives {whole} teeth; the partner needs 4 to 400"));
+    if !in_range(whole) {
+        return refuse("ratio", format!("{given} {whole} teeth; {}", out_of_range()));
     }
     Ok(whole as u32)
 }
@@ -490,6 +512,36 @@ mod tests {
         assert_eq!(teeth_for_ratio(20, -1.0).unwrap_err().field, "ratio");
         assert_eq!(teeth_for_ratio(20, f64::NAN).unwrap_err().field, "ratio");
         assert_eq!(teeth_for_ratio(20, 0.0).unwrap_err().field, "ratio");
+    }
+
+    #[test]
+    fn teeth_for_ratio_suggests_only_tooth_counts_from_4_to_400() {
+        let reason = |z1: u32, ratio: f64| {
+            let e = teeth_for_ratio(z1, ratio).unwrap_err();
+            assert_eq!(e.field, "ratio");
+            e.reason
+        };
+        assert_eq!(
+            reason(20, 0.19),
+            "a ratio of 0.19 gives 3.8 teeth; the nearest ratio with a whole tooth count from 4 to 400 is 0.2 (4 teeth)"
+        );
+        assert_eq!(
+            reason(20, 20.03),
+            "a ratio of 20.03 gives 400.6 teeth; the nearest ratio with a whole tooth count from 4 to 400 is 20 (400 teeth)"
+        );
+        assert_eq!(
+            reason(20, 0.01),
+            "a ratio of 0.01 gives 0.2 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20"
+        );
+        assert_eq!(
+            reason(20, 25.03),
+            "a ratio of 25.03 gives 500.6 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20"
+        );
+        assert_eq!(
+            reason(7, 1.123456789),
+            "a ratio of 1.1235 gives 7.9 teeth; the nearest ratios with whole teeth are 1 (7 teeth) and 1.1429 (8 teeth)"
+        );
+        assert_eq!(reason(20, 25.0), "a ratio of 25 gives 500 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20");
     }
 
     #[test]
