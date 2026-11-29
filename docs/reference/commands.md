@@ -443,28 +443,41 @@ on `type`. The backlash, which both gears take from the picked one, is refused o
 ("gear g1's backlash of 0 mm is too small for a ring pair (...): give gear g1 more backlash with
 Edit Gear").
 
-**The work of the check, bounded** (stage 2b Task 7). The internal 2D check
-(`check_internal`) counts its work (outline points made, segments looked at and placed, pairs of
-segments compared; natively about 175 thousand a millisecond) and stops at `CHECK_WORK` (13
-million): such a pair is refused on `teeth` ("a 395-tooth pinion this close in size to a
-400-tooth ring takes longer to check than a plugin run may: use a ring with more teeth or a
-pinion with fewer"). A refusal's search for the smallest ring (one tooth at a time for 8 counts,
-then doubling and bisection) may spend `REFUSAL_WORK` (9 million) with the refusing check;
-past it the refusal says only "this ring is too small for this pinion: use a ring with more
-teeth". Measured through the plugin (`plugin test` of the case in a scratch copy of the package
-with a lower `fuel`):
+**The work of the check, bounded** (stage 2b Task 7; limits raised in the stage 2b math fix
+round). The internal 2D check (`check_internal`) counts its work (outline points made, segments
+looked at and placed, pairs of segments compared; natively about 175 thousand a millisecond) and
+stops at `CHECK_WORK` (52 million): such a pair is refused on `teeth` ("a 398-tooth pinion this
+close in size to a 400-tooth ring takes longer to check than a plugin run may: use a ring with
+more teeth or a pinion with fewer"). A refusal's search for the smallest ring (one tooth at a
+time for 8 counts, then doubling and bisection) may spend `REFUSAL_WORK` (36 million) with the
+refusing check; past it the refusal says only "this ring is too small for this pinion: use a
+ring with more teeth". The plugin's `fuel` is 2e10 (`gears/plugin.json`; SolidCraft's default
+ceiling is 1e11, plugins-guide "Limits", so no user action is needed); Task 7 had 5e9 with
+limits of 13 and 9 million, and the limits were raised four times with the fuel, keeping its
+margin. Measured through the plugin (`plugin test` of the cases in a scratch copy of the
+package with a lower `fuel` or `deadline_ms`; the CLI reports only each case's wall time, which
+is mostly SolidCraft building, so guest time is bounded by lowering the deadline, which counts
+guest compute only):
 
-| Case | Work | Passes with fuel | Runs out at |
+| Case | Work | Passes with | Runs out at |
 |---|---|---|---|
-| `mate-pinion-too-close-to-check` (m1 z395 in z400 at 25 deg: needs 47 million; stops at the limit) | 13 million | 3.25e9 | 2.75e9 (limit 12 million) |
-| `mate-pinion-392-in-400` (accepted, the largest pinion at 20 deg) | 8.8 million | 3.5e9 | |
-| `mate-ring-300-gives-up-naming` (m1 z300 in z301, refused, the search gives up) | 9 million | 2.5e9 | |
-| `mate-ring-306-names-308` (z300 in z306, names 308) | 7.2 million | 2.0e9 (with the earlier count) | 1.5e9 (earlier count) |
-| `mate-ring-on-300` (z300 in z400, accepted) | 2.4 million | 5e8 | 2.5e8 |
+| `mate-ring-too-close-to-check` (helical m1 z398 at 25 deg, helix 20, addendum 0.5, with a z400 ring: needs 372 million; stops at the limit) | 52 million | 2e10 | 1e10 |
+| `mate-pinion-395-in-400-pa25` (accepted; refused as too long to check before the limits were raised) | 46.7 million | 2e10 | 1e10 |
+| `mate-ring-391-on-386-pa25` (m1 z386 at 25 deg in z391, accepted) | 43.6 million | 2e10 | 1e10 |
+| `mate-ring-387-gives-up-naming` (m1 z386 at 25 deg in z387, refused; the search would need 46.2 million and gives up) | 36 million | 1e10 | 5e9 |
+| `mate-ring-301-names-308` (m1 z300 in z301, refused, names 308; gave up at the old limit) | 9.5 million | 5e9 | |
+| `mate-400-on-400` (external m1 z400 with z400, accepted; no work count) | | 5e9 | |
+| `mate-pinion-392-in-400` (accepted, the largest pinion at 20 deg) | 8.8 million | 3.5e9 (Task 7) | |
 
-Accepted pairs of a few teeth' difference at several hundred teeth can need far more than the
-fuel (natively: m1 z395 in z400 at 25 deg 47 million, 259 ms; z398 in z400 at 25 deg, helix 20,
-addendum 0.5: 372 million, 1.9 s), which is why the check itself is bounded.
+About 230 to 260 fuel a unit of work: the limit case needs about 1.2e10 to 1.35e10, so 2e10
+leaves the margin Task 7 had (3.25e9 of 5e9). Guest time, with `fuel` 2e10: every case passes
+with `deadline_ms` 1000; at 400 the four heaviest ring cases (the limit case, z395 in z400, z391 on
+z386, the z387 refusal) run out and `mate-400-on-400` and `mate-ring-301-names-308` pass. So the
+heaviest run takes 0.4 to 1 s of guest compute, far inside `deadline_ms` 5000, which stays.
+
+Accepted pairs of a few teeth' difference at several hundred teeth can need more than the fuel
+(natively: m1 z395 in z400 at 25 deg 47 million, 257 ms, now within it; z398 in z400 at 25 deg,
+helix 20, addendum 0.5: 372 million, 1.9 s), which is why the check itself is bounded.
 
 **On real solids** (`just mesh-check`, scripts `gears/tests/mesh/ring*.json`; study of one picked
 pitch, 19 samples). Decision 14 (V-R7) says SolidCraft reports every ring pair `clear: false`

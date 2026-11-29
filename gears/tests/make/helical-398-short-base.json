@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "helical", "module": 1, "teeth": 398, "pressure_angle": 25, "helix_angle": 20, "hand": "right", "addendum": 0.5, "dedendum": 0.75, "bore_type": "none"}}}
+]}

@@ -1,0 +1,51 @@
+{
+  "description": "ring-400-pa25-base.sc (g1: straight ring m1 z400 at 25 degrees, rim 5). A 395-tooth pinion (root fillet, no bore) needs about 47 million of the 2D check's work (46.7 million: nearly all its teeth come near the ring's; 257 ms natively), under gear_math::internal::CHECK_WORK (52 million, with the plugin's fuel of 2e10): it is checked and accepted, at (400 - 395) / 2 = 2.5 on +x. Before the fuel was raised (5e9, CHECK_WORK 13 million) it was refused as too long to check. One of the heaviest accepted ring pairs at the dialog's angles (see commands.md for the fuel it needs). Volumes are not asserted; the pinion's centre of mass is its axis at mid-face.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "same",
+    "teeth": 395,
+    "bore_type": "none",
+    "root_fillet": true
+  },
+  "design": "ring-400-pa25-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Spur m1 z395 (g2)",
+        "relation": "meshes",
+        "centre_distance": 2.5,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "internal"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            2.5,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

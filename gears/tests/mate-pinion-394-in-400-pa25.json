@@ -1,5 +1,5 @@
 {
-  "description": "ring-400-pa25-base.sc: a 394-tooth pinion at 25 degrees fits the 400-tooth ring and is accepted after a 2D check of 11.9 million work (of gear_math::internal::CHECK_WORK's 13 million): at (400 - 394) / 2 = 3 on +x, root fillet, no bore. The component name does not carry the pressure angle.",
+  "description": "ring-400-pa25-base.sc: a 394-tooth pinion at 25 degrees fits the 400-tooth ring and is accepted after a 2D check of 11.9 million work (of gear_math::internal::CHECK_WORK's 52 million): at (400 - 394) / 2 = 3 on +x, root fillet, no bore. The component name does not carry the pressure angle.",
   "entry": "mate",
   "params": {
     "gear": [

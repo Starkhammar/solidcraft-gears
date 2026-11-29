@@ -40,6 +40,9 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `ring-pair.sc` | `ring-pair.json`: `mate` of g1 with a straight ring gear of 60 teeth, rim 5 (g2, `Ring m2 z60 (g2)`, at 40 mm on +x, phase 0, linked by an internal gear coupling; link kind `internal`) | `spur-base.sc` |
 | `ring-400-base.sc` | `ring-400-base.json`: `create` of a straight ring gear, module 1, 400 teeth, rim 5 (g1, `Ring m1 z400`, outside diameter 412.5) | an empty design |
 | `ring-400-pa25-base.sc` | `ring-400-pa25-base.json`: the same at pressure angle 25 | an empty design |
+| `spur-386-pa25-base.sc` | `spur-386-pa25-base.json`: `create` of a spur gear, module 1, 386 teeth, pressure angle 25, no bore (g1, `Spur m1 z386`) | an empty design |
+| `helical-398-short-base.sc` | `helical-398-short-base.json`: `create` of a helical gear, module 1, 398 teeth, pressure angle 25, helix 20 right, addendum 0.5, dedendum 0.75, no bore (g1, `Helical m1 z398`) | an empty design |
+| `spur-400-base.sc` | `spur-400-base.json`: `create` of a spur gear, module 1, 400 teeth, no bore (g1, `Spur m1 z400`) | an empty design |
 
 ## Stage 1 fixtures (not remade)
 

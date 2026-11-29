@@ -1,0 +1,22 @@
+{
+  "description": "helical-398-short-base.sc (g1: helical m1 z398 at 25 degrees, helix 20 right, addendum 0.5, dedendum 0.75, fillet, no bore): a 400-tooth ring around it needs about 372 million of the 2D check's work (about 2 s natively), more than gear_math::internal::CHECK_WORK (52 million): it is refused as too long to check, before anything is built, instead of running out of fuel. The heaviest run of mate's checks, since it spends the whole CHECK_WORK (see commands.md for the fuel it needs).",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 400,
+    "ring_rim": 5
+  },
+  "design": "helical-398-short-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "takes longer to check than a plugin run may"
+  }
+}

@@ -169,21 +169,22 @@ pub fn check_internal(pinion: &GearSpec, ring: &GearSpec) -> Result<InternalPair
 }
 
 /// The most work ([`Work`]) the check of an internal pair may spend. A pair whose check needs
-/// more is refused as too long to check: the plugin's fuel (5e9) covers about 20 million (stage
-/// 2b Task 7, measured through the plugin: a run that spends 12 million needs 2.75e9 to 3e9
-/// fuel, one that spends this limit passes with 3.25e9; natively about 175 thousand a
-/// millisecond). Nearly every pair needs far less (z20 in z60
-/// 0.3 million, m1 z300 in z400 2.4 million, m1 z392 in z400 8.8 million); a pinion only a few
-/// teeth smaller than a ring of several hundred, whose teeth then nearly all come near the
-/// ring's, can need far more (m1 z395 in z400 at 25 degrees: 47 million; z398 in z400 at 25
-/// degrees with a 20 degree helix and short teeth: 372 million, about 2 s natively).
-pub const CHECK_WORK: u64 = 13_000_000;
+/// more is refused as too long to check. The plugin's fuel is 2e10 (raised from 5e9 in the
+/// stage 2b math fix round; SolidCraft's ceiling is 1e11); this limit and [`REFUSAL_WORK`] are
+/// four times stage 2b Task 7's, keeping its margin (measured through the plugin then: a run
+/// that spent 13 million passed with 3.25e9 of 5e9 fuel; natively about 175 thousand a
+/// millisecond). Nearly every pair needs far less (z20 in z60 0.3 million, m1 z300 in z400 2.4
+/// million, m1 z392 in z400 8.8 million). A pinion only a few teeth smaller than a ring of
+/// several hundred, whose teeth then nearly all come near the ring's, can need much more: m1
+/// z395 in z400 at 25 degrees, 47 million, is checked and accepted; z398 in z400 at 25 degrees
+/// with a 20 degree helix and short teeth, 372 million (about 2 s natively), is refused.
+pub const CHECK_WORK: u64 = 52_000_000;
 
 /// The most work a refusal of an internal pair may spend, its own check included, before it
 /// gives up naming the smallest ring and only says the ring is too small (the search checks one
-/// ring after another: m1 z300 in z304 spends 7.8 million in all and names 308; z300 in z301
-/// would need 9.5 million).
-pub const REFUSAL_WORK: u64 = 9_000_000;
+/// ring after another: m1 z300 in z304 spends 7.8 million in all and names 308, z300 in z301
+/// 9.5 million; m1 z386 in z387 at 25 degrees gives up).
+pub const REFUSAL_WORK: u64 = 36_000_000;
 
 /// A search that passed its work limit before it was done.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -924,10 +925,14 @@ mod tests {
         assert_eq!(smallest_ring_within(&p300, &r301, &work), Err(GaveUp));
         // it stops within one check's outlines and one sample past the limit
         assert!(work.spent() > 5_000_000 && work.spent() < 5_100_000, "{}", work.spent());
-        // z300 in z301 gives up: its own check (0.76 million) and the search pass the limit
+        // z300 in z301 (9.5 million in all) names its ring within the limit
         let e = check_internal(&p300, &r301).unwrap_err();
-        assert_eq!(e.reason, "the pinion and ring would interfere: this ring is too small for this pinion: use a ring with more teeth");
+        assert_eq!(e.reason, "the pinion and ring would interfere: this pinion needs a ring of at least 308 teeth");
         assert_eq!(smallest_ring(&p300, &r301), Some(308));
+        // m1 z386 in z387 at 25 degrees gives up: its search passes the limit
+        let at_25 = |s: GearSpec| GearSpec { pressure_angle_deg: 25.0, ..module_1(s) };
+        let e = check_internal(&at_25(spur(386, ShiftMode::None, true)), &at_25(straight_ring(387))).unwrap_err();
+        assert_eq!(e.reason, "the pinion and ring would interfere: this ring is too small for this pinion: use a ring with more teeth");
         assert_eq!(
             fit_refusal(&p300, &r301, Misfit::Interferes, REFUSAL_WORK).reason,
             "the pinion and ring would interfere: this ring is too small for this pinion: use a ring with more teeth"
@@ -954,26 +959,66 @@ mod tests {
     }
 
     /// A pair whose check needs more than [`CHECK_WORK`] is refused as too long to check, from
-    /// either end, rather than running the plugin out of fuel (m1 z395 in z400 at 25 degrees
-    /// needs 47 million); one just smaller is checked and accepted (z394: 11.9 million).
+    /// either end, rather than running the plugin out of fuel (m1 z398 in z400 at 25 degrees with
+    /// a 20 degree helix and short teeth needs 372 million); the heaviest spur pairs at the
+    /// dialog's angles are checked and accepted (m1 z395 in z400 at 25 degrees: 47 million).
     #[test]
     fn a_pair_too_long_to_check_is_refused() {
         let at_25 = |s: GearSpec| GearSpec { pressure_angle_deg: 25.0, ..module_1(s) };
-        let r400 = at_25(straight_ring(400));
-        let e = check_internal(&at_25(spur(395, ShiftMode::None, true)), &r400).unwrap_err();
+        let short = |s: GearSpec| GearSpec { addendum: 0.5, dedendum: 0.75, ..at_25(s) };
+        let r400 = short(ring(400, Form::Helical, Hand::Right));
+        let z398 = short(helical(398, Hand::Right, ShiftMode::None, true));
+        assert_eq!((z398.validate(), r400.validate()), (Ok(()), Ok(())));
+        let e = check_internal(&z398, &r400).unwrap_err();
         assert_eq!(
             (e.field, e.reason.as_str()),
             (
                 "teeth",
-                "a 395-tooth pinion this close in size to a 400-tooth ring takes longer to check than a plugin run may: \
+                "a 398-tooth pinion this close in size to a 400-tooth ring takes longer to check than a plugin run may: \
                  use a ring with more teeth or a pinion with fewer"
             )
         );
-        assert_eq!(pinion_for_ring(&r400, &PartnerRequest { root_fillet: true, ..request(395) }).unwrap_err(), e);
-        let z394 = at_25(spur(394, ShiftMode::None, true));
-        assert!(check_internal(&z394, &r400).is_ok());
+        assert_eq!(ring_partner(&z398, &request(400), 5.0).unwrap_err(), e);
+        // One tooth fewer is checked and accepted.
+        assert!(check_internal(&short(helical(397, Hand::Right, ShiftMode::None, true)), &r400).is_ok());
+        let r400 = at_25(straight_ring(400));
+        let z395 = at_25(spur(395, ShiftMode::None, true));
+        assert!(check_internal(&z395, &r400).is_ok());
         let work = Work::unlimited();
-        assert_eq!(fit_failure(&z394, &r400, &internal_geometry(&z394, &r400), &work).map(|m| m.is_none()), Ok(true));
-        assert!(work.spent() < CHECK_WORK, "{}", work.spent());
+        assert_eq!(fit_failure(&z395, &r400, &internal_geometry(&z395, &r400), &work).map(|m| m.is_none()), Ok(true));
+        assert!(work.spent() > 40_000_000 && work.spent() < CHECK_WORK, "{}", work.spent());
+    }
+
+    /// The work of the plugin's pinned worst cases, for `CHECK_WORK`'s and commands.md's tables.
+    #[test]
+    #[ignore = "prints numbers; run with --ignored --nocapture"]
+    fn print_the_work_of_the_worst_cases() {
+        let at_25 = |s: GearSpec| GearSpec { pressure_angle_deg: 25.0, ..module_1(s) };
+        let accepted = |p: &GearSpec, r: &GearSpec| {
+            let work = Work::unlimited();
+            let fits = fit_failure(p, r, &internal_geometry(p, r), &work).map(|m| m.is_none());
+            (fits, work.spent())
+        };
+        for (what, p, r) in [
+            ("m1 z392 in z400", module_1(spur(392, ShiftMode::None, true)), module_1(straight_ring(400))),
+            ("m1 z394 in z400 pa25", at_25(spur(394, ShiftMode::None, true)), at_25(straight_ring(400))),
+            ("m1 z395 in z400 pa25", at_25(spur(395, ShiftMode::None, true)), at_25(straight_ring(400))),
+            ("m1 z386 in z391 pa25", at_25(spur(386, ShiftMode::None, true)), at_25(straight_ring(391))),
+            ("m1 z385 in z390 pa25", at_25(spur(385, ShiftMode::None, true)), at_25(straight_ring(390))),
+        ] {
+            println!("{what}: {:?}", accepted(&p, &r));
+        }
+        for (what, p, r) in [
+            ("m1 z300 in z301", module_1(spur(300, ShiftMode::None, true)), module_1(straight_ring(301))),
+            ("m1 z300 in z306", module_1(spur(300, ShiftMode::None, true)), module_1(straight_ring(306))),
+            ("m1 z386 in z387 pa25", at_25(spur(386, ShiftMode::None, true)), at_25(straight_ring(387))),
+        ] {
+            let work = Work::unlimited();
+            let check = fit_failure(&p, &r, &internal_geometry(&p, &r), &work);
+            let spent = work.spent();
+            let search = Work::unlimited();
+            let n = smallest_ring_within(&p, &r, &search);
+            println!("{what}: check refuses {:?} {spent}, search {n:?} {}, in all {}", check.map(|m| m.is_some()), search.spent(), spent + search.spent());
+        }
     }
 }

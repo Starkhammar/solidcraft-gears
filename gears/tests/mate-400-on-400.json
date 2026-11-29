@@ -1,0 +1,50 @@
+{
+  "description": "spur-400-base.sc (g1: spur m1 z400, fillet, no bore). A 400-tooth partner meshes at the working centre distance 400 on +x (pitch radii 200 + 200, no shift): the largest external pair, whose 2D check costs 4.4 ms natively (refined about small gaps since the stage 2b math fix round). Volume: both gears are the same (g1's is not in the reference numbers, so it is not asserted); the partner's centre of mass is its axis at mid-face.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "bore_type": "none",
+    "teeth": 400
+  },
+  "design": "spur-400-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Spur m1 z400 (g2)",
+        "relation": "meshes",
+        "centre_distance": 400,
+        "ratio": 1,
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "gear"
+        }
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            400,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

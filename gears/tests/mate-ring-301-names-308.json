@@ -1,0 +1,21 @@
+{
+  "description": "spur-300-base.sc: a 301-tooth ring around the 300-tooth pinion (m1, fillet) is refused (the outlines interfere). Its search for the smallest ring (302 to 307 each refused at an early sample, then 308 checked in full) spends 9.5 million of the 2D check's work in all (the refusing check's 0.76 million included), under gear_math::internal::REFUSAL_WORK (36 million): it names 308. Before the fuel was raised (REFUSAL_WORK 9 million) this refusal gave up naming the ring.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "ring",
+    "teeth": 301
+  },
+  "design": "spur-300-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "this pinion needs a ring of at least 308 teeth"
+  }
+}

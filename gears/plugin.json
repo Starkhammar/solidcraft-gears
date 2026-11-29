@@ -118,6 +118,6 @@
       "effect": "read",
       "input_schema": {"type": "object", "x-solidcraft-icon": "icons/list.svg", "properties": {}}
     }],
-    "limits": {"fuel": 5000000000, "memory_mib": 64, "deadline_ms": 5000, "host_calls": 256}
+    "limits": {"fuel": 20000000000, "memory_mib": 64, "deadline_ms": 5000, "host_calls": 256}
   }
 }
