@@ -114,17 +114,20 @@ pub(super) fn drawn_gears() -> Vec<(&'static str, GearSpec)> {
 }
 
 /// Whole gears drawn `scale` times their size side by side, each with its pitch circle, its pitch
-/// diameter dimensioned through the centre and its name above.
+/// diameter dimensioned through the centre (the value on one line below the largest gear) and its name above.
 fn whole_gears(gears: [(GearSpec, String); 3], scale: f64) -> Vec<Item> {
     const Y: f64 = 15.0;
     let top = gears.iter().map(|(s, _)| cyl_dims(s).tip_r * scale).fold(0.0, f64::max);
+    let bottom = top;
     let mut picture = Vec::new();
     for ((spec, name), x) in gears.iter().zip(THREE) {
         let d = cyl_dims(spec);
         let (c, pitch) = ([x, Y], d.pitch_r * scale);
         picture.push(gear(spec, c, scale, 0.0));
         picture.push(circle(c, pitch, true));
-        picture.extend(radial_dimension(c, -pitch, pitch, 0.0, &format!("{} mm", num(2.0 * d.pitch_r))));
+        // the value below the gear, clear of its pitch circle and of the dimension line, naming what it measures
+        let diameter = radial_dimension(c, -pitch, pitch, 0.0, &format!("pitch diameter {} mm", num(2.0 * d.pitch_r)));
+        picture.extend(relabelled(diameter, [x, Y - bottom - 4.0], Align::Centre));
         picture.push(label(name, [x, Y + top + 3.0 + LABEL_HEIGHT], Align::Centre));
     }
     picture
@@ -285,15 +288,16 @@ pub fn profile_shift() -> Page {
         };
         let c = [x, pitch_line - d.pitch_r];
         picture.push(teeth_row(&spec, c, 1.0, 0.0, -1, 1));
-        picture.push(arc(c, d.pitch_r, 36.0, 144.0, true));
-        picture.push(arc(c, d.base_r, 36.0, 144.0, true));
+        // the circles reach past the row's ends, so that their names leave them clear of the teeth
+        picture.push(arc(c, d.pitch_r, 30.0, 150.0, true));
+        picture.push(arc(c, d.base_r, 30.0, 150.0, true));
         let reach = radial_dimension(c, d.pitch_r, d.tip_r, 90.0, &format!("{} mm", num(d.tip_r - d.pitch_r)));
         picture.extend(relabelled(reach, [x, pitch_line + 21.0], Align::Centre));
         picture.push(label(&name, [x, pitch_line + 30.0], Align::Centre));
         // the first row names its circles once, from their left ends down to labels below it
         if spec.shift == ShiftMode::None {
-            picture.extend(leader(on(c, d.base_r, 144.0), [x - 32.0, pitch_line - 28.0], "Base circle", Align::Left));
-            picture.extend(leader(on(c, d.pitch_r, 144.0), [x - 46.0, pitch_line - 38.0], "Pitch circle", Align::Left));
+            picture.extend(leader(on(c, d.base_r, 150.0), [x - 32.0, pitch_line - 28.0], "Base circle", Align::Left));
+            picture.extend(leader(on(c, d.pitch_r, 150.0), [x - 46.0, pitch_line - 38.0], "Pitch circle", Align::Left));
         }
     }
     picture.push(label("The arrows: tip height above the pitch circle", [0.0, pitch_line - 46.0], Align::Centre));
@@ -446,6 +450,6 @@ pub fn tooth_chamfer() -> Page {
             "and where meshing gears would catch on a sharp edge. Spur gears only.".into(),
             format!("The chamfer stays below {} module and below half the face width.", num(CHAMFER_PER_MODULE)),
         ],
-        see_also: vec![],
+        see_also: vec!["face_width"],
     }
 }
