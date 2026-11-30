@@ -33,7 +33,7 @@ pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> 
     if !host.is_preview()? {
         return Ok(json!({"topic": topic.id, "shown": false, "message": NOT_KEPT}));
     }
-    let page = (topic.page)();
+    let page = (topic.page)().map_err(|reason| refuse(format!("the {} page cannot be drawn: {reason}", topic.title)))?;
     let see_also: Vec<&str> =
         page.see_also.iter().map(|id| topics::find(id).map_or(*id, |t| t.title)).collect();
     let items = page::layout(topic.title, &page, &see_also);

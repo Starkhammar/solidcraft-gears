@@ -35,26 +35,28 @@ pub struct Topic {
     pub id: &'static str,
     pub title: &'static str,
     pub group: Group,
-    pub page: fn() -> Page,
+    /// The page; an error is a reason it cannot be drawn (a centre page whose builder calls it
+    /// cannot read), which the entry gives as its refusal.
+    pub page: fn() -> Result<Page, String>,
 }
 
 /// Every topic, in the dropdown's order: by group, then as the design lists them.
 pub const TOPICS: &[Topic] = &[
-    Topic { id: "start_here", title: "Start here", group: Group::Start, page: start::start_here },
-    Topic { id: "module", title: "Module", group: Group::Teeth, page: teeth::module },
-    Topic { id: "teeth", title: "Teeth", group: Group::Teeth, page: teeth::teeth },
-    Topic { id: "pressure_angle", title: "Pressure angle", group: Group::Teeth, page: teeth::pressure_angle },
-    Topic { id: "addendum_dedendum", title: "Addendum and dedendum", group: Group::Teeth, page: teeth::addendum_dedendum },
-    Topic { id: "profile_shift", title: "Profile shift", group: Group::Teeth, page: teeth::profile_shift },
-    Topic { id: "backlash", title: "Backlash", group: Group::Teeth, page: teeth::backlash },
-    Topic { id: "root_fillet", title: "Root fillet", group: Group::Teeth, page: teeth::root_fillet },
-    Topic { id: "tooth_chamfer", title: "Tooth chamfer", group: Group::Teeth, page: teeth::tooth_chamfer },
-    Topic { id: "face_width", title: "Face width", group: Group::SizeAndShape, page: size::face_width },
-    Topic { id: "helix", title: "Helix angle and hand", group: Group::SizeAndShape, page: size::helix },
-    Topic { id: "groove_width", title: "Groove width", group: Group::SizeAndShape, page: size::groove_width },
-    Topic { id: "ring_rim", title: "Ring rim", group: Group::SizeAndShape, page: size::ring_rim },
-    Topic { id: "rack_size", title: "Rack height and length", group: Group::SizeAndShape, page: size::rack_size },
-    Topic { id: "position", title: "Position and axis", group: Group::SizeAndShape, page: size::position },
+    Topic { id: "start_here", title: "Start here", group: Group::Start, page: || Ok(start::start_here()) },
+    Topic { id: "module", title: "Module", group: Group::Teeth, page: || Ok(teeth::module()) },
+    Topic { id: "teeth", title: "Teeth", group: Group::Teeth, page: || Ok(teeth::teeth()) },
+    Topic { id: "pressure_angle", title: "Pressure angle", group: Group::Teeth, page: || Ok(teeth::pressure_angle()) },
+    Topic { id: "addendum_dedendum", title: "Addendum and dedendum", group: Group::Teeth, page: || Ok(teeth::addendum_dedendum()) },
+    Topic { id: "profile_shift", title: "Profile shift", group: Group::Teeth, page: || Ok(teeth::profile_shift()) },
+    Topic { id: "backlash", title: "Backlash", group: Group::Teeth, page: || Ok(teeth::backlash()) },
+    Topic { id: "root_fillet", title: "Root fillet", group: Group::Teeth, page: || Ok(teeth::root_fillet()) },
+    Topic { id: "tooth_chamfer", title: "Tooth chamfer", group: Group::Teeth, page: || Ok(teeth::tooth_chamfer()) },
+    Topic { id: "face_width", title: "Face width", group: Group::SizeAndShape, page: || Ok(size::face_width()) },
+    Topic { id: "helix", title: "Helix angle and hand", group: Group::SizeAndShape, page: || Ok(size::helix()) },
+    Topic { id: "groove_width", title: "Groove width", group: Group::SizeAndShape, page: || Ok(size::groove_width()) },
+    Topic { id: "ring_rim", title: "Ring rim", group: Group::SizeAndShape, page: || Ok(size::ring_rim()) },
+    Topic { id: "rack_size", title: "Rack height and length", group: Group::SizeAndShape, page: || Ok(size::rack_size()) },
+    Topic { id: "position", title: "Position and axis", group: Group::SizeAndShape, page: || Ok(size::position()) },
     Topic { id: "bore", title: "Bore", group: Group::Centre, page: centre::bore },
     Topic { id: "keyway", title: "Keyway", group: Group::Centre, page: centre::keyway },
     Topic { id: "hub", title: "Hub, set screw and nut trap", group: Group::Centre, page: centre::hub },
@@ -94,7 +96,7 @@ mod tests {
     }
 
     fn laid_out(topic: &Topic) -> (Page, Vec<Item>) {
-        let page = (topic.page)();
+        let page = (topic.page)().unwrap();
         let titles: Vec<&str> = page.see_also.iter().map(|id| find(id).unwrap().title).collect();
         let items = layout(topic.title, &page, &titles);
         (page, items)
@@ -213,7 +215,7 @@ mod tests {
             ("body", format!("{} mm across", num(MIN_HOLE_DIAMETER))),
         ];
         for (id, words) in quoted {
-            let text = (find(id).unwrap().page)().explanation.join(" ");
+            let text = (find(id).unwrap().page)().unwrap().explanation.join(" ");
             assert!(text.contains(&words), "{id}: {text:?} does not say {words:?}");
         }
     }
@@ -302,7 +304,7 @@ mod tests {
     }
 
     fn page_of(id: &str) -> Page {
-        (find(id).unwrap().page)()
+        (find(id).unwrap().page)().unwrap()
     }
 
     fn lines(page: &Page) -> Vec<&Vec<super::super::page::P>> {

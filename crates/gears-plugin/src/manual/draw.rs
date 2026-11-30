@@ -10,7 +10,7 @@ use gear_math::rack::rack_points;
 use gear_math::spec::{GearSpec, GearType};
 use serde_json::json;
 
-use super::page::{Align, Item, LABEL_HEIGHT, P};
+use super::page::{Align, Item, Rect, LABEL_HEIGHT, P};
 
 /// The most points of one drawn outline (one `sketch.line` call each).
 pub const MAX_OUTLINE_POINTS: usize = 1500;
@@ -354,6 +354,44 @@ pub fn hatch(outline: &[P], spacing: f64) -> Vec<Item> {
     items
 }
 
+/// Two-point lines with the stretches inside any of `rects` taken out (hatching kept off labels).
+pub fn cleared(lines: Vec<Item>, rects: &[Rect]) -> Vec<Item> {
+    let mut out = lines;
+    for r in rects {
+        out = out
+            .into_iter()
+            .flat_map(|item| {
+                let Item::Line { points, construction } = &item else { return vec![item] };
+                let [a, b] = points.as_slice() else { return vec![item] };
+                // where the line a + t (b - a) is inside r (Liang-Barsky)
+                let (mut t0, mut t1) = (0.0f64, 1.0f64);
+                for i in 0..2 {
+                    let d = b[i] - a[i];
+                    if d.abs() < 1e-12 {
+                        if a[i] < r.min[i] || a[i] > r.max[i] {
+                            return vec![item.clone()];
+                        }
+                    } else {
+                        let (u, v) = ((r.min[i] - a[i]) / d, (r.max[i] - a[i]) / d);
+                        t0 = t0.max(u.min(v));
+                        t1 = t1.min(u.max(v));
+                    }
+                }
+                if t0 >= t1 {
+                    return vec![item.clone()];
+                }
+                let at = |t: f64| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                [(0.0, t0), (t1, 1.0)]
+                    .into_iter()
+                    .filter(|(u, v)| v - u > 1e-9)
+                    .map(|(u, v)| Item::Line { points: vec![at(u), at(v)], construction: *construction })
+                    .collect()
+            })
+            .collect();
+    }
+    out
+}
+
 /// A leader line from the named spot to the label.
 pub fn leader(spot: P, at: P, text: &str, align: Align) -> Vec<Item> {
     let shift = match align {
@@ -490,6 +528,16 @@ mod tests {
             let mid = [(points[0][0] + points[1][0]) / 2.0, (points[0][1] + points[1][1]) / 2.0];
             assert!(points.iter().all(inside) && inside(&mid), "{points:?}");
         }
+    }
+
+    #[test]
+    fn cleared_takes_the_stretch_inside_out() {
+        let r = Rect { min: [2.0, -1.0], max: [4.0, 1.0] };
+        let line = |a: P, b: P| Item::Line { points: vec![a, b], construction: false };
+        assert_eq!(cleared(vec![line([0.0, 0.0], [10.0, 0.0])], &[r]), vec![line([0.0, 0.0], [2.0, 0.0]), line([4.0, 0.0], [10.0, 0.0])]);
+        // a line that misses the rectangle, and one wholly inside it
+        assert_eq!(cleared(vec![line([0.0, 5.0], [10.0, 5.0])], &[r]), vec![line([0.0, 5.0], [10.0, 5.0])]);
+        assert!(cleared(vec![line([2.5, 0.0], [3.5, 0.0])], &[r]).is_empty());
     }
 
     fn of_type(gear_type: GearType) -> GearSpec {
