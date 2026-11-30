@@ -102,7 +102,8 @@ fn overlap(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// ([`rack_holds_pinion_both_ways`]). Nothing is moved or re-linked: what an edit may change
 /// leaves the pair's phase as it was (teeth are built up from the lower face, a rack's spaces
 /// from its start). A face width change must leave at least 1 mm of axial overlap
-/// with a parallel mate (a ring or rack too) and the contact with a crossed mate at least 1 mm inside the teeth. A gear
+/// with a parallel mate (a ring or rack too), and a helical pair's contact ratio, its overlap
+/// ratio counted over only the length the two share, at least 1; and the contact with a crossed mate at least 1 mm inside the teeth. A gear
 /// may not grow into another gear on its shaft (the gears naming its axis joint, whatever the
 /// links say; neighbours are not moved); a changed gap to the next gear up is warned. Any other
 /// gear whose bounds the edited gear's now overlap ([`shapes_overlap`]), and did not before, is warned
@@ -205,9 +206,20 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
             };
             SpecError { field, reason }
         };
+        // The axial length the two share as they now stand (the edit keeps this gear's lower
+        // face). Mate puts the narrower face mid-plane to mid-plane inside the wider, so as
+        // mated they share the narrower face; a width edit can leave them less.
+        let s = towards(m);
+        let shared = overlap((0.0, new.face_width), (s, s + mate.spec.face_width));
         // A face narrowed until a helical pair's overlap no longer makes up the contact ratio:
-        // the teeth and shift that could raise it are locked while the gears mesh.
-        let narrowed = |total: f64| -> Result<(), SpecError> {
+        // the teeth and shift that could raise it are locked while the gears mesh. The pair's
+        // overlap ratio is that of its narrower face (row); only the shared length of it
+        // counts. A herringbone or double helical pair's widths are locked while they mesh, so
+        // its factor stays 1 as mated.
+        let narrower = new.face_width.min(mate.spec.face_width);
+        let in_contact = (shared / narrower).clamp(0.0, 1.0);
+        let narrowed = |contact_ratio: f64, overlap_ratio: f64| -> Result<(), SpecError> {
+            let total = contact_ratio + overlap_ratio * in_contact;
             if width_changed && (total < 1.0 || total.is_nan()) {
                 let reason = format!(
                     "with this change gear {id} and gear {other} would mesh with a contact ratio of {total:.2}, under 1: \
@@ -220,19 +232,23 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
         let pair = |field: &'static str, checked: Result<(), PairRefusal>| checked.map_err(|r| judged(field, r.too_long, r.error));
         match link.kind.as_str() {
             kinds::GEAR | kinds::INTERNAL | kinds::RACK => {
+                if width_changed && shared < 1.0 {
+                    let reason = format!("gear {id} would overlap gear {other} by only {shared:.2} mm along the axis (at least 1 mm)");
+                    return refuse("face_width", reason);
+                }
                 match (link.kind.as_str(), rechecked) {
                     (_, None) => {}
                     (kinds::GEAR, Some(field)) => {
                         // As the mate checked it: the picked gear (the link's `a`) first.
                         let (picked, partner) = if link.a == id { (new, &mate.spec) } else { (&mate.spec, new) };
                         let g = parallel_geometry(picked, partner);
-                        narrowed(g.contact_ratio + g.overlap_ratio)?;
+                        narrowed(g.contact_ratio, g.overlap_ratio)?;
                         pair(field, check_external_within(picked, partner, &run).map(|_| ()))?;
                     }
                     (kinds::INTERNAL, Some(field)) => {
                         let (pinion, ring) = if new.gear_type == GearType::Ring { (&mate.spec, new) } else { (new, &mate.spec) };
                         let g = internal_geometry(pinion, ring);
-                        narrowed(g.contact_ratio + g.overlap_ratio)?;
+                        narrowed(g.contact_ratio, g.overlap_ratio)?;
                         pair(field, check_internal_within(pinion, ring, &run).map(|_| ()))?;
                     }
                     (_, Some(field)) => {
@@ -251,19 +267,13 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
                             }
                         }
                         let g = rack_geometry(pinion, rack);
-                        narrowed(g.contact_ratio + g.overlap_ratio)?;
+                        narrowed(g.contact_ratio, g.overlap_ratio)?;
                         if let Err(r) = check_rack_within(pinion, rack, &run) {
                             return Err(judged(field, r.cause == RackCause::Cost, r.error));
                         }
                     }
                 }
                 spent.push((other.clone(), run.spent() - before));
-                let s = towards(m);
-                let shared = overlap((0.0, new.face_width), (s, s + mate.spec.face_width));
-                if width_changed && shared < 1.0 {
-                    let reason = format!("gear {id} would overlap gear {other} by only {shared:.2} mm along the axis (at least 1 mm)");
-                    return refuse("face_width", reason);
-                }
             }
             kinds::CROSSED if width_changed => {
                 // The foot of the common perpendicular on this gear's axis.
@@ -1255,6 +1265,52 @@ mod tests {
         );
         assert!(built_nothing(&host));
         edit(&mut host, "g1", with(&short, json!({"face_width": 6}))).unwrap();
+    }
+
+    /// The overlap ratio counts only the axial length the two gears share, not the narrower face
+    /// width: an edit keeps a gear's lower face, so narrowing the wider gear of a pair whose
+    /// narrower one stands mid-plane to mid-plane leaves less shared than the narrower face.
+    /// Helical m2 z20 at 20 degrees, helix 20, addendum 0.5, 10 wide, with a partner of its own
+    /// width 4 (z 3..7): rebuilt 4.5 wide (z 0..4.5) the two share 1.5 mm, more than the 1 mm
+    /// rule, and the overlap ratio is 1.5 sin 20 / (2 pi) = 0.082, not the 0.218 of 4 mm. The
+    /// same for a ring (z60) and a rack around and beside that pinion, and with the ring or rack
+    /// the one rebuilt (the pinion 4 wide, z 0..4; its mate 10 wide, z -3..7, rebuilt 4.5 wide,
+    /// z -3..1.5). Each pair as mated is accepted, and each rebuilt 7 wide (4 mm shared again) is too.
+    #[test]
+    fn a_narrowed_pair_s_overlap_ratio_counts_only_the_length_they_share() {
+        let pinion = json!({"type": "helical", "hand": "right", "module": 2, "teeth": 20, "helix_angle": 20, "addendum": 0.5,
+            "bore_type": "none"});
+        let own = json!({"own_face_width": true, "face_width": 4});
+        let cases = [
+            (json!({"teeth": 40}), Value::Null, "0.89"),
+            (json!({"type": "ring", "teeth": 60, "ring_rim": 5}), json!({"type": "ring", "form": "helical", "teeth": 60, "ring_rim": 5}), "0.94"),
+            (json!({"type": "rack", "teeth": 10, "rack_height": 12}), json!({"type": "rack", "form": "helical", "teeth": 10, "rack_height": 12}), "0.92"),
+        ];
+        for (mate, _, total) in &cases {
+            let mut host = pair(with(&pinion, json!({"face_width": 10})), with(mate, own.clone()));
+            let e = refused(edit(&mut host, "g1", with(&pinion, json!({"face_width": 4.5}))));
+            assert_eq!(e.field, "face_width", "{mate}: {}", e.reason);
+            assert_eq!(
+                e.reason,
+                format!(
+                    "with this change gear g1 and gear g2 would mesh with a contact ratio of {total}, under 1: the face is too narrow for the teeth \
+                     to overlap enough at this helix angle (the teeth and shift cannot change while they mesh), so keep it wider"
+                ),
+                "{mate}"
+            );
+            assert!(built_nothing(&host));
+            edit(&mut host, "g1", with(&pinion, json!({"face_width": 7}))).unwrap();
+        }
+        for (mate, params, total) in cases.iter().skip(1) {
+            let mut host = pair(with(&pinion, json!({"face_width": 4})), with(mate, json!({"own_face_width": true, "face_width": 10})));
+            let hand = host.document["gears"]["g2"]["spec"]["hand"].clone();
+            let params = with(params, json!({"helix_angle": 20, "hand": hand, "addendum": 0.5, "module": 2}));
+            let e = refused(edit(&mut host, "g2", with(&params, json!({"face_width": 4.5}))));
+            assert_eq!(e.field, "face_width", "{mate}: {}", e.reason);
+            assert!(e.reason.starts_with(&format!("with this change gear g2 and gear g1 would mesh with a contact ratio of {total}, under 1")), "{mate}: {}", e.reason);
+            assert!(built_nothing(&host));
+            edit(&mut host, "g2", with(&params, json!({"face_width": 7}))).unwrap();
+        }
     }
 
     /// A rack with a stored link to one pinion and a coupling Gears does not track to another
