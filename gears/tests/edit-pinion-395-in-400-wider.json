@@ -1,0 +1,44 @@
+{
+  "description": "ring-400-pa25-pinion-395.sc (g1: straight ring m1 z400 at 25 degrees, rim 5; g2: its 395-tooth spur pinion, root fillet, no bore, at 2.5 on +x, made by mate as in case mate-pinion-395-in-400-pa25). g2 rebuilt 12 wide: a face width change re-runs the ring check (check_internal, 46.7 million of its 52 million work units, the heaviest accepted ring pair pinned) and the 1 mm overlap rule (the ring z 0..10, the pinion z 0..12 from its stored lower face), then rebuilds the 395-tooth pinion in place. It must pass at the manifest's fuel with margin: measured (commands.md, The fuel of a run) it passes with 1.131e10 fuel and runs out at 1.122e10, a margin of 1.77 under the plugin's 2e10, as the mate of the pair (1.133e10): the rebuild adds almost nothing; just fuel-check runs it with two thirds of the fuel. The pinion's centre of mass is its axis at mid-face, (2.5, 0, 6).",
+  "entry": "create",
+  "params": {
+    "gear_id": "g2",
+    "type": "spur",
+    "module": 1,
+    "teeth": 395,
+    "pressure_angle": 25,
+    "face_width": 12,
+    "profile_shift_mode": "none",
+    "addendum": 1,
+    "dedendum": 1.25,
+    "bore_type": "none",
+    "hub": false,
+    "body_style": "solid",
+    "backlash": 0.1,
+    "bore_oversize": 0.2,
+    "tooth_chamfer": 0,
+    "root_fillet": true
+  },
+  "design": "ring-400-pa25-pinion-395.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "warnings": []
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [2.5, 0, 6]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}
