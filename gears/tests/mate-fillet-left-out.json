@@ -1,0 +1,41 @@
+{
+  "description": "spur-m03-z30-tight-base.sc (g1: spur m0.3 z30 at 30 degrees, addendum 1, dedendum 1.84, no shift, backlash 0, no fillet, no bore: the gear of case create-fillet-left-out, built without its fillet). Its 30-tooth partner copies those tooth values (Auto shift at 30 teeth: 0, the same tooth) and asks for a root fillet: the fillet that fits its tooth space has a chord of 4.1e-5 mm, too short to draw, so it is left out and the mate reply warns fillet_left_out, as create does (with thin_tip and small_module). The partner stands at 2 x 4.5 = 9 on +x. Volume: each gear 10 x 63.047829 mm2, the outline without a fillet (gear-math outline_area), so 1260.95658 mm3 in all (each measures 630.521, 6.8e-5 relative more: the flank splines are fitted to 0.001 mm), inside the case's relative tolerance of 1e-4.",
+  "entry": "mate",
+  "params": {
+    "gear_id": "g1",
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "same",
+    "teeth": 30,
+    "bore_type": "none",
+    "root_fillet": true
+  },
+  "design": "spur-m03-z30-tight-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "centre_distance": 9,
+        "warnings": [
+          {
+            "code": "fillet_left_out",
+            "message": "the root fillet does not fit at this dedendum and was left out: use a smaller dedendum to have one"
+          },
+          {
+            "code": "thin_tip"
+          },
+          {
+            "code": "small_module"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 1260.95658
+      }
+    },
+    "tolerance": 0.0001
+  }
+}

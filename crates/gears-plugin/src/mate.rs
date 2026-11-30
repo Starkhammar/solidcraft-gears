@@ -818,6 +818,29 @@ mod tests {
         assert_eq!(reply["warnings"], json!([]));
     }
 
+    /// A partner whose root fillet does not fit its tooth space is built without it and the mate
+    /// reply warns `fillet_left_out`, as `create` does: spur m0.3 z30 at 30 degrees, addendum 1,
+    /// dedendum 1.84, backlash 0 (the gear of case `create-fillet-left-out`), picked without a
+    /// fillet; its 30-tooth partner (Auto shift 0 at 30 teeth: the same tooth) asks for one.
+    #[test]
+    fn a_partner_whose_fillet_does_not_fit_is_warned() {
+        let tight = json!({"module": 0.3, "teeth": 30, "pressure_angle": 30, "addendum": 1, "dedendum": 1.84,
+            "profile_shift_mode": "none", "backlash": 0, "bore_type": "none"});
+        let mut picked = tight.clone();
+        picked["root_fillet"] = json!(false);
+        let mut host = with_g1(picked);
+        let reply = execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 30, "root_fillet": true})).unwrap();
+        let codes: Vec<&str> = reply["warnings"].as_array().unwrap().iter().map(|w| w["code"].as_str().unwrap()).collect();
+        assert!(codes.contains(&"fillet_left_out"), "{reply}");
+        assert_eq!(reply["partner"]["root_fillet"], true);
+        // its outline is the one without a fillet: 6 segments a tooth, no fillet splines
+        let fitted = find(&host, "sketch.spline.fit_tolerance").len();
+        let mut plain = with_g1(tight);
+        execute(&mut plain, "create", &json!({"module": 0.3, "teeth": 30, "pressure_angle": 30, "addendum": 1, "dedendum": 1.84,
+            "profile_shift_mode": "none", "backlash": 0, "bore_type": "none", "root_fillet": false, "pos_x": 50})).unwrap();
+        assert_eq!(fitted, find(&plain, "sketch.spline.fit_tolerance").len());
+    }
+
     #[test]
     fn meshes_reads_the_picked_rotation() {
         let mut host = with_g1(json!({}));
