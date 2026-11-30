@@ -113,12 +113,11 @@ pub(super) fn drawn_gears() -> Vec<(&'static str, GearSpec)> {
     all
 }
 
-/// Whole gears drawn `scale` times their size side by side, each with its pitch circle, its pitch
-/// diameter dimensioned through the centre (the value just above the line, inside the circle: a
-/// leader out to it would cross the gear's outline) and its name above; one caption says what the
-/// arrows measure and what is orange.
+/// Whole gears drawn `scale` times their size side by side, each with its pitch circle and its
+/// pitch diameter, dimensioned below the gears (extension lines down from the circle's ends, the
+/// value under the dimension line), and its name above.
 fn whole_gears(gears: [(GearSpec, String); 3], scale: f64) -> Vec<Item> {
-    const Y: f64 = 15.0;
+    const Y: f64 = 17.0;
     let top = gears.iter().map(|(s, _)| cyl_dims(s).tip_r * scale).fold(0.0, f64::max);
     let mut picture = Vec::new();
     for ((spec, name), x) in gears.iter().zip(THREE) {
@@ -126,10 +125,13 @@ fn whole_gears(gears: [(GearSpec, String); 3], scale: f64) -> Vec<Item> {
         let (c, pitch) = ([x, Y], d.pitch_r * scale);
         picture.push(gear(spec, c, scale, 0.0));
         picture.push(circle(c, pitch, true));
-        picture.extend(radial_dimension(c, -pitch, pitch, 0.0, &format!("{} mm", num(2.0 * d.pitch_r))));
+        let value = format!("pitch diameter {} mm", num(2.0 * d.pitch_r));
+        // the value clear of the extension lines' ends, which it is wider than
+        let size = dimension([x + pitch, Y], [x - pitch, Y], top + 4.0, &value);
+        picture.extend(relabelled(size, [x, Y - top - 7.5], Align::Centre));
         picture.push(label(name, [x, Y + top + 3.0 + LABEL_HEIGHT], Align::Centre));
     }
-    picture.push(label("The arrows: each gear's pitch diameter. Orange: its pitch circle", [0.0, Y - top - 5.0], Align::Centre));
+    picture.push(label("Orange: each gear's pitch circle", [0.0, Y - top - 15.0], Align::Centre));
     picture
 }
 

@@ -9,7 +9,7 @@ use gear_math::spec::{GearSpec, Hand, MAX_TIP_DIAMETER, MAX_TWIST_TURNS};
 use serde_json::json;
 
 use crate::manual::draw::{angle_dimension, arrowhead, dialog, dialog_default, dimension, gap_dimension, gear, label, leader};
-use crate::manual::draw::{moved, narrow_dimension};
+use crate::manual::draw::{arc, moved, teeth_row};
 use crate::manual::draw::{radial_dimension, rack, ring, side_view, ARROW_LENGTH};
 use crate::manual::page::{item_extent, num, Align, Item, Page, P, LABEL_HEIGHT};
 
@@ -199,10 +199,13 @@ pub fn groove_width() -> Page {
 }
 
 /// Ring rim: ring gears m2 z40 seen along their axis, with a rim of one module (2 mm, the least)
-/// and of 8 mm, each dimensioned from the roots outwards through a tooth space at 0°.
+/// and of 8 mm. The thick rim is dimensioned from the roots outwards through a tooth space at 0°;
+/// the thin one, too narrow to read at this size, in an inset between the rings: three of its
+/// tooth spaces at the top, 3.5 times larger, the rim dimensioned through the middle one.
 pub fn ring_rim() -> Page {
     const SCALE: f64 = 1.0;
     const Y: f64 = 16.0;
+    const INSET: f64 = 3.5;
     let mut picture = Vec::new();
     for ((spec, name), x) in ring_rim_gears().into_iter().zip(["The least: one module", "A thicker, stiffer rim"]).zip([-85.0, 85.0]) {
         let d = cyl_dims(&spec);
@@ -211,9 +214,18 @@ pub fn ring_rim() -> Page {
         picture.extend(ring(&spec, c, SCALE, 0.0));
         let text = format!("rim {} mm", num(spec.ring_rim));
         if outside - root < 2.5 * ARROW_LENGTH {
-            // arrows from outside: in from the hole along the tooth space, and in from beyond the
-            // rim, whose tail carries the value
-            picture.extend(narrow_dimension([x + root, Y], [x + outside, Y], 6.5, &text));
+            // the inset: the ring's top (space 0 is on +y), its centre far below
+            let top = [-3.0, 52.0];
+            let ci = [top[0], top[1] - outside * INSET];
+            let row = teeth_row(&spec, ci, INSET, 0.0, -1, 1);
+            let Item::Line { points, .. } = &row else { unreachable!("a row is a line") };
+            let angle = |p: &P| (p[1] - ci[1]).atan2(p[0] - ci[0]).to_degrees();
+            let (from, to) = (angle(&points[points.len() - 1]), angle(&points[0]));
+            picture.push(row);
+            picture.push(arc(ci, outside * INSET, from.min(to), from.max(to), false));
+            let rim = radial_dimension(ci, root * INSET, outside * INSET, 90.0, &text);
+            picture.extend(relabelled(rim, [top[0], top[1] + 2.0 + LABEL_HEIGHT], Align::Centre));
+            picture.push(label("Left rim, 3.5 times", [top[0], ci[1] + d.tip_r * INSET - 10.0], Align::Centre));
         } else {
             let rim = radial_dimension(c, root, outside, 0.0, &text);
             picture.extend(relabelled(rim, [x + outside + 1.5, Y + LABEL_HEIGHT / 2.0], Align::Left));
@@ -318,6 +330,9 @@ pub fn position() -> Page {
         picture.push(label(name, [x, ground - 8.0], Align::Centre));
     }
     picture.push(label("Seen from the front, X right and Z up", [98.0, o[1] - 8.0], Align::Centre));
+    // both halves with their captions centred on the page, then the caption that names the orange
+    let (lo, hi) = picture.iter().map(item_extent).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), r| (lo.min(r.min[0]), hi.max(r.max[0])));
+    let mut picture: Vec<Item> = picture.into_iter().map(|i| moved(i, [-(lo + hi) / 2.0, 0.0])).collect();
     picture.push(label("Orange: the X and Y axes, and each gear's centre and axis", [0.0, o[1] - 17.0], Align::Centre));
     Page {
         picture,
