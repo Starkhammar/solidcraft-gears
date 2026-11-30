@@ -219,7 +219,7 @@ fn every_field_names_its_topic() {
             assert!(!body.is_empty() && !body.contains(". "), "{name} {key}: {sentence:?} is not one sentence");
             assert!(description.chars().count() <= 160, "{name} {key}: {} characters", description.chars().count());
             let lower = description.to_lowercase();
-            for american in ["center", "color"] {
+            for american in ["center", "color", "counter-clockwise", "counterclockwise"] {
                 assert!(!lower.contains(american), "{name} {key}: {description:?} says {american}");
             }
             for option in field["oneOf"].as_array().into_iter().flatten() {
@@ -255,6 +255,132 @@ fn quoted_numbers_are_the_fields_own() {
             }
         }
     }
+}
+
+/// Every field and option of Create, Mate and Edit with the manual page its description names
+/// (`key=const` for an option): pinned, so that pointing a field at another page is a deliberate
+/// change here too. A field points at a page that explains it.
+const FIELD_TOPICS: &[(&str, &str, &str)] = &[
+    ("create", "type", "Start here"),
+    ("create", "type=spur", "Spur gear"),
+    ("create", "type=helical", "Helical gear"),
+    ("create", "type=herringbone", "Herringbone gear"),
+    ("create", "type=double_helical", "Double helical gear"),
+    ("create", "type=ring", "Ring gear"),
+    ("create", "type=rack", "Rack"),
+    ("create", "form", "Ring gear"),
+    ("create", "module", "Module"),
+    ("create", "teeth", "Teeth"),
+    ("create", "pressure_angle", "Pressure angle"),
+    ("create", "profile_shift_mode", "Profile shift"),
+    ("create", "profile_shift", "Profile shift"),
+    ("create", "addendum", "Addendum and dedendum"),
+    ("create", "dedendum", "Addendum and dedendum"),
+    ("create", "face_width", "Face width"),
+    ("create", "helix_angle", "Helix angle and hand"),
+    ("create", "hand", "Helix angle and hand"),
+    ("create", "groove_width", "Groove width"),
+    ("create", "ring_rim", "Ring rim"),
+    ("create", "rack_height", "Rack height and length"),
+    ("create", "bore_type", "Bore"),
+    ("create", "bore_diameter", "Bore"),
+    ("create", "d_flat_depth", "Bore"),
+    ("create", "keyway", "Keyway"),
+    ("create", "keyway_width", "Keyway"),
+    ("create", "keyway_depth", "Keyway"),
+    ("create", "hub", "Hub, set screw and nut trap"),
+    ("create", "hub_diameter", "Hub, set screw and nut trap"),
+    ("create", "hub_height", "Hub, set screw and nut trap"),
+    ("create", "set_screw", "Hub, set screw and nut trap"),
+    ("create", "nut_trap", "Hub, set screw and nut trap"),
+    ("create", "body_style", "Body: solid, spokes, holes"),
+    ("create", "body_count", "Body: solid, spokes, holes"),
+    ("create", "rim_thickness", "Body: solid, spokes, holes"),
+    ("create", "web_thickness", "Body: solid, spokes, holes"),
+    ("create", "backlash", "Backlash"),
+    ("create", "bore_oversize", "Bore"),
+    ("create", "tooth_chamfer", "Tooth chamfer"),
+    ("create", "root_fillet", "Root fillet"),
+    ("create", "pos_x", "Position and axis"),
+    ("create", "pos_y", "Position and axis"),
+    ("create", "pos_z", "Position and axis"),
+    ("create", "axis", "Position and axis"),
+    ("edit", "gear", "Editing linked gears"),
+    ("mate", "gear", "Meshing side by side"),
+    ("mate", "relation", "Meshing side by side"),
+    ("mate", "relation=meshes", "Meshing side by side"),
+    ("mate", "relation=crossed", "Crossed helical gears"),
+    ("mate", "relation=same_shaft", "Same shaft"),
+    ("mate", "type", "Start here"),
+    ("mate", "type=spur", "Spur gear"),
+    ("mate", "type=helical", "Helical gear"),
+    ("mate", "type=herringbone", "Herringbone gear"),
+    ("mate", "type=double_helical", "Double helical gear"),
+    ("mate", "type=ring", "Ring gear"),
+    ("mate", "type=rack", "Rack"),
+    ("mate", "size_by", "Meshing side by side"),
+    ("mate", "module", "Module"),
+    ("mate", "teeth", "Teeth"),
+    ("mate", "ratio", "Meshing side by side"),
+    ("mate", "pressure_angle", "Pressure angle"),
+    ("mate", "profile_shift_mode", "Profile shift"),
+    ("mate", "profile_shift", "Profile shift"),
+    ("mate", "addendum", "Addendum and dedendum"),
+    ("mate", "dedendum", "Addendum and dedendum"),
+    ("mate", "backlash", "Backlash"),
+    ("mate", "own_face_width", "Face width"),
+    ("mate", "face_width", "Face width"),
+    ("mate", "helix_angle", "Helix angle and hand"),
+    ("mate", "hand", "Helix angle and hand"),
+    ("mate", "groove_width", "Groove width"),
+    ("mate", "ring_rim", "Pinion in a ring gear"),
+    ("mate", "rack_height", "Rack height and length"),
+    ("mate", "angle", "Meshing side by side"),
+    ("mate", "side", "Same shaft"),
+    ("mate", "gap", "Same shaft"),
+    ("mate", "rack_offset", "Pinion on a rack"),
+    ("mate", "bore_type", "Bore"),
+    ("mate", "bore_diameter", "Bore"),
+    ("mate", "d_flat_depth", "Bore"),
+    ("mate", "keyway", "Keyway"),
+    ("mate", "keyway_width", "Keyway"),
+    ("mate", "keyway_depth", "Keyway"),
+    ("mate", "hub", "Hub, set screw and nut trap"),
+    ("mate", "hub_diameter", "Hub, set screw and nut trap"),
+    ("mate", "hub_height", "Hub, set screw and nut trap"),
+    ("mate", "set_screw", "Hub, set screw and nut trap"),
+    ("mate", "nut_trap", "Hub, set screw and nut trap"),
+    ("mate", "body_style", "Body: solid, spokes, holes"),
+    ("mate", "body_count", "Body: solid, spokes, holes"),
+    ("mate", "rim_thickness", "Body: solid, spokes, holes"),
+    ("mate", "web_thickness", "Body: solid, spokes, holes"),
+    ("mate", "bore_oversize", "Bore"),
+    ("mate", "tooth_chamfer", "Tooth chamfer"),
+    ("mate", "root_fillet", "Root fillet"),
+];
+
+#[test]
+fn each_field_names_its_pinned_topic() {
+    let manifest = manifest();
+    let mut named = Vec::new();
+    for name in DIALOGS {
+        for (key, field) in props(&manifest, name) {
+            if let Some((_, title)) = field["description"].as_str().and_then(|d| d.split_once(" Manual: ")) {
+                named.push((name.to_string(), key.clone(), title.to_string()));
+            }
+            for option in field["oneOf"].as_array().into_iter().flatten() {
+                if let Some(d) = option["description"].as_str() {
+                    let constant = option["const"].as_str().unwrap_or_default();
+                    named.push((name.to_string(), format!("{key}={constant}"), option_topic(d).to_string()));
+                }
+            }
+        }
+    }
+    let mut pinned: Vec<(String, String, String)> =
+        FIELD_TOPICS.iter().map(|(n, k, t)| (n.to_string(), k.to_string(), t.to_string())).collect();
+    named.sort();
+    pinned.sort();
+    assert_eq!(named, pinned);
 }
 
 /// The manual has no page that no field or option of Create, Mate or Edit points to.

@@ -16,7 +16,7 @@ use gear_math::spec::{GearSpec, SpecError};
 use serde_json::{json, Value};
 
 use crate::manual::draw::{angle_dimension, arrowhead, centred, dimension, gear, hidden_behind, label, narrow_dimension, rack};
-use crate::manual::draw::{read_gear, relabelled, ring, side_view, side_view_at, turn_arrow, turned_about};
+use crate::manual::draw::{radial_dimension, read_gear, relabelled, ring, side_view, side_view_at, turn_arrow, turned_about};
 use crate::manual::page::{item_extent, num, Align, Item, Page, Rect, P, LABEL_HEIGHT, PICTURE};
 use crate::mate_params::{parse_mate, MateParams};
 
@@ -231,7 +231,7 @@ pub fn meshing() -> Result<Page, String> {
         explanation: vec![
             "For parallel shafts, Mate builds a partner linked to turn the opposite way.".into(),
             "Size it by teeth or by ratio (its teeth per tooth of the picked gear). Angle turns it".into(),
-            "counter-clockwise from the picked gear's x direction. It copies module, pressure angle,".into(),
+            "anticlockwise from the picked gear's x direction. It copies module, pressure angle,".into(),
             "addendum, dedendum and backlash: meshing gears share them.".into(),
         ],
         see_also: vec!["teeth", "same_shaft"],
@@ -356,7 +356,12 @@ pub fn pinion_in_ring() -> Result<Page, String> {
     let distance = dimension(pc, [0.0, 0.0], -out, &format!("centre distance {} mm", num(pair.centre_distance)));
     picture.extend(relabelled(distance, below, Align::Centre));
     picture.push(label("pinion", [pc[0], pc[1] + 7.0], Align::Centre));
-    picture.push(label("ring", [0.0, cyl_dims(ring_spec).tip_r - 6.0], Align::Centre));
+    // the ring's rim (Mate's Rim thickness): from its root circle out, lower right, its label
+    // beyond the outer end
+    let rim_at = -40.0f64;
+    let rim = radial_dimension([0.0, 0.0], cyl_dims(ring_spec).root_r, outside, rim_at, &format!("rim {} mm", num(ring_spec.ring_rim)));
+    let end = [outside * rim_at.to_radians().cos() + 1.5, outside * rim_at.to_radians().sin() - LABEL_HEIGHT / 2.0];
+    picture.extend(relabelled(rim, [end[0], end[1] + LABEL_HEIGHT / 2.0], Align::Left));
     picture.extend(turn_arrow(pc, 10.0, 200.0, 245.0));
     picture.extend(turn_arrow([0.0, 0.0], 38.0, -25.0, 25.0));
     picture.extend(caption_block(

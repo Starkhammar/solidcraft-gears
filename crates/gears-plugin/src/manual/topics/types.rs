@@ -266,8 +266,9 @@ pub fn ring_gear() -> Result<Page, String> {
         picture: centred(picture, PICTURE),
         explanation: vec![
             "Teeth on the inside of a rim; a pinion inside turns the same way as the ring. Choose it".into(),
-            "for a compact reduction, or for a planetary set: planet gears that circle a central sun".into(),
-            format!("gear inside the ring. A ring gear has {} to {} teeth, and no bore, hub or spokes.", RING_TEETH_MIN, RING_TEETH_MAX),
+            "for a compact reduction, or for a planetary set: planets that circle a sun gear inside the".into(),
+            format!("ring. A ring gear has {} to {} teeth, and no bore, hub or spokes. Tooth form: straight,", RING_TEETH_MIN, RING_TEETH_MAX),
+            "helical or herringbone (a rack's: straight or helical).".into(),
         ],
         see_also: vec!["ring_rim", "pinion_in_ring"],
     })

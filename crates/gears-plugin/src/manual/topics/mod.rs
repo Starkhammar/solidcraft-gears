@@ -151,6 +151,10 @@ mod tests {
             for item in &items {
                 if let Item::Text { text, .. } = item {
                     total += text.chars().filter(|c| *c != '\n').count();
+                    // British spelling, as the dialogs' descriptions (manifest.rs)
+                    for american in ["center", "color", "counter-clockwise", "counterclockwise"] {
+                        assert!(!text.to_lowercase().contains(american), "{}: {text:?} says {american}", topic.id);
+                    }
                     for c in text.chars() {
                         assert!(c == '\n' || c == ' ' || c.is_ascii_graphic() || DRAWABLE_SYMBOLS.contains(c), "{}: {c:?}", topic.id);
                     }
