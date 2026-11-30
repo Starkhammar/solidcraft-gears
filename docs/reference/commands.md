@@ -1852,8 +1852,10 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
 Verified 2026-11-30 with `solidcraft-cli` 0.52.0, headless only, by scratch scripts outside the
 repository (the worm built as the plugin will build it, the strong wheel from sections computed
 by a prototype of `gear-math`'s wheel sections) and throwaway probe plugins. Wall times are
-indicative: another job was running on the machine, and the strong wheels took about 1.7 times
-what the same build took on a quiet machine (z40, 3 planes: 20 s quiet, 35 s loaded).
+indicative: another job was running on the machine. Two z40 wheels of 3 planes for comparison: at
+20° and share 0.5 on a worm of pitch diameter 18, 20 s on a quiet machine; at the turntable's 25°
+and share 0.45 on the same worm, 33.5 s, and with the turntable's worm (pitch diameter 20) 34.7 s
+here (table below). The loaded machine's share of the difference was not measured.
 
 Conventions of these builds (those the plugin follows): the worm is built in its own component
 (`component.create {parent: root, activate: true}`) at its built frame, axis Z from z 0 to the
@@ -1902,7 +1904,7 @@ overlap (the smallest distance is given).
   (1, 0, 0)`, `y_dir (0, 0, −1)` it turns towards +y (0 .. 360/z, as the sector needs); with
   `y_dir (0, 0, 1)` towards −y; `axis: {origin, dir: [0, 0, −1]}` does not change that. The
   wheel is the torus route's body exactly (z40 62051.8479 mm³, z80 245091.0796 mm³), and it
-  builds a z80 wheel (module 2, pitch diameter 18, 20°, share 0.5, width 11: 222933.3564 mm³,
+  builds a z80 wheel (module 2, worm pitch diameter 18, 20°, share 0.5, width 11: 222933.3564 mm³,
   1522 faces, 48.7 s) whose torus cut SMLib refused. A core of one cylinder joined inside
   shorter sectors was slower (50.7 s against 34.7 s).
 - **Strong wheel times**, sector route, turntable settings, wheel alone (host time without
@@ -1927,7 +1929,7 @@ overlap (the smallest distance is given).
 - **Wheels under 30 teeth**: z24 (25°, 0.45; 15.8 s), z17 (20°; 16.8 s) and z12 (25°; 8.5 s)
   build and are clear; the conjugate surface has no undercut on the active flank for any of them
   (z16 at 20° and z11 at 25° have one at the mid-plane).
-- **A wheel 15 mm wide with 5 planes** (module 2, pitch diameter 18, 20°, share 0.5, backlash
+- **A wheel 15 mm wide with 5 planes** (module 2, worm pitch diameter 18, 20°, share 0.5, backlash
   0.1; 0.68 times the worm's tip diameter): valid, about 68 s, clear (0.034 mm at the closest);
   the gap between thread and wheel measured on 0.2 mm slabs of the thread at heights −7, −6.75,
   −3.75, 0, 3.75, 6.75 and 7 mm from the mid-plane is 0.039, 0.037, 0.045, 0.046, 0.045, 0.037

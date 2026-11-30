@@ -51,7 +51,7 @@ pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
                 "plain_wheel_play",
                 format!(
                     "the plain wheel has standard teeth, so this worm's thread (share {}) leaves {play:.2} mm more play along the worm \
-                     than a worm with thread share 0.5, which leaves none: make the worm with thread share 0.5, or choose the strong wheel",
+                     than a worm with thread share 0.5, which leaves only the backlash: make the worm with thread share 0.5, or choose the strong wheel",
                     spec.thread_share
                 ),
             );
@@ -260,7 +260,10 @@ mod tests {
         let plain = wheel_for(&turntable_worm(1), &req, WheelKind::Plain).unwrap();
         assert_eq!(codes(&plain), vec!["plain_wheel_play"]);
         // (0.5 − 0.45) π 2 = 0.31 mm
-        assert!(warnings(&plain, &cyl_dims(&plain))[0].message.contains("0.31 mm more play"));
+        let message = &warnings(&plain, &cyl_dims(&plain))[0].message;
+        assert!(message.contains("0.31 mm more play"), "{message}");
+        // a share of 0.5 adds no play, but the backlash stays
+        assert!(message.contains("than a worm with thread share 0.5, which leaves only the backlash"), "{message}");
         let exact = GearSpec { thread_share: 0.5, ..plain };
         assert!(codes(&exact).is_empty());
     }

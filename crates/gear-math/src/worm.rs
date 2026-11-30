@@ -260,6 +260,10 @@ pub fn check_worm(worm: &GearSpec, wheel: &GearSpec) -> Result<WormPair, SpecErr
         if (wheel.thread_share - worm.thread_share).abs() > SAME {
             return refuse("thread_share", "the wheel is made for a worm of another thread share");
         }
+        // The wheel is generated with its own backlash: a worm of another leaves another gap.
+        if (wheel.print.backlash - worm.print.backlash).abs() > SAME {
+            return refuse("backlash", "the wheel is made for a worm of another backlash: give both the same");
+        }
     } else {
         let gamma = thread(worm).lead_angle;
         if (beta - gamma).abs() > SAME {
@@ -338,13 +342,17 @@ pub fn worm_for(wheel: &GearSpec, starts: u32, length: f64, req: &PartnerRequest
     if !(WORM_STARTS_MIN..=WORM_STARTS_MAX).contains(&starts) {
         return refuse("starts", format!("a worm has {WORM_STARTS_MIN} to {WORM_STARTS_MAX} starts"));
     }
+    if wheel.gear_type == GearType::WormWheel && starts != wheel.worm_starts {
+        let n = wheel.worm_starts;
+        return refuse("starts", format!("this wheel is made for a worm of {n} start{}", if n == 1 { "" } else { "s" }));
+    }
     let (m_x, beta) = wheel_thread_angles(wheel);
     if beta.is_nan() || beta <= 0.0 {
         return refuse("gear", "a worm needs a wheel with a helix angle above 0");
     }
-    // A worm wheel's worm is scaled from its own pitch diameter, so the same starts give it exactly.
+    // A worm wheel's worm is its own (its starts were checked above).
     let diameter = |z: u32| match wheel.gear_type {
-        GearType::WormWheel => wheel.worm_diameter * z as f64 / wheel.worm_starts as f64,
+        GearType::WormWheel => wheel.worm_diameter,
         _ => z as f64 * m_x / beta.tan(),
     };
     let fits = |z: u32| (WORM_DIAMETER_MODULES_MIN..=WORM_DIAMETER_MODULES_MAX).contains(&(diameter(z) / m_x));
@@ -594,6 +602,33 @@ mod tests {
         close(again.worm_diameter, 20.0);
         assert_eq!((again.thread_share, again.hand.clone()), (0.45, Hand::Left));
         assert_eq!(GearSpec { helix_angle_deg: turntable.helix_angle_deg, ..again }, turntable);
+    }
+
+    /// The strong wheel is generated with its own backlash, so its worm must have the same.
+    #[test]
+    fn check_worm_refuses_another_backlash() {
+        let (worm, wheel) = turntable_wheel(Hand::Right);
+        let mut tight = worm.clone();
+        tight.print.backlash = 0.0;
+        let e = check_worm(&tight, &wheel).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("backlash", "the wheel is made for a worm of another backlash: give both the same"));
+        tight.print.backlash = 0.1;
+        assert!(check_worm(&tight, &wheel).is_ok());
+    }
+
+    /// A worm wheel's worm has the wheel's starts and pitch diameter: other starts are refused at
+    /// once, without suggesting starts the wheel would refuse.
+    #[test]
+    fn worm_for_a_worm_wheel_keeps_its_starts() {
+        let (_, wheel) = turntable_wheel(Hand::Right);
+        for starts in [2, 3] {
+            let e = worm_for(&wheel, starts, 40.0, &request(starts)).unwrap_err();
+            assert_eq!((e.field, e.reason.as_str()), ("starts", "this wheel is made for a worm of 1 start"));
+        }
+        let two = wheel_for(&turntable_worm(2), &request(40), WheelKind::Strong).unwrap();
+        let e = worm_for(&two, 1, 40.0, &request(1)).unwrap_err();
+        assert_eq!(e.reason, "this wheel is made for a worm of 2 starts");
+        close(worm_for(&two, 2, 40.0, &request(2)).unwrap().worm_diameter, 20.0);
     }
 
     #[test]

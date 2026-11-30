@@ -361,6 +361,22 @@ mod tests {
         assert_eq!(crate::worm::plane_count(WHEEL_FIVE_PLANES_WIDTH + 0.01), 5);
     }
 
+    /// The worm limits that the reference quotes but no rule holds yet are quoted from their
+    /// constants (`WHEEL_PLANE_OVERREACH` and `WHEEL_OUTER_ADDENDUM` are also held by the wheel
+    /// sections' tests, `LEAD_ANGLE_MAX` by the rule of a worm's pitch diameter).
+    #[test]
+    fn the_reference_quotes_the_worm_limits() {
+        let text = include_str!("../../../docs/reference/commands.md");
+        for quoted in [
+            format!("`WHEEL_PLANE_OVERREACH` {WHEEL_PLANE_OVERREACH} mm"),
+            format!("`WHEEL_OUTER_ADDENDUM` {WHEEL_OUTER_ADDENDUM}\nnormal modules"),
+            format!("`SELF_HOLDING_LEAD_ANGLE` {SELF_HOLDING_LEAD_ANGLE}°"),
+            format!("`LEAD_ANGLE_MAX` {LEAD_ANGLE_MAX}"),
+        ] {
+            assert!(text.contains(&quoted), "commands.md does not say {quoted:?}");
+        }
+    }
+
     #[test]
     fn warnings_use_the_limits() {
         use crate::dims::cyl_dims;

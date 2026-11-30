@@ -442,7 +442,7 @@ impl GearSpec {
     fn validate_worm(&self) -> Result<(), SpecError> {
         self.validate_pressure_angle()?;
         if self.teeth != self.worm_starts {
-            return err("starts", "a worm's teeth are its starts");
+            return err("starts", format!("set the worm's teeth to its starts ({})", self.worm_starts));
         }
         self.validate_thread()?;
         let t = crate::worm::thread(self);
@@ -452,15 +452,14 @@ impl GearSpec {
                 format!("a worm must be at least one lead long ({} mm)", crate::worm::mm(t.lead)),
             );
         }
-        let longest = (WORM_TURNS_MAX * t.lead).min(FACE_WIDTH_MAX);
-        if !(self.face_width <= longest + ROUNDING) {
-            return err(
-                "worm_length",
-                format!(
-                    "a worm may be at most {} mm long ({WORM_TURNS_MAX} leads, and at most {FACE_WIDTH_MAX} mm)",
-                    crate::worm::mm(longest)
-                ),
-            );
+        let turns = WORM_TURNS_MAX * t.lead;
+        if !(self.face_width <= turns.min(FACE_WIDTH_MAX) + ROUNDING) {
+            let reason = if turns < FACE_WIDTH_MAX {
+                format!("a worm may be at most {} mm long ({WORM_TURNS_MAX} leads)", crate::worm::mm(turns))
+            } else {
+                format!("a worm may be at most {FACE_WIDTH_MAX} mm long")
+            };
+            return err("worm_length", reason);
         }
         if self.print.tooth_chamfer != 0.0 {
             return err("tooth_chamfer", "a tooth chamfer is only available on spur gears");
@@ -499,15 +498,15 @@ impl GearSpec {
         )
     }
 
-    /// The rules of a worm wheel, after the finite check: its worm's thread, then the plain wheel
-    /// (a helical gear) as `validate` takes it, then the wheel's own.
+    /// The rules of a worm wheel, after the finite check: its worm's thread, its tooth count, then
+    /// the plain wheel (a helical gear) as `validate` takes it, then the wheel's own.
     // `!(x >= y)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_worm_wheel(&self) -> Result<(), SpecError> {
         self.validate_pressure_angle()?;
         self.validate_thread()?;
-        crate::worm::plain_wheel(self).validate()?;
         crate::worm::check_wheel_teeth(self)?;
+        crate::worm::plain_wheel(self).validate()?;
         let t = crate::worm::thread(self);
         let widest = WHEEL_WIDTH_PER_TIP_DIAMETER * 2.0 * t.ra1;
         if !(self.face_width <= widest + ROUNDING) {
@@ -1753,6 +1752,27 @@ mod tests {
         // not finite
         assert_eq!(field(&GearSpec { worm_diameter: f64::NAN, ..worm() }), "worm_diameter");
         assert_eq!(field(&GearSpec { face_width: f64::INFINITY, ..worm() }), "worm_length");
+    }
+
+    /// The worm rules' messages say what to do, and a worm wheel's tooth count is judged by the
+    /// worm wheel's range before the plain wheel's.
+    #[test]
+    fn worm_messages_name_the_remedy() {
+        let e = GearSpec { teeth: 2, ..worm() }.validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("starts", "set the worm's teeth to its starts (1)"));
+        // the turntable worm is bounded by its 20 leads, a module 5 worm of 4 starts by FACE_WIDTH_MAX
+        let lead = thread(&worm()).lead;
+        let e = GearSpec { face_width: WORM_TURNS_MAX * lead + 0.01, ..worm() }.validate().unwrap_err();
+        assert_eq!(e.reason, "a worm may be at most 125.66 mm long (20 leads)");
+        let big = GearSpec { module: 5.0, worm_diameter: 50.0, ..turntable_worm(4) };
+        accepted(&GearSpec { face_width: FACE_WIDTH_MAX, ..big.clone() });
+        let e = GearSpec { face_width: FACE_WIDTH_MAX + 0.01, ..big }.validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("worm_length", "a worm may be at most 500 mm long"));
+        for teeth in [3, 500] {
+            let e = GearSpec { teeth, ..wheel(1, WheelKind::Strong) }.validate().unwrap_err();
+            assert_eq!(e.field, "teeth");
+            assert!(e.reason.contains("a worm wheel needs 12 to 80 teeth"), "{}", e.reason);
+        }
     }
 
     #[test]
