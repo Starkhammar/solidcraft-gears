@@ -2,6 +2,7 @@
 name = "gears-plugin"
 version = "0.3.0"
 edition = "2021"
+license = "MIT"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
