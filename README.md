@@ -32,7 +32,7 @@ The icons of the ribbon menu and the dialogs.
 
 ## Install
 
-1. Get `gears.zip`: build it with `just zip` (see [Build and test](#build-and-test)). No release is published yet.
+1. Get `gears.zip`: download it from the [latest release](https://github.com/Starkhammar/solidcraft-gears/releases/latest), or build it with `just zip` (see [Build and test](#build-and-test)).
 2. In SolidCraft open **Preferences › Plugins**, choose **Install plugin…** and pick `gears.zip`.
 3. Read the confirmation screen and click **Install**. No restart is needed.
 
