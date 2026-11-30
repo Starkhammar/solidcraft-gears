@@ -1,0 +1,12 @@
+{
+  "description": "owner-train.sc holds the owner's train g1 z20 - g2 z20 - g3 z38 (g2 and g3 made by mate, each meshing with the one before). list reports one train: root g1 (no link's b), end g3 (no link's a), ratio 38 / 20 = 1.9 turns of g1 per turn of g3 (the idler g2 drops out), the same way (two external pairs).",
+  "entry": "list",
+  "params": {},
+  "design": "owner-train.sc",
+  "expect": {
+    "reply": {"result": {
+      "trains": [{"root": "g1", "ends": [{"gear": "g3", "ratio": 1.9, "direction": "same", "text": "g1 → g3: 1.9 : 1, g3 turns the same way as g1"}]}]
+    }},
+    "tolerance": 1e-9
+  }
+}

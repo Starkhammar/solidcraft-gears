@@ -17,6 +17,7 @@ test: build
     just follow-undo-check
     just ring-hand-check
     just fuel-check
+    just hook-check
     just manual-check
 
 # The fuel margin, pinned. Every pair check counts its work and gives up at a limit, and a run's
@@ -125,6 +126,70 @@ ring-hand-check: build
             exit 1
         fi
     done
+
+# The dialog hook through SolidCraft (commands.md, "The dialog hook"). A script's plugin.run calls
+# an entry's hook once before the entry, with the params given and the schema defaults; its hints
+# reach no reply, so this check builds a copy of Gears with the `hook-echo` feature, whose create
+# and mate declare one more field, `probe`: the hook also sets its default to the hint it gives
+# (`teeth: ...` or `ratio: ...`, `none` with no hint), and the entries reply with it instead of
+# building. On owner-train.sc: Mate on a picked g3 and on g3 by ratio, Edit (create with gear_id)
+# of g3 with its own 38 teeth and with 30, a new gear (no hint). Then the fuel: a design of
+# HOOK_CHECK_GEARS gears in one train (crate::dialog::sample_store, the largest under the hook's
+# STORAGE_MAX) seeded by one copy and Mate on its last gear run by a copy with fuel 5,000,000, half
+# of the 10,000,000 a hook may use: the margin of 2; and one gear more gives no hint at all.
+hook-check:
+    #!/bin/sh
+    set -e
+    cargo build --release --target wasm32-unknown-unknown -p gears-plugin --features hook-echo --target-dir target/hook-echo
+    rm -rf target/hook-check
+    mkdir -p target/hook-check/half/gears target/hook-check/seed/gears
+    for pkg in half seed; do
+        wasm-tools component new target/hook-echo/wasm32-unknown-unknown/release/gears_plugin.wasm -o target/hook-check/$pkg/gears/gears.wasm
+        cp -R gears/icons target/hook-check/$pkg/gears/
+    done
+    probe='(.runtime.entries[] | select(.name == "create" or .name == "mate") | .input_schema.properties) += {"probe": {"type": "string", "title": "Probe", "default": ""}}'
+    jq "$probe | .runtime.limits.fuel = 5000000" gears/plugin.json > target/hook-check/half/gears/plugin.json
+    jq "$probe" gears/plugin.json > target/hook-check/seed/gears/plugin.json
+    half="$PWD/target/hook-check/half/gears"; seed="$PWD/target/hook-check/seed/gears"
+    ah=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$half\"}" | jq -r .approval)
+    as=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$seed\"}" | jq -r .approval)
+    run() { jq -n --arg path "$1" --arg approval "$2" --arg entry "$3" --argjson params "$4" \
+        '{command: "plugin.run", params: {path: $path, approval: $approval, entry: $entry, preview: false, params: $params}}'; }
+    { run "$half" "$ah" mate '{"gear": [{"type": "body", "name": "g3 Gear"}], "teeth": 19}'
+      run "$half" "$ah" mate '{"gear_id": "g3", "size_by": "ratio", "ratio": 0.5}'
+      run "$half" "$ah" create '{"gear_id": "g3", "teeth": 38}'
+      run "$half" "$ah" create '{"gear_id": "g3", "teeth": 30}'
+      run "$half" "$ah" create '{"teeth": 30}'; } | jq -s '{commands: .}' > target/hook-check/owner.json
+    solidcraft-cli run target/hook-check/owner.json --in gears/tests/owner-train.sc --results --json-out target/hook-check/owner.out --quiet
+    jq -r '.[].result.probe' target/hook-check/owner.out > target/hook-check/owner.txt
+    printf '%s\n' \
+        'teeth: This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1' \
+        'ratio: Partner: 19 teeth · This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1' \
+        'teeth: Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3' \
+        'teeth: Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1, g3 turns the same way as g1 · g1 turns 1.5 times for each turn of g3' \
+        'none' > target/hook-check/owner.expected
+    if diff target/hook-check/owner.expected target/hook-check/owner.txt; then
+        echo "hook: Mate (picked and by ratio) and Edit on the owner's train give the expected hints, a new gear none"
+    else
+        echo "hook: FAILED on the owner's train (target/hook-check/owner.out)"
+        exit 1
+    fi
+    n=$(sed -n 's/^pub const HOOK_CHECK_GEARS: u32 = \([0-9]*\);/\1/p' crates/gears-plugin/src/dialog.rs)
+    for gears in $n $((n + 1)); do
+        { run "$seed" "$as" create "{\"probe_seed\": $gears}"; run "$half" "$ah" mate "{\"gear_id\": \"g$gears\", \"teeth\": 20}"; } \
+            | jq -s '{commands: .}' > target/hook-check/large-$gears.json
+        if ! solidcraft-cli run target/hook-check/large-$gears.json --results --json-out target/hook-check/large-$gears.out --quiet; then
+            echo "hook: FAILED with $gears gears and fuel 5,000,000 (target/hook-check/large-$gears.out)"
+            exit 1
+        fi
+    done
+    if jq -e '.[1].result.probe | startswith("teeth: This pair: 20 : 38 = 1 : 1.9 · Whole train g1 → ")' target/hook-check/large-$n.out > /dev/null \
+        && jq -e '.[1].result.probe == "none"' target/hook-check/large-$((n + 1)).out > /dev/null; then
+        echo "hook: $n gears answered within fuel 5,000,000 (half the hook's); $((n + 1)) gears, above the size it reads, no hint"
+    else
+        echo "hook: FAILED on the large designs (target/hook-check/large-$n.out, large-$((n + 1)).out)"
+        exit 1
+    fi
 
 # Draw every icon in gears/icons/ (tools/icons/icons.py); gear.svg comes out as committed.
 icons:

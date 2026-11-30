@@ -214,7 +214,7 @@ fn first_id() -> u32 {
 /// Whether `pick`, as a selection names a body, is `body` of a gear in `component`: the first
 /// placement names it plainly ("g1 Gear"), every other one adds the placement
 /// ("g1 Gear (Spur m2 z20:2)").
-fn names_body(pick: &str, body: &str, component: &str) -> bool {
+pub(crate) fn names_body(pick: &str, body: &str, component: &str) -> bool {
     pick == body
         || pick
             .strip_prefix(body)

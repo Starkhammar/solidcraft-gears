@@ -1560,6 +1560,67 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   "ring"` pass the schema and reach the plugin. So a script that asks for a herringbone rack gets
   this unnamed refusal, never the plugin's own `form` refusal ("a rack is straight or helical").
 
+## The dialog hook (`dialog@0.1`, the ratio shown live)
+
+Verified 2026-11-30 on solidcraft-cli 0.52.0, headless only, with a throwaway probe plugin (one
+`edit` entry with `"dialog_hook": true`, built against the `command-dialog-plugin` world of
+`crates/gears-plugin/wit/plugin.wit`, whose hook echoed what it was given into a field default)
+and then with Gears itself (`just hook-check`).
+
+- **Declaring it.** `"dialog@0.1"` in `capabilities`, `"dialog_hook": true` on each entry, and
+  the component exporting `dialog-provider` (`update-fields(entry, values) -> result<json,
+  plugin-error>`; the WIT already in the repository has the world, no newer file was needed).
+  With the manifest declaring the hook but the component built against `command-plugin`,
+  `plugin check` reports `component: dialog-provider export requires dialog@0.1 and is required
+  by dialog_hook entries`; with both, `no problems`. Gears declares it on `create` (Create Gear,
+  and Edit Gear, which opens that form) and `mate`.
+- **Scripts call it too.** `plugin.run` of an entry with a hook runs the hook once first, then
+  the entry. Its `values` are the params the script sent plus the schema default of every
+  omitted field, **including keys the schema does not declare** (`gear_id`) and a selection
+  field's array (`gear: [{"type": "body", "name": "g1 Gear"}]`); a field hidden by its
+  `x-solidcraft-visible-when` is left out. A `default` or `value` the hook gives fills a key the
+  script left out and is what the entry then receives; a key the script sent is kept. A hint
+  reaches no reply.
+- **The entry gets the defaults too.** Once an entry has a hook, the params it receives hold the
+  schema default of every visible field the script left out, as the hook's `values` do; without a
+  hook a left-out key stayed out. Adding the hook to `create` made 8 plugin cases of edits that
+  send no position (`edit-follow-last`, `edit-rack-longer`, ...) warn `placement_ignored`: the
+  filled `pos_x: 0, pos_y: 0, pos_z: 0, axis: "Z"` differed from where the gear stands. So a
+  rebuild takes a position or axis at its default as not asked for (`moves_the_gear`).
+- **What a hook may do.** It ran as a read entry: `storage.get {}` answered with the plugin's
+  document, `joint.list {}` answered; `selection.get` was refused (`permission denied: edit
+  command selection.get from read entry`).
+- **Failures fail the script's run.** A hook that returns an error (`Hook probe: it stopped on an
+  error inside the plugin (boom). Report this to its author.`), runs out of fuel, or makes a
+  refused call fails the whole `plugin.run`, before the entry runs. (The plugin reference says
+  the dialog only shows a quiet note for these; not seen headless.) So Gears' hook never errs: a
+  design it cannot read, or one too large, gives an empty reply.
+- **Its fuel** is the smaller of 10,000,000 and the manifest's `limits.fuel`: with the manifest
+  at 20,000,000,000 the message reads `used all 10,000,000 fuel allowed. It asks for
+  20,000,000,000`, and a copy whose manifest asks 5,000,000 gets 5,000,000 (what `just
+  hook-check` uses for its margin of 2).
+- **Hints.** A reply is all or nothing: a hint with a line break (`\n`) or a tab made the whole
+  reply be ignored (the `default` beside it was not applied either), silently in a script. A hint
+  of 1024 bytes (also 512 two-byte characters) was taken, 1025 bytes was not. `→`, `·` and an
+  empty hint were taken. So Gears' hint is one line, its parts joined by ` · `, cut to 1024
+  bytes.
+- **Gears' cost.** Reading the gears data as `Store::from_reply` does (every record through
+  `read_create`) cost about 250,000 fuel a gear: a hook could read 35 gears. The hook reads only
+  what a ratio needs (type, teeth, module, helix angle, form, body and component names, links),
+  borrowing strings from the reply: about 31,000 fuel a gear (about 50 a byte) to read, and with
+  the train worked out about 45,000. A train of 106 gears (62,336 bytes of data, z20 and z38 in
+  turn, `dialog::sample_store`) needs between 4,000,000 and 4,500,000 fuel: it fails at
+  4,000,000 and answers at 4,500,000 and 5,000,000. The hook reads no reply above 64,000 bytes
+  (`dialog::STORAGE_MAX`); 107 such gears give no hint.
+- **Time.** In a script the hook adds about 50 to 75 ms to a `create` or `mate` run (a kept
+  rebuild of g3 on `owner-train.sc`: 564 and 574 ms with the hook, 514 and 511 ms with the same
+  package without `dialog_hook`; a `mate`, 1156 against 1083 ms). The 250 ms deadline was never
+  reached.
+- **Not verified (no app here).** How the app's dialog shows a hint; whether its `values` hold
+  the selection field (`gear`, which Mate's hint needs) and the undeclared `gear_id` the Edit
+  form is opened with (which Edit's hint needs), as `plugin.run` does; and the 120 ms debounce.
+  Without them the hook gives no hint: nothing breaks.
+
 ## The manual (sketch text, preview, view)
 
 Verified with the app and `solidcraft-cli` 0.52.0 (2026-11-29, headless, a scratch copy of the

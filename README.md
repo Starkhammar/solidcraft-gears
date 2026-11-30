@@ -9,7 +9,8 @@ A plugin for the SolidCraft CAD app that makes spur, helical, herringbone, doubl
 - **Six gear types:** spur, helical, herringbone and double helical wheels, ring gears (internal teeth, straight, helical or herringbone) and racks (straight or helical).
 - **A centre for the shaft:** a round, D or hexagonal bore, a keyway, a hub with a set screw and a nut trap, and a solid body or one with spokes or holes.
 - **Mate:** pick a gear and get a partner that meshes with it beside it, on a crossed axis, as a ring around it or a pinion inside a ring, as a rack or a pinion on a rack, or stacked on the same shaft. Each partner is placed in mesh, its teeth between the picked gear's, linked by SolidCraft's joints so that driving one gear turns the whole train, and every parallel pair is checked for colliding teeth before it is built.
-- **Edit and List:** change a gear later without breaking its meshes: give a meshing gear other teeth and the gears it meshes with move to fit, still in mesh (what would break a mesh is refused); and list the gears, their settings and links.
+- **Edit and List:** change a gear later without breaking its meshes: give a meshing gear other teeth and the gears it meshes with move to fit, still in mesh (what would break a mesh is refused); and list the gears, their settings, links and the ratio of each gear train.
+- **The ratio as you type:** while you change the teeth (or the ratio) in Mate Gear or Edit Gear, the field shows the ratio of the pair and of the whole train, for example `This pair: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3`.
 - **A manual inside the app:** 31 illustrated pages, each drawn in the 3D view from the plugin's own geometry when you run the Manual, and removed again when you close it or build a gear; every dialog field names the page that explains it.
 - **Made for 3D printing:** backlash between the teeth, an oversize for printed bores, root fillets, a tooth chamfer on spur gears, and a warning for teeth too fine to print.
 
@@ -39,9 +40,9 @@ Gears 0.3.0 was tested on SolidCraft 0.52.0 (the app and `solidcraft-cli`). The 
 ## Use
 
 - **Create Gear** opens a dialog: choose the type, module, teeth and width, the centre and the print settings, and run. The gear is built in its own component with a joint, so you can drive it: a wheel or a ring gear turns on a revolute joint on its axis, a rack slides on a slider joint along its length. The dialog shows a preview while you work.
-- **Mate Gear** builds a partner for a gear you pick: choose how it relates (meshes beside it, meshes on a crossed axis, or on the same shaft), its type and size (by teeth or by ratio), and where it sits. The partner copies what the two must share, is placed and turned to mesh, and is linked to the picked gear.
+- **Mate Gear** builds a partner for a gear you pick: choose how it relates (meshes beside it, meshes on a crossed axis, or on the same shaft), its type and size (by teeth or by ratio), and where it sits. The partner copies what the two must share, is placed and turned to mesh, and is linked to the picked gear. While you change its teeth or ratio, the field shows the ratio of the new pair and of the whole train it joins.
 - **Edit Gear** opens a gear's settings; the gear is rebuilt in place, keeping its component, joint, position and links. A gear that meshes may change its teeth or profile shift: the gears it meshes with move along their lines of centres to the new distance and turn to mesh, and the gears beyond them move along (on parallel axes; at most 130 moved axes and remade links per edit). What both gears of a mesh share (module, pressure angle, helix angle ...) is kept, and every changed pair is checked as Mate Gear checks a new one.
-- **List** lists the gears in the design, their settings, where they stand, and the links between them. It changes nothing.
+- **List** lists the gears in the design, their settings, where they stand, the links between them, and each gear train's ratio from its first gear to each last one. It changes nothing.
 - **Manual** draws a page of the manual in the 3D view; Close the manual, or building a gear, removes it: see [The manual](#the-manual).
 
 A gear's settings and links are saved with the design, so a gear can be changed later without breaking its meshes.

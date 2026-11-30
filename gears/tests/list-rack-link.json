@@ -1,5 +1,5 @@
 {
-  "description": "rack-pair.sc (spur-base's g1, spur m2 z20 without bore or fillet, and its rack g2, z10 height 12, made by mate at angle 0 and linked by joint.rack_pinion with the pinion's pitch radius 20). list reports the rack link with the pair's travel per pinion turn 2 pi r1 = 2 pi 20 = 125.663706 and its pitch line distance r1 + x1 m = 20 + 0 = 20 (rack_geometry with the pinion first). The rack was placed with its frame's x along d = z x n = +y (n = +x, angle 0), so along_now, its frame's x where it now stands, is [0, 1, 0] (its stored axis Z says nothing of which way it runs).",
+  "description": "rack-pair.sc (spur-base's g1, spur m2 z20 without bore or fillet, and its rack g2, z10 height 12, made by mate at angle 0 and linked by joint.rack_pinion with the pinion's pitch radius 20). list reports the rack link with the pair's travel per pinion turn 2 pi r1 = 2 pi 20 = 125.663706 and its pitch line distance r1 + x1 m = 20 + 0 = 20 (rack_geometry with the pinion first). The rack was placed with its frame's x along d = z x n = +y (n = +x, angle 0), so along_now, its frame's x where it now stands, is [0, 1, 0] (its stored axis Z says nothing of which way it runs). Its one train: root g1, end the rack g2, travel_per_turn 125.663706 and no direction.",
   "entry": "list",
   "params": {},
   "design": "rack-pair.sc",
@@ -22,6 +22,7 @@
             ]
           }
         ],
+        "trains": [{"root": "g1", "ends": [{"gear": "g2", "travel_per_turn": 125.663706, "direction": null}]}],
         "links": [
           {
             "a": "g1",

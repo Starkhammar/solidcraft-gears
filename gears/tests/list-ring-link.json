@@ -1,5 +1,5 @@
 {
-  "description": "ring-pair.sc (spur-base's g1, spur m2 z20 without bore or fillet, and its ring g2, z60 rim 5, made by mate at angle 0 and linked by joint.gear with internal: true). list reports the internal link with the ring pair's ratio, teeth of b / teeth of a = 60 / 20 = 3 (positive: a pinion and its ring turn the same way), and its centre distance m (z2 - z1) / 2 = 2 (60 - 20) / 2 = 40 (no profile shift, so the working distance is the reference one, internal_geometry with the pinion first). A ring is not a rack: no along_now (not asserted: the format cannot assert an absent key; the native test list_reports_ring_and_rack_links does).",
+  "description": "ring-pair.sc (spur-base's g1, spur m2 z20 without bore or fillet, and its ring g2, z60 rim 5, made by mate at angle 0 and linked by joint.gear with internal: true). list reports the internal link with the ring pair's ratio, teeth of b / teeth of a = 60 / 20 = 3 (positive: a pinion and its ring turn the same way), and its centre distance m (z2 - z1) / 2 = 2 (60 - 20) / 2 = 40 (no profile shift, so the working distance is the reference one, internal_geometry with the pinion first). A ring is not a rack: no along_now (not asserted: the format cannot assert an absent key; the native test list_reports_ring_and_rack_links does). Its one train: root g1, end the ring g2, ratio 3, the same way.",
   "entry": "list",
   "params": {},
   "design": "ring-pair.sc",
@@ -21,6 +21,7 @@
             }
           }
         ],
+        "trains": [{"root": "g1", "ends": [{"gear": "g2", "ratio": 3, "direction": "same"}]}],
         "links": [
           {
             "a": "g1",

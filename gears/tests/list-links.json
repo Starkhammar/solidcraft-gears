@@ -1,5 +1,5 @@
 {
-  "description": "spur-pair.sc holds g1 (spur m2 z20) and its partner g2 (z40, at 60 mm) made by mate and linked by joint.gear. list reports the link with its ratio (teeth of g2 / teeth of g1) and working centre distance, and no lost links.",
+  "description": "spur-pair.sc holds g1 (spur m2 z20) and its partner g2 (z40, at 60 mm) made by mate and linked by joint.gear. list reports the link with its ratio (teeth of g2 / teeth of g1) and working centre distance, and no lost links. Its one train: root g1, end g2, ratio 2 (turns of g1 per turn of g2), the opposite way.",
   "entry": "list",
   "params": {},
   "design": "spur-pair.sc",
@@ -7,6 +7,7 @@
     "reply": {"result": {
       "gears": [{"gear": "g1", "component": "Spur m2 z20", "joint": "g1 Axis"}, {"gear": "g2", "component": "Spur m2 z40 (g2)", "joint": "g2 Axis", "spec": {"teeth": 40}}],
       "links": [{"a": "g1", "b": "g2", "kind": "gear", "ratio": 2, "centre_distance": 60}],
+      "trains": [{"root": "g1", "ends": [{"gear": "g2", "ratio": 2, "direction": "opposite", "text": "g1 → g2: 2 : 1, g2 turns the opposite way to g1"}]}],
       "dropped": []
     }},
     "tolerance": 1e-9

@@ -219,9 +219,15 @@ const PLACEMENT_IGNORED: &str =
 
 /// Whether the create params `raw` ask for a placement other than `shown` (where the gear stands,
 /// [`shown_placement`]): a key left out asks for nothing; a position within 1e-6 mm of it is the
-/// same.
+/// same. Nor does a key at its schema default (0 mm, axis Z): `create` has a dialog hook, and
+/// SolidCraft then fills every key a script leaves out with its schema default before the entry
+/// runs (commands.md, "The dialog hook"), so such a value cannot be told from a key left out.
 fn moves_the_gear(raw: &Value, asked: &Placement, shown: &Placement) -> bool {
-    let given = |key: &str| raw.get(key).is_some();
+    let given = |key: &str| match raw.get(key) {
+        None => false,
+        Some(v) if key == "axis" => v != "Z",
+        Some(v) => v.as_f64() != Some(0.0),
+    };
     (0..3).any(|i| given(["pos_x", "pos_y", "pos_z"][i]) && (asked.origin[i] - shown.origin[i]).abs() > 1e-6)
         || (given("axis") && asked.axis != shown.axis)
 }
@@ -294,7 +300,8 @@ pub(crate) fn unknown_gear_id(id: &str) -> EntryError {
 /// List Gears: every gear in the design with its parameters, after dropping the gears whose
 /// component or body is gone and the links SolidCraft no longer holds. A read entry: the dropped
 /// gears, lost links and current body names are reported, not saved, and SolidCraft's gear links
-/// that no stored link explains (`untracked_links`) are reported, never deleted.
+/// that no stored link explains (`untracked_links`) are reported, never deleted. `trains` gives
+/// each train's root and, per end, its ratio (`crate::ratio`).
 fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
     let mut store = Store::load(host)?;
     let dropped = store.reconcile(host)?.dropped;
@@ -337,7 +344,10 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
             _ => json!({"joints": u.joints, "gears": u.gears, "ratio": u.ratio}),
         })
         .collect();
-    let mut reply = json!({"gears": gears, "links": links, "dropped": dropped, "unreadable": unreadable, "untracked_links": untracked});
+    // every train (gears joined by a mesh), with the ratio of its root to each end
+    let wheels = store.gears.iter().map(|(id, r)| (id.clone(), crate::ratio::Wheel::of(&r.spec))).collect();
+    let trains: Vec<Value> = crate::ratio::trains(&wheels, &store.links).iter().map(crate::ratio::train_reply).collect();
+    let mut reply = json!({"gears": gears, "links": links, "trains": trains, "dropped": dropped, "unreadable": unreadable, "untracked_links": untracked});
     if !store.unreadable_links.is_empty() {
         reply["unreadable_links"] = store.unreadable_links.iter().map(|u| json!({"link": u.raw, "reason": u.reason})).collect();
     }
@@ -856,6 +866,7 @@ pub(crate) mod tests {
         assert_eq!(item.remove("origin_now"), Some(json!([50.0, 0.0, 0.0])));
         assert_eq!(item.remove("shaft_of"), Some(json!("g2")));
         assert_eq!(reply.as_object_mut().unwrap().remove("untracked_links"), Some(json!([])));
+        assert_eq!(reply.as_object_mut().unwrap().remove("trains"), Some(json!([])));
         assert_eq!(
             reply,
             json!({
@@ -1024,11 +1035,13 @@ pub(crate) mod tests {
         // left out, or the same as stored: no warning
         assert!(codes(&mut host, json!({"gear_id": "g1"})).is_empty());
         assert!(codes(&mut host, json!({"gear_id": "g1", "pos_x": 30, "pos_y": 0, "pos_z": 0, "axis": "Y"})).is_empty());
-        for moved in [json!({"pos_x": 31}), json!({"pos_y": 1}), json!({"pos_z": -1}), json!({"axis": "Z"})] {
+        for moved in [json!({"pos_x": 31}), json!({"pos_y": 1}), json!({"pos_z": -1}), json!({"axis": "X"})] {
             let mut params = moved.clone();
             params["gear_id"] = json!("g1");
             assert_eq!(codes(&mut host, params), [json!("placement_ignored")], "{moved}");
         }
+        // the schema defaults, as SolidCraft fills them into a script's run (the hook): no warning
+        assert!(codes(&mut host, json!({"gear_id": "g1", "pos_x": 0, "pos_y": 0, "pos_z": 0, "axis": "Z"})).is_empty());
         let mut params = json!({"gear_id": "g1", "pos_x": 99});
         let reply = execute(&mut host, "create", &params).unwrap();
         assert!(reply["warnings"][0]["message"].as_str().unwrap().contains("cannot be moved by editing"));

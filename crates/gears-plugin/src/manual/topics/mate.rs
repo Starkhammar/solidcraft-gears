@@ -229,10 +229,10 @@ pub fn meshing() -> Result<Page, String> {
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "For parallel shafts, Mate builds a partner linked to turn the opposite way.".into(),
-            "Size it by teeth or by ratio (its teeth per tooth of the picked gear). Angle turns it".into(),
-            "anticlockwise from the picked gear's x direction. It copies module, pressure angle,".into(),
-            "addendum, dedendum and backlash: meshing gears share them.".into(),
+            "For parallel shafts, Mate builds a partner linked to turn the other way.".into(),
+            "Size it by teeth or ratio; the field shows the pair and train ratio as you type.".into(),
+            "Angle turns it anticlockwise from the picked gear's x axis. It copies module, pressure".into(),
+            "angle, addendum, dedendum and backlash: meshing gears share them.".into(),
         ],
         see_also: vec!["teeth", "same_shaft"],
     })

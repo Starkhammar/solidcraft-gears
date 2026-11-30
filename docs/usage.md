@@ -84,7 +84,7 @@ Opens a dialog. Fill it in and run it. The gear appears in a new component named
 
 From a script, call `plugin.run` with entry `create` and the keys from the "Parameters" table below (and read "Calling Gears from a script").
 
-- Passing `gear_id` (for example `"g1"`) rebuilds that gear instead of making a new one. A rebuild keeps the gear's position and axis and ignores `pos_x`, `pos_y`, `pos_z` and `axis`. When they differ from where the gear stands (the position Edit's form shows), the reply warns (`placement_ignored`). A gear cannot be moved by giving it another position; only a change of a meshing gear's teeth or profile shift moves it, to keep it in mesh (see "Editing linked gears").
+- Passing `gear_id` (for example `"g1"`) rebuilds that gear instead of making a new one. A rebuild keeps the gear's position and axis and ignores `pos_x`, `pos_y`, `pos_z` and `axis`. When they differ from where the gear stands (the position Edit's form shows), the reply warns (`placement_ignored`), except for a value at its default (0 mm, axis `Z`): SolidCraft fills every key a script leaves out with its default before Gears runs, so Gears cannot tell such a value from one left out. A gear cannot be moved by giving it another position; only a change of a meshing gear's teeth or profile shift moves it, to keep it in mesh (see "Editing linked gears").
 - A rebuild that changes the type, module, tooth count or helix angle renames the gear's component to match, for example from `Spur m2 z20` to `Spur m2 z30`.
 - A rebuild of a gear that is linked to others must keep its meshes whole: see "Editing linked gears".
 
@@ -101,6 +101,8 @@ Choose **Ring** or **Rack** as the `type`. The dialog then shows the tooth `form
 ## Mate Gear
 
 Pick a gear made by Gears (or give its `gear_id`), choose how the new gear relates to it, and run. Mate Gear builds the partner in its own component, places it, and links it to the picked gear. Driving the picked gear's joint (`g1 Axis`) then turns the partner too.
+
+While you change the partner's teeth (or its ratio, its type or the relation), the field you size it with shows the ratio of the pair and of the whole train it joins, updated as you type (see "The ratio in the dialogs" below).
 
 Mate Gear always builds a new partner. It cannot link two gears that already exist: to link two existing gears, delete one of them and mate the other with a new partner of the same settings.
 
@@ -199,7 +201,7 @@ Nothing is built when a mate is refused. The message names the field to change. 
 
 ## Edit Gear
 
-In the app: pick the gear's body (click it in the model, then run Edit Gear). The dialog opens with that gear's settings. Change them, and the gear is rebuilt in place, keeping its component, joint, position and links; a new tooth count or profile shift on a gear that meshes moves the gears it meshes with to fit (see "Editing linked gears").
+In the app: pick the gear's body (click it in the model, then run Edit Gear). The dialog opens with that gear's settings. Change them, and the gear is rebuilt in place, keeping its component, joint, position and links; a new tooth count or profile shift on a gear that meshes moves the gears it meshes with to fit (see "Editing linked gears"). For a gear that meshes, the Teeth field shows the ratio of each of its pairs and of its train with the teeth you type (see "The ratio in the dialogs").
 
 From a script: edit only works with `gear_id`, for example `{"gear_id": "g1"}`; a pick works only in the app. The script form only replies with the gear's saved settings and a note. To change a gear from a script, run `create` with `gear_id` and the new values.
 
@@ -245,6 +247,16 @@ A gear's type cannot change to or from a rack (a rack slides on a slider joint, 
 
 A linked gear or shaft neighbour whose placement cannot be found in the design makes the edit refuse (`the placement of gear g2, linked to gear g1, cannot be found`, on `gear_id`). A gear that is neither linked nor on the shaft is then simply not checked.
 
+## The ratio in the dialogs
+
+Mate Gear and Edit Gear show the ratio of the gears while you change them, in the hint of the field you size the gear with: Teeth, or Ratio when Mate Gear sizes the partner by ratio. It is worked out again as you type, from the gears and links saved in the design and the values in the dialog; nothing is built for it.
+
+- **Mate Gear:** `This pair: 38 : 20 = 1.9 : 1`, the partner's teeth to the picked gear's, then the same as turns: the picked gear turns 1.9 times for each turn of the partner. Sized by ratio, it starts with the teeth the ratio gives (`Partner: 38 teeth`), as teeth are whole numbers; a ratio that gives no whole number of teeth shows Mate's refusal with the nearest ratios that do. A rack partner shows how far it moves for each turn of the picked gear, and a gear on the same shaft that it turns with it.
+- **Edit Gear:** one line for each pair the gear meshes in, with the teeth in the dialog: `Pair g2 → g3: 30 : 20 = 1.5 : 1`. A gear with no mesh shows nothing, and neither does Create Gear for a new gear.
+- **The whole train:** `Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1`, from the gear the train was mated from to its last gear, and, for a train with one last gear, `g1 turns 1.9 times for each turn of g3` (said the other way round when the last gear turns faster, so the number is at least 1). A gear in mesh between two others (an idler) changes the direction, not the ratio; gears on one shaft turn together, so a compound train multiplies its pairs. A pinion and its ring turn the same way, two external gears opposite ways; across a crossed pair the direction depends on the hands and is not said. A rack at the end gives the mm it moves per turn. A train that branches has one line per last gear, at most six, then `and N more`.
+
+The hint is one line; SolidCraft does not take a line break in it. The same ratios are in List's reply (`trains`). In a design whose gears data is larger than 64,000 bytes (about 100 gears) the dialogs show no ratio, so that working it out stays well inside what SolidCraft lets a dialog's helper use; List still gives it.
+
 ## List
 
 Lists the gears in the design with their ids and settings, and the links between them. It changes nothing.
@@ -253,6 +265,7 @@ Lists the gears in the design with their ids and settings, and the links between
 - `links`: each link `{a, b, kind}`, where `kind` is `gear` (meshing on parallel axes), `internal` (a pinion and its ring gear), `rack` (a pinion and a rack), `crossed` (meshing on crossed axes) or `shaft` (`b` is on `a`'s shaft); `a` is the gear that was picked. A `gear` link also gives `ratio` (teeth of b / teeth of a) and `centre_distance`; an `internal` link `ratio` (positive: both turn the same way) and `centre_distance`; a `rack` link `pitch_line_distance` and `travel_per_turn` (mm the rack moves for one turn of the pinion), whichever of the two is `a`; a `crossed` link gives `ratio`, `centre_distance` and `shaft_angle` (degrees). A `shaft` link has nothing more. The numbers are left out when either gear's saved data cannot be read. A `gear` link's `centre_distance` is `null` when the saved pair has no working distance (profile shifts too large or too negative to mesh without play).
 - `lost_links` (only when there are some): links the design no longer holds. A `gear` or `crossed` link is lost when SolidCraft's gear link between the two joints is gone, and a `shaft` link when the gear's lock joint is gone. The next Create, Mate or Edit saves the design without them.
 - `dropped`: gears whose component or body is gone. Their links go with them.
+- `trains`: each gear train, a set of gears joined by links with at least one mesh, as `{root, ends}`. The `root` is the gear the train was mated from (no link's `b`); `ends` has one item per last gear (no link's `a`): its `gear`, its `ratio` (turns of the root for one turn of that gear; an idler drops out, gears on one shaft count once), its `direction` (`same` or `opposite` as the root, `null` when a crossed pair or a rack is on the way), and `text`, the same in words (`g1 → g3: 1.9 : 1, g3 turns the same way as g1`). A rack at the end gives `travel_per_turn` (mm it moves per turn of the root) instead of a ratio; a rack at the root gives `travel_per_turn` too (mm of the rack per turn of that end gear).
 - `untracked_links` (always given, empty when there are none): SolidCraft gear links between the axis joints of Gears gears (gears in the data, or a gear deleted by hand, by its joint's name `<id> Axis` or `<id> Shaft`) that no saved link explains, for example the link left behind by a gear deleted by hand. Each item gives the two `joints`, the `gears` they belong to, and the link's `ratio` (as SolidCraft gives it); a rack and pinion link (a rack's `<id> Slide` and a pinion's axis) gives `coupling: "rack_pinion"` instead of a ratio, which would be mm per degree, not a turn ratio. `list` only reports them; see "Things worth knowing" to remove one.
 - `unreadable`: a gear whose saved data cannot be read (damaged, or written in a shape this version does not know), with the reason. It is kept in the design as it is, and the other gears work as usual. Only editing, rebuilding or mating that gear is refused. A link that cannot be read is listed under `unreadable_links`, only when there is one.
 

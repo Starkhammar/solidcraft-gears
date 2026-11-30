@@ -7,6 +7,11 @@ license = "MIT"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# `just hook-check` only: the entries echo what the dialog hook answered instead of building, and
+# can seed a large design's gears data (crate::dialog::sample_store).
+hook-echo = []
+
 [dependencies]
 gear-math = { path = "../gear-math" }
 serde = { version = "1", features = ["derive"] }

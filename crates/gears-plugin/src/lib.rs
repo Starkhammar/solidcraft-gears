@@ -2,6 +2,7 @@
 
 pub mod bounds;
 pub mod build;
+pub mod dialog;
 pub mod edit_rules;
 pub mod entries;
 pub mod follow;
@@ -13,6 +14,7 @@ mod manifest;
 pub mod mate;
 pub mod mate_params;
 pub mod params;
+pub mod ratio;
 pub mod store;
 
 #[cfg(target_arch = "wasm32")]
@@ -21,7 +23,7 @@ mod wasm {
     use super::host::{Host, HostError, HostErrorKind};
     use serde_json::Value;
 
-    wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
+    wit_bindgen::generate!({ path: "wit", world: "command-dialog-plugin" });
 
     use craft::plugin::types::{CommandFailure, FieldFailure, PluginError};
     use craft::plugin::{commands, forms};
@@ -84,6 +86,10 @@ mod wasm {
             let params: Value = serde_json::from_str(&params).map_err(|e| {
                 PluginError::InvalidInput(FieldFailure { field: "params".into(), reason: e.to_string() })
             })?;
+            #[cfg(feature = "hook-echo")]
+            if let Some(reply) = crate::dialog::echo(&mut host, &params) {
+                return Ok(reply.to_string());
+            }
             entries::execute(&mut host, &entry, &params).map(|v| v.to_string()).map_err(|e| match e {
                 // SolidCraft shows only the reason, so it names the field too, once.
                 EntryError::Invalid(e) => {
@@ -91,6 +97,24 @@ mod wasm {
                 }
                 EntryError::Host(e) => to_plugin_error(e),
             })
+        }
+    }
+
+    impl exports::craft::plugin::dialog_provider::Guest for Plugin {
+        /// The dialog hook: hints only, and an empty reply for anything it cannot read, never an
+        /// error (SolidCraft fails a script's whole run on one; `crate::dialog`).
+        fn update_fields(entry: String, values: String) -> Result<String, PluginError> {
+            let values = serde_json::from_str::<Value>(&values).unwrap_or(Value::Null);
+            let reply = match crate::dialog::reads_design(&entry, &values).then(|| commands::run("storage.get", "{}")) {
+                // a design too large to read within the hook's fuel gets no hint
+                Some(Ok(storage)) if storage.len() <= crate::dialog::STORAGE_MAX => {
+                    crate::dialog::update_fields(&entry, &values, &storage)
+                }
+                _ => serde_json::json!({}),
+            };
+            #[cfg(feature = "hook-echo")]
+            let reply = crate::dialog::with_probe(reply);
+            Ok(reply.to_string())
         }
     }
 
