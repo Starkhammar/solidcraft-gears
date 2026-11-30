@@ -6,11 +6,12 @@ use gear_math::limits::{FACE_WIDTH_MAX, GROOVE_WIDTH_MIN, HELIX_ANGLE_MAX, ROW_W
 use gear_math::limits::{RACK_OVER_TEETH, RACK_TEETH_MAX, RACK_TEETH_MIN};
 use gear_math::rack::{rack_length, rack_pitch};
 use gear_math::spec::{GearSpec, Hand, MAX_TIP_DIAMETER, MAX_TWIST_TURNS};
-use serde_json::{json, Value};
+use serde_json::json;
 
-use crate::manual::draw::{angle_dimension, arrowhead, dialog_default, dimension, gap_dimension, gear, label, leader};
+use crate::manual::draw::{angle_dimension, arrowhead, dialog, dialog_default, dimension, gap_dimension, gear, label, leader};
+use crate::manual::draw::{moved, narrow_dimension};
 use crate::manual::draw::{radial_dimension, rack, ring, side_view, ARROW_LENGTH};
-use crate::manual::page::{num, Align, Item, Page, P, LABEL_HEIGHT};
+use crate::manual::page::{item_extent, num, Align, Item, Page, P, LABEL_HEIGHT};
 
 fn line(points: Vec<P>, construction: bool) -> Item {
     Item::Line { points, construction }
@@ -25,11 +26,6 @@ fn relabelled(items: Vec<Item>, to: P, how: Align) -> Vec<Item> {
             other => other,
         })
         .collect()
-}
-
-/// The gear the Create dialog makes with `params` and its defaults for the rest.
-fn dialog(params: Value) -> GearSpec {
-    crate::params::read_create(&params).expect("the page's gear is readable").spec
 }
 
 fn face_width_gears() -> [GearSpec; 3] {
@@ -74,14 +70,17 @@ pub(super) fn drawn_gears() -> Vec<(&'static str, GearSpec)> {
 pub fn face_width() -> Page {
     const SCALE: f64 = 2.0;
     const BASE: f64 = -2.0;
-    let mut picture = Vec::new();
+    let mut views = Vec::new();
     for (spec, x) in face_width_gears().into_iter().zip([-110.0, 0.0, 110.0]) {
         let tip = cyl_dims(&spec).tip_r * SCALE;
         let top = BASE + spec.face_width * SCALE;
-        picture.extend(side_view(&spec, [x, BASE], SCALE));
+        views.extend(side_view(&spec, [x, BASE], SCALE));
         let width = dimension([x + tip, BASE], [x + tip, top], -5.0, &format!("{} mm", num(spec.face_width)));
-        picture.extend(relabelled(width, [x + tip + 5.0, top + 3.5 + LABEL_HEIGHT], Align::Centre));
+        views.extend(relabelled(width, [x + tip + 5.0, top + 3.5 + LABEL_HEIGHT], Align::Centre));
     }
+    // the views with their dimensions centred on the page (each dimension stands on its view's right)
+    let (lo, hi) = views.iter().map(item_extent).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), r| (lo.min(r.min[0]), hi.max(r.max[0])));
+    let mut picture: Vec<Item> = views.into_iter().map(|i| moved(i, [-(lo + hi) / 2.0, 0.0])).collect();
     picture.push(label("Spur m2 z20 seen from the side, its axis upright, twice its size", [0.0, BASE - 7.0], Align::Centre));
     picture.push(label("The lines on it: teeth", [0.0, BASE - 14.0], Align::Centre));
     Page {
@@ -212,7 +211,9 @@ pub fn ring_rim() -> Page {
         picture.extend(ring(&spec, c, SCALE, 0.0));
         let text = format!("rim {} mm", num(spec.ring_rim));
         if outside - root < 2.5 * ARROW_LENGTH {
-            picture.extend(gap_dimension([x + root, Y], [x + outside, Y], &text, [x + outside + 14.0, Y - 14.0]));
+            // arrows from outside: in from the hole along the tooth space, and in from beyond the
+            // rim, whose tail carries the value
+            picture.extend(narrow_dimension([x + root, Y], [x + outside, Y], 6.5, &text));
         } else {
             let rim = radial_dimension(c, root, outside, 0.0, &text);
             picture.extend(relabelled(rim, [x + outside + 1.5, Y + LABEL_HEIGHT / 2.0], Align::Left));
@@ -263,11 +264,12 @@ pub fn rack_size() -> Page {
                 num(RACK_OVER_TEETH)
             ),
             format!(
-                "A rack has {} to {} teeth and is at most {} mm long.",
+                "A rack has {} to {} teeth and is at most {} mm long. The reference line is its pitch line,",
                 RACK_TEETH_MIN,
                 RACK_TEETH_MAX,
                 num(MAX_TIP_DIAMETER)
             ),
+            "where the gear's pitch circle rolls.".into(),
         ],
         see_also: vec![],
     }
@@ -320,7 +322,7 @@ pub fn position() -> Page {
     Page {
         picture,
         explanation: vec![
-            "Position X, Y and Z put the centre of the gear's lower face.".into(),
+            "Position X, Y and Z put the centre of the gear's lower face; Z is its height.".into(),
             "Axis is the way the gear's axis points: the gear turns about it on its joint.".into(),
             "A rebuild keeps where the gear stands and ignores these fields.".into(),
             "Mate places a partner by itself.".into(),

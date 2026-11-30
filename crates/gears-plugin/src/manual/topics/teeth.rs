@@ -11,7 +11,7 @@ use gear_math::phase::external_phase;
 use gear_math::spec::{GearSpec, ShiftMode};
 
 use crate::manual::draw::{angle_dimension, arc, circle, dialog_default, dimension, gap_dimension, gear, label};
-use crate::manual::draw::{leader, radial_dimension, teeth_row};
+use crate::manual::draw::{leader, narrow_dimension, radial_dimension, teeth_row, ARROW_LENGTH};
 use crate::manual::page::{num, Align, Item, Page, P, LABEL_HEIGHT, TEXT_HEIGHT};
 
 /// Where three variants stand side by side, and where two do.
@@ -114,22 +114,22 @@ pub(super) fn drawn_gears() -> Vec<(&'static str, GearSpec)> {
 }
 
 /// Whole gears drawn `scale` times their size side by side, each with its pitch circle, its pitch
-/// diameter dimensioned through the centre (the value on one line below the largest gear) and its name above.
+/// diameter dimensioned through the centre (the value just above the line, inside the circle: a
+/// leader out to it would cross the gear's outline) and its name above; one caption says what the
+/// arrows measure and what is orange.
 fn whole_gears(gears: [(GearSpec, String); 3], scale: f64) -> Vec<Item> {
     const Y: f64 = 15.0;
     let top = gears.iter().map(|(s, _)| cyl_dims(s).tip_r * scale).fold(0.0, f64::max);
-    let bottom = top;
     let mut picture = Vec::new();
     for ((spec, name), x) in gears.iter().zip(THREE) {
         let d = cyl_dims(spec);
         let (c, pitch) = ([x, Y], d.pitch_r * scale);
         picture.push(gear(spec, c, scale, 0.0));
         picture.push(circle(c, pitch, true));
-        // the value below the gear, clear of its pitch circle and of the dimension line, naming what it measures
-        let diameter = radial_dimension(c, -pitch, pitch, 0.0, &format!("pitch diameter {} mm", num(2.0 * d.pitch_r)));
-        picture.extend(relabelled(diameter, [x, Y - bottom - 4.0], Align::Centre));
+        picture.extend(radial_dimension(c, -pitch, pitch, 0.0, &format!("{} mm", num(2.0 * d.pitch_r))));
         picture.push(label(name, [x, Y + top + 3.0 + LABEL_HEIGHT], Align::Centre));
     }
+    picture.push(label("The arrows: each gear's pitch diameter. Orange: its pitch circle", [0.0, Y - top - 5.0], Align::Centre));
     picture
 }
 
@@ -411,7 +411,8 @@ pub fn root_fillet() -> Page {
 }
 
 /// Tooth chamfer: one tooth of the default gear seen from the side (face width across, tip at the
-/// top) 8 times its size, with chamfers of 0, 0.5 and 0.75 mm: 45° cut off its corners at the tip.
+/// top) 8 times its size, with chamfers of 0, 0.5 and 0.75 mm: 45° cut off its corners at the tip,
+/// each cut's width dimensioned at its right corner.
 /// The brief's 1 mm is refused at module 2.
 pub fn tooth_chamfer() -> Page {
     const SCALE: f64 = 8.0;
@@ -433,9 +434,19 @@ pub fn tooth_chamfer() -> Page {
         }
         outline.push([left, bottom]);
         picture.push(line(outline));
-        if chamfer == 0.75 {
-            // the cut's width at the right corner, dimensioned above it; its value is the tooth's name
-            let size = dimension([right - cut, top], [right, top], 4.0, &format!("{} mm", num(chamfer)));
+        if chamfer > 0.0 {
+            // the cut's width at the right corner, dimensioned above it (arrows from outside when
+            // it is too narrow for them inside); its value is the tooth's name
+            let (a, b) = ([right - cut, top], [right, top]);
+            let value = format!("{} mm", num(chamfer));
+            let size = if cut < 2.5 * ARROW_LENGTH {
+                let (da, db) = ([a[0], top + 4.0], [b[0], top + 4.0]);
+                let mut items = vec![line(vec![a, [a[0], top + 5.5]]), line(vec![b, [b[0], top + 5.5]])];
+                items.extend(narrow_dimension(da, db, ARROW_LENGTH + 4.0, &value));
+                items
+            } else {
+                dimension(a, b, 4.0, &value)
+            };
             picture.extend(relabelled(size, [right - cut / 2.0, names_top], Align::Centre));
         } else {
             let name = if chamfer > 0.0 { format!("{} mm", num(chamfer)) } else { "No chamfer".into() };
