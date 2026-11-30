@@ -1523,10 +1523,10 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
     next sketch got 3.
   - A sketch on an explicit world plane lands in the active component; `component.list {}` gives
     `"active"` (0: the root) and lists the root as component 0 with its `sketches` by name. The
-    manual activates the root for the drawing (`component.activate.parent`) and the user's
-    component again after it by its numeric id (`component.activate {component: 1}`), so the page
-    is never inside a gear's component: checked on `spur-pair.sc` with `Spur m2 z20` active, the
-    page's six sketches are on the root and `active` is 1 after the run and after Close.
+    manual activates the root for the drawing and the user's component again after it (below),
+    so the page is never inside a gear's component: checked on `spur-pair.sc` with `Spur m2 z20`
+    active, the page's six sketches are on the root and `active` is 1 after the run and after
+    Close.
   - **A failed command fails the whole plugin run**, even when the plugin ignores the failure:
     a probe calling `timeline.delete {features: [999]}` and carrying on failed with `Gears: command
     timeline.delete failed: invalid parameters for timeline.delete: no feature 999`. So nothing
@@ -1534,7 +1534,33 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
   - `document.inspect {"timeline": false, "bodies": false}` lists the design's `sketches` with
     their `id` and `name` (and curves, dof, profiles, status), in every component: one call tells
     which recorded ids still exist. With `"timeline": "summary"` it also lists each feature as
-    `{id, name, type}` (`"Sketch"`, `"ExtrudeFeature"`).
+    `{id, name, type}` (`"Sketch"`, `"ExtrudeFeature"`), in timeline order, the features inside
+    components too.
+  - **A sketch takes the features built on it with it**: an extrude of `Manual Picture` and its
+    bodies (`My Plate`, `My Plate (2)`, `My Plate (3)`) went with the page. `timeline.dependents
+    {feature: id}` tells before: `{"deleted_with_it": ["My Extrude"], "would_fail": []}` for the
+    extruded sketch, both empty for a sketch nothing is built on. So the plugin asks it of each of
+    the page's sketches when any feature follows the page's first sketch in the timeline, and
+    deletes nothing of a page the user built on: Create, Mate and Edit leave the page and add a
+    `manual_page_kept` warning naming the feature; the Manual and Close refuse, naming it
+    (checked on 0.52.0 by `just manual-check`: Create's reply holds the warning, `My Extrude` and
+    the page stay; Close fails with `your feature "My Extrude" is built on its sketch "Manual
+    Picture"`; once `My Extrude` is deleted, Close removes the page).
+  - **A sketch's name is unique in the whole design**, across components:
+    `sketch.create` of a name another sketch holds fails (`another feature is called `Manual
+    Text``), also from a nested component for a root sketch's name. So the page is drawn under the
+    first free series of names (`Manual Picture (2)`, `Manual Text (2)`, `Manual Text 2 (2)`, …
+    when one plain name is taken; checked with a user sketch `Manual Text`), and removal goes by
+    the record.
+  - **A failed plugin run changes nothing**: a probe build that made a cylinder and then failed
+    (`timeline.delete` of a missing id) left `body_count` 0 (a plugin case with `expect: {error,
+    model}`; the same case expecting 1 body failed with "model.body_count is 0").
+  - `component.activate {component: 0}` (or `"root"`) activates the design from any depth, unlike
+    `component.activate.parent` (one level up). `component.list` gives `active_path`, the
+    placements down to the active component (`[2, 4]` for B inside A), and
+    `component.activate {component: 3, occurrence: 4}` activates it again at that placement. The
+    manual uses both: with B active two levels down, the page is drawn on the root and B is active
+    again after.
   - The manual records its page in the plugin's document, `manual_page: {"sketches": [{id,
     name}]}`. It removes exactly the recorded sketches that `document.inspect` still shows under
     the same id and name, in one `timeline.delete` by id. Without a record (a page drawn before
@@ -1542,7 +1568,8 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
     `Manual Text <n>`, but only when the root holds both `Manual Picture` and `Manual Text`. Create,
     Mate and Edit run the same removal after their `component.list` (reconcile), at no host call
     when there is no record and no page. With a page it costs them 2 host calls
-    (`document.inspect`, `timeline.delete`; Edit 3, as it then saves) and under 1e7 fuel: the
+    (`document.inspect`, `timeline.delete`; Edit 3, as it then saves; plus one
+    `timeline.dependents` a page sketch when a feature follows the page) and under 1e7 fuel: the
     heaviest pinned rebuild, `edit-pinion-395-in-400-wider`, passes at 1.1225e10 fuel and runs out
     at 1.12203e10 alone, and passes at 1.12297e10 and runs out at 1.1225e10 after a kept manual
     run (searched to 5e6, a scratch copy of the package with the fuel set, 2026-11-30).
@@ -1572,10 +1599,11 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
   The manual's camera (`page_camera` in `render.rs`) is made from the page frame and the part
   of the app's view its panels leave free, measured on a 2692 x 1626 window: the ribbon about the
   top 20 %, the Browser the left 19 % (to about 85 % of the height), the History bar the bottom
-  7 %, the view cube the top right corner. The page frame is centred in x 21 % to 97 %, y 22 % to
-  91 % with 4 % to spare: distance 423.913, target (-50.5317, 22.0435, 0). A snapshot at 2692 x
-  1626 with the panels drawn over it shows the frame at about x 27 % to 91 %, y 23 % to 90 %,
-  clear of them all. `view.home` stays the fallback (`PageView::IsoHome`).
+  7 %, the view cube the top right corner. The page frame is centred in x 22 % to 90 %, y 23 % to
+  87 % with 4 % to spare (the view cube from about x 91 %, a floating view toolbar at the bottom
+  centre at about y 89 % to 93 %): distance 457.0313, target (-36.3196, 18.2813, 0). A snapshot
+  at 2692 x 1626 with the panels drawn over it shows the frame at about x 26 % to 86 %, y 24 % to
+  86 %, clear of them all. `view.home` stays the fallback (`PageView::IsoHome`).
 - **Planes.** A sketch on `{"origin": [0,0,0], "x_dir": [1,0,0], "y_dir": [0,1,0]}` reads upright
   in `--view top` (x right, y up). On `"XZ"` sketch y runs along −Z, so text there reads upside
   down from the front. The plane `x_dir [0.70710678, 0.70710678, 0]`, `y_dir [-0.40824829,

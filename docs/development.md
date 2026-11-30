@@ -46,7 +46,7 @@ The pictures in `docs/images/` are made with what the repository already has; no
 
 - `showcase.png`, `types.png`, `ring-pair.png`, `rack-pair.png`: `sh tools/showcase/make.sh` (after `just build`) runs the scenes in `tools/showcase/*.json` through the plugin's own `create` and `mate` entries, headless, and draws each with `solidcraft-cli snapshot ... --camera ... --no-grid --no-axes --quality fine --body "gN Gear:color=#rrggbb"`. About 80 seconds.
 - `icons.png`: `sh tools/icons/contact-sheet.sh` draws the 14 icons of `gears/icons/` with `rsvg-convert` and ImageMagick's `magick montage` (tools of the development machine, not dependencies of the build).
-- `manual-start-here.png`, `manual-backlash.png`, `manual-pinion-in-ring.png`: headless renders of the pages as the plugin draws them, with the entry's own camera at the app window's size (`solidcraft-cli snapshot target/manual/<topic>.json --width 2692 --height 1626 --no-grid --no-axes --camera <the reply's camera>`, scripts from `just manual-scripts`), cropped to the part of the view the app's panels leave free (`magick ... -crop 2046x1122+565+358 +repage -resize 1600x`).
+- `manual-start-here.png`, `manual-backlash.png`, `manual-pinion-in-ring.png`: headless renders of the pages as the plugin draws them, with the entry's own camera at the app window's size (`solidcraft-cli snapshot target/manual/<topic>.json --width 2692 --height 1626 --no-grid --no-axes --camera <the reply's camera>`, scripts from `just manual-scripts`), cropped to the part of the view the app's panels leave free (`magick ... -crop 1831x1041+592+374 +repage -resize 1600x`: x 22 % to 90 %, y 23 % to 87 %).
 
 ## Working on Gears
 

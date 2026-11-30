@@ -77,7 +77,7 @@ The page is made of sketches named `Manual Picture`, `Manual Text`, `Manual Text
 - the next Create Gear, Mate Gear or Edit Gear removes it before building (List leaves it);
 - one **Undo** after the Manual removes it, since each run is one undo step.
 
-Only the sketches the plugin recorded are removed, so a sketch of your own with a similar name stays. The page never touches your gears, their links or which component is active. SolidCraft 0.52.0 does not show a sketch-only result in a dialog's live preview, so the page appears when you press Run, not while the dialog is open.
+Only the sketches the plugin recorded are removed (a page drawn by an earlier build, with no record, only as a whole set of sketches named `Manual Picture`, `Manual Text`, …), so a sketch of your own stays, whatever its name. If one of the page's names is already taken in your design, the page is drawn under the next free set (`Manual Picture (2)`, `Manual Text (2)`, …). Nothing you made is ever deleted: if you build a feature on a page's sketch (an extrude of the picture, say), Create, Mate and Edit leave the page where it is and say so in a warning, and the Manual and Close the manual refuse, naming your feature, until you delete it or build it on a sketch of your own. The page never touches your gears, their links or which component is active. SolidCraft 0.52.0 does not show a sketch-only result in a dialog's live preview, so the page appears when you press Run, not while the dialog is open.
 
 From a script, `plugin.run` with entry `manual` and `{"topic": "<id>"}` draws a page (the ids are the manifest's, such as `pressure_angle`); `{"topic": "close"}` removes it.
 
