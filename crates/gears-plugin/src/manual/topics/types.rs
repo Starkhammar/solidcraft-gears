@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use gear_math::dims::{cyl_dims, ring_outer_radius};
 use gear_math::internal::{internal_geometry, internal_phase};
-use gear_math::limits::{GROOVE_WIDTH_MIN, HELIX_ANGLE_MAX, RACK_TEETH_MAX, RACK_TEETH_MIN, RING_TEETH_MIN, ROW_WIDTH_MIN, TEETH_MAX};
+use gear_math::limits::{GROOVE_WIDTH_MIN, HELIX_ANGLE_MAX, RACK_TEETH_MAX, RACK_TEETH_MIN, RING_TEETH_MAX, RING_TEETH_MIN, ROW_WIDTH_MIN};
 use gear_math::rack::{rack_length, rack_pitch};
 use gear_math::rack_pair::{pinion_on_rack_phase, rack_geometry};
 use gear_math::spec::{GearSpec, Hand, MAX_TIP_DIAMETER};
@@ -267,7 +267,7 @@ pub fn ring_gear() -> Result<Page, String> {
         explanation: vec![
             "Teeth on the inside of a rim; a pinion inside turns the same way as the ring. Choose it".into(),
             "for a compact reduction, or for a planetary set: planet gears that circle a central sun".into(),
-            format!("gear inside the ring. A ring gear has {} to {} teeth, and no bore, hub or spokes.", RING_TEETH_MIN, TEETH_MAX),
+            format!("gear inside the ring. A ring gear has {} to {} teeth, and no bore, hub or spokes.", RING_TEETH_MIN, RING_TEETH_MAX),
         ],
         see_also: vec!["ring_rim", "pinion_in_ring"],
     })

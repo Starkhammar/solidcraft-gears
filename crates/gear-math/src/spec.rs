@@ -361,8 +361,8 @@ impl GearSpec {
     // `!(x >= y)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_ring(&self) -> Result<(), SpecError> {
-        if !(RING_TEETH_MIN..=TEETH_MAX).contains(&self.teeth) {
-            return err("teeth", format!("a ring gear needs {RING_TEETH_MIN} to {TEETH_MAX} teeth"));
+        if !(RING_TEETH_MIN..=RING_TEETH_MAX).contains(&self.teeth) {
+            return err("teeth", format!("a ring gear needs {RING_TEETH_MIN} to {RING_TEETH_MAX} teeth"));
         }
         if !(self.ring_rim >= self.module) {
             return err("ring_rim", "rim thickness must be at least one module");

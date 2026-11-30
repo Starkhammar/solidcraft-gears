@@ -17,8 +17,9 @@ pub const MODULE_MAX: f64 = 20.0;
 /// Teeth of a spur, helical, herringbone or double helical gear.
 pub const TEETH_MIN: u32 = 4;
 pub const TEETH_MAX: u32 = 400;
-/// Teeth of a ring gear (at most `TEETH_MAX`).
+/// Teeth of a ring gear. Its most is the wheels' most (a test holds them equal).
 pub const RING_TEETH_MIN: u32 = 10;
+pub const RING_TEETH_MAX: u32 = 400;
 /// Teeth of a rack.
 pub const RACK_TEETH_MIN: u32 = 4;
 pub const RACK_TEETH_MAX: u32 = 200;
@@ -100,6 +101,13 @@ mod tests {
         s
     }
 
+    /// A ring takes as many teeth as a wheel: the smallest ring's search and Mate's partner range
+    /// rely on it, so the two may not drift apart unnoticed.
+    #[test]
+    fn a_ring_has_at_most_a_wheels_teeth() {
+        assert_eq!(RING_TEETH_MAX, TEETH_MAX);
+    }
+
     #[test]
     fn limits_are_the_rules_validate_applies() {
         // module, at z20: 440 mm across at the largest
@@ -116,6 +124,8 @@ mod tests {
         assert_eq!(refused(GearSpec { teeth: TEETH_MIN - 1, addendum: 0.5, ..d() }), "teeth");
         accepted(GearSpec { teeth: RING_TEETH_MIN, ..ring() });
         assert_eq!(refused(GearSpec { teeth: RING_TEETH_MIN - 1, ..ring() }), "teeth");
+        accepted(GearSpec { teeth: RING_TEETH_MAX, module: 1.0, ..ring() });
+        assert_eq!(refused(GearSpec { teeth: RING_TEETH_MAX + 1, module: 1.0, ..ring() }), "teeth");
         accepted(GearSpec { teeth: RACK_TEETH_MIN, ..rack() });
         assert_eq!(refused(GearSpec { teeth: RACK_TEETH_MIN - 1, ..rack() }), "teeth");
         accepted(GearSpec { teeth: RACK_TEETH_MAX, module: 1.0, ..rack() });

@@ -91,7 +91,7 @@ mod tests {
     use gear_math::dims::{cyl_dims, stated_least_ring_backlash, undercut_free_shift};
     use gear_math::limits::{ADDENDUM_MAX, BACKLASH_MAX, CHAMFER_PER_MODULE, DEDENDUM_MAX, DEDENDUM_OVER_ADDENDUM};
     use gear_math::limits::{MODULE_MAX, MODULE_MIN, PRESSURE_ANGLE_MAX, PRESSURE_ANGLE_MIN, SHIFT_MAX, SHIFT_MIN};
-    use gear_math::limits::{RING_TEETH_MIN, SMALL_MODULE, TEETH_MAX, TEETH_MIN};
+    use gear_math::limits::{RING_TEETH_MAX, RING_TEETH_MIN, SMALL_MODULE, TEETH_MAX, TEETH_MIN};
     use gear_math::limits::{FACE_WIDTH_MAX, GROOVE_WIDTH_MIN, HELIX_ANGLE_MAX, ROW_WIDTH_MIN, THIN_FACE};
     use gear_math::limits::{RACK_OVER_TEETH, RACK_TEETH_MAX, RACK_TEETH_MIN};
     use gear_math::limits::{BODY_COUNT_MAX, BODY_COUNT_MIN, BORE_OVERSIZE_MAX, HUB_OVER_BORE, KEYWAY_HUB_MARGIN};
@@ -231,7 +231,7 @@ mod tests {
             ("helical", format!("0 to {}°", num(HELIX_ANGLE_MAX))),
             ("double_helical", format!("{} mm", num(ROW_WIDTH_MIN))),
             ("double_helical", format!("{} mm", num(GROOVE_WIDTH_MIN))),
-            ("ring", format!("{} to {} teeth", RING_TEETH_MIN, TEETH_MAX)),
+            ("ring", format!("{} to {} teeth", RING_TEETH_MIN, RING_TEETH_MAX)),
             ("rack", format!("{} to {} teeth", RACK_TEETH_MIN, RACK_TEETH_MAX)),
             ("rack", format!("{} mm", num(MAX_TIP_DIAMETER))),
             ("pinion_in_ring", format!("{:.3} mm", stated_least_ring_backlash(2.0))),
@@ -384,13 +384,13 @@ mod tests {
         assert_eq!(rows, 6);
     }
 
-    /// The Ring gear page says 10 to 400 teeth: `validate_ring`'s range, whose upper end is the
-    /// wheels' TEETH_MAX (limits.rs ties only the lower end).
+    /// The Ring gear page says 10 to 400 teeth: `validate_ring`'s range, `RING_TEETH_MIN` to
+    /// `RING_TEETH_MAX` (limits.rs ties both ends; this holds the page's quoted end to the rule).
     #[test]
-    fn ring_teeth_end_at_teeth_max() {
+    fn ring_teeth_end_at_ring_teeth_max() {
         let ring = |teeth| GearSpec { gear_type: GearType::Ring, teeth, module: 1.0, ring_rim: 5.0, ..GearSpec::default() };
-        assert_eq!(ring(TEETH_MAX).validate(), Ok(()));
-        assert_eq!(ring(TEETH_MAX + 1).validate().unwrap_err().field, "teeth");
+        assert_eq!(ring(RING_TEETH_MAX).validate(), Ok(()));
+        assert_eq!(ring(RING_TEETH_MAX + 1).validate().unwrap_err().field, "teeth");
     }
 
     /// The closed outlines of a page with more than `fewest` points.
