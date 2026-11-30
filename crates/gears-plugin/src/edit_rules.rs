@@ -237,6 +237,8 @@ pub fn check_edit(
     .into_iter()
     .find(|(_, changed)| *changed)
     .map(|(key, _)| shown(key));
+    // the changed tooth count or shift, as a refusal names it
+    let moving = MOVING_FIELDS.iter().find(|(_, changes)| changes(old, new)).map(|(key, _)| shown(key));
     let towards = |m: &Frame| dot(std::array::from_fn(|i| m.origin[i] - f.origin[i]), f.z);
     // The work every re-check of this run may spend together, and what each partner's spent.
     let run = RunWork::new();
@@ -267,14 +269,19 @@ pub fn check_edit(
         // its factor stays 1 as mated.
         let narrower = new.face_width.min(mate.spec.face_width);
         let in_contact = (shared / narrower).clamp(0.0, 1.0);
+        // (a change of teeth or shift too: it changes the transverse contact ratio of a pair that
+        // may share less than its narrower face)
         let narrowed = |contact_ratio: f64, overlap_ratio: f64| -> Result<(), SpecError> {
             let total = contact_ratio + overlap_ratio * in_contact;
-            if width_changed && (total < 1.0 || total.is_nan()) {
-                let reason = format!(
-                    "with this change gear {id} and gear {other} would mesh with a contact ratio of {total:.2}, under 1: \
-                     the face is too narrow for the teeth to overlap enough at this helix angle (the teeth and shift cannot change while they mesh), so keep it wider"
-                );
-                return Err(SpecError { field: "face_width", reason });
+            if (width_changed || moving.is_some()) && (total < 1.0 || total.is_nan()) {
+                let start = format!("with this change gear {id} and gear {other} would mesh with a contact ratio of {total:.2}, under 1");
+                return Err(match moving {
+                    Some(field) if !width_changed => SpecError { field, reason: format!("{start}, over the length of the teeth they share") },
+                    _ => SpecError {
+                        field: "face_width",
+                        reason: format!("{start}: the face is too narrow for the teeth to overlap enough at this helix angle, so keep it wider"),
+                    },
+                });
             }
             Ok(())
         };
@@ -1341,8 +1348,7 @@ mod tests {
     }
 
     /// A helical pair narrowed until the overlap of its teeth no longer makes its contact ratio up
-    /// to 1 is refused on face_width, saying so for the edit (the teeth and shift that could raise
-    /// it are locked while the gears mesh): helical z20 + z40 at 30 degrees, helix 45, addendum
+    /// to 1 is refused on face_width, saying so for the edit: helical z20 + z40 at 30 degrees, helix 45, addendum
     /// 0.5, dedendum 0.75, no shift: transverse ratio 0.451, overlap ratio 1.125 at width 10,
     /// 0.450 at width 4 (0.90 in all).
     #[test]
@@ -1355,10 +1361,28 @@ mod tests {
         assert_eq!(
             e.reason,
             "with this change gear g1 and gear g2 would mesh with a contact ratio of 0.90, under 1: the face is too narrow for the teeth \
-             to overlap enough at this helix angle (the teeth and shift cannot change while they mesh), so keep it wider"
+             to overlap enough at this helix angle, so keep it wider"
         );
         assert!(built_nothing(&host));
-        edit(&mut host, "g1", with(&short, json!({"face_width": 6}))).unwrap();
+        edit(&mut host, "g1", with(&short, json!({"face_width": 6.5}))).unwrap();
+    }
+
+    /// A change of teeth is held to the same rule over the length the two share: g1 (helical z20,
+    /// addendum 0.5, 10 wide) with a partner of its own width 4 (z 3..7), rebuilt 6.6 wide (they
+    /// share 3.6 mm: 0.8045 + 0.2177 x 3.6 / 4 = 1.0005 with 19 teeth), then given 17 teeth: 0.7999 +
+    /// 0.1960 = 0.996, refused on teeth, though Mate's check of the pair (which counts the narrower
+    /// face, 1.018) passes; 19 teeth are accepted.
+    #[test]
+    fn a_change_of_teeth_counts_the_length_the_pair_shares() {
+        let pinion = json!({"type": "helical", "hand": "right", "helix_angle": 20, "addendum": 0.5, "bore_type": "none", "face_width": 6.6});
+        let mut host = pair(with(&pinion, json!({"face_width": 10})), json!({"own_face_width": true, "face_width": 4}));
+        edit(&mut host, "g1", pinion.clone()).unwrap();
+        host.calls.clear();
+        let e = refused(edit(&mut host, "g1", with(&pinion, json!({"teeth": 17}))));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert_eq!(e.reason, "with this change gear g1 and gear g2 would mesh with a contact ratio of 1.00, under 1, over the length of the teeth they share");
+        assert!(built_nothing(&host));
+        edit(&mut host, "g1", with(&pinion, json!({"teeth": 19}))).unwrap();
     }
 
     /// The overlap ratio counts only the axial length the two gears share, not the narrower face
@@ -1388,7 +1412,7 @@ mod tests {
                 e.reason,
                 format!(
                     "with this change gear g1 and gear g2 would mesh with a contact ratio of {total}, under 1: the face is too narrow for the teeth \
-                     to overlap enough at this helix angle (the teeth and shift cannot change while they mesh), so keep it wider"
+                     to overlap enough at this helix angle, so keep it wider"
                 ),
                 "{mate}"
             );
