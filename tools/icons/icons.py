@@ -59,7 +59,7 @@ def prism(contours, frame, w0, w1, sides=GREY, cap=FACE, cap_at=None, smooth=(),
     contours: closed outlines in (u, v), the outer one counter-clockwise, holes clockwise. The
     contours whose indices are in smooth (circles) draw each run of equally shaded sides as one
     band. marks(i): polygons drawn over the side from point i to i + 1 of the first contour, as
-    (fill, [(u, v, w) points]), drawn right after that side. cap: the cap's fill, or None for no cap; the
+    (fill, outline width or None, [(u, v, w) points]), drawn right after that side. cap: the cap's fill, or None for no cap; the
     cap is drawn at w1 (cap_at overrides) when w points at the viewer, else at w0."""
     quads = []
     for c, pts in enumerate(contours):
@@ -86,7 +86,7 @@ def prism(contours, frame, w0, w1, sides=GREY, cap=FACE, cap_at=None, smooth=(),
             ends = run + [(run[-1] + 1) % n]
             q3 = [frame.world(*pts[i], w1) for i in ends] + [frame.world(*pts[i], w0) for i in ends[::-1]]
             depth = sum(sum(p) for p in q3) / len(q3)
-            lines = [(fill, EDGE, [frame.at(*p) for p in poly]) for fill, poly in marks(run[0])] if marks and c == 0 else []
+            lines = [(fill, w, [frame.at(*p) for p in poly]) for fill, w, poly in marks(run[0])] if marks and c == 0 else []
             quads.append((depth, fills[run[0]], [iso(*p) for p in q3], lines))
     shapes = []
     for _, fill, q, lines in sorted(quads, key=lambda t: t[0]):
@@ -169,32 +169,28 @@ def icon_gear():
     return "Gear", gear(AXIS_X)
 
 
-# The gear types share one body: 6 big teeth on a thick gear. A helical gear is told by a dark
-# stripe across each tooth top along the tooth line, not by a twisted body: an icon is a sign, and
-# the straight body keeps its sides in a plain back-to-front order.
+# The gear types share one body: 6 big teeth on a thick gear. A helical gear is told by a thin
+# grey stripe across each tooth top along the tooth line, not by a twisted body: an icon is a sign,
+# and the straight body keeps its sides in a plain back-to-front order.
 TYPE = dict(z=6, ro=27.0, ri=17.0, tip=0.21, root=0.33)
-STRIPE = 0.34                           # a stripe's width, as a share of the tooth top
+STRIPE = 0.32                           # a stripe's width, as a share of the tooth top
 
 
-def typed_gear(frame, w0, w1, marks=None, cap=FACE, groove=0.0):
-    """The type icons' gear from w0 to w1, marks(p1, p2) on each tooth top, and a dark groove of
-    that width round the middle of every side."""
+def typed_gear(frame, w0, w1, marks=None, cap=FACE):
+    """The type icons' gear from w0 to w1, with marks(p1, p2) on each tooth top."""
     pts = gear_outline(TYPE["z"], TYPE["ro"], TYPE["ri"], tip=TYPE["tip"], root=TYPE["root"])
-    wm, g = (w0 + w1) / 2, groove / 2
     def on_top(i):                      # point 4k + 1 to 4k + 2 is the top of tooth k
-        p1, p2 = pts[i], pts[(i + 1) % len(pts)]
-        band = [(HOLE, [(*p1, wm + g), (*p2, wm + g), (*p2, wm - g), (*p1, wm - g)])] if groove else []
-        return (marks(p1, p2) if marks and i % 4 == 1 else []) + band
+        return marks(pts[i], pts[i + 1]) if marks and i % 4 == 1 else []
     return prism([pts], frame, w0, w1, marks=on_top, cap=cap)
 
 
 def stripe(p1, p2, s0, wa, s1, wb):
-    """A dark stripe across a tooth top from p1 to p2: its centre line runs from the share s0 of
+    """A grey stripe across a tooth top from p1 to p2: its centre line runs from the share s0 of
     the top at wa to s1 at wb."""
     at = lambda s, w: (p1[0] + s * (p2[0] - p1[0]), p1[1] + s * (p2[1] - p1[1]), w)
     h = STRIPE / 2
     clamp = lambda s: min(1.0, max(0.0, s))
-    return (OUT, [at(clamp(s0 - h), wa), at(clamp(s0 + h), wa), at(clamp(s1 + h), wb), at(clamp(s1 - h), wb)])
+    return (DARK, None, [at(clamp(s0 - h), wa), at(clamp(s0 + h), wa), at(clamp(s1 + h), wb), at(clamp(s1 - h), wb)])
 
 
 def right(w0, w1):
@@ -230,10 +226,13 @@ def icon_herringbone():
 
 
 def icon_double_helical():
-    # the herringbone's V split by a dark groove round the middle
-    t, gap = 34.0, 7.0
-    marks = lambda p1, p2: right(gap / 2, t / 2)(p1, p2) + left(-t / 2, -gap / 2)(p1, p2)
-    return "Double helical gear", typed_gear(AXIS_X, -t / 2, t / 2, marks, groove=gap) + bore(AXIS_X, t / 2, 6.0)
+    # two rows on one axis with a gap between them: the far row's face, seen in the gap, is dark
+    # grey (the blue stays on the front face) and plain, its tooth lines left out as clutter
+    t, gap = 34.0, 11.0
+    back = typed_gear(AXIS_X, -t / 2, -gap / 2, cap=DARK)
+    hub = prism([circle(TYPE["ri"] - 6.0)], AXIS_X, -gap / 2, gap / 2, cap=None, smooth=(0,))
+    front = typed_gear(AXIS_X, gap / 2, t / 2, right(gap / 2, t / 2))
+    return "Double helical gear", back + hub + front + bore(AXIS_X, t / 2, 6.0)
 
 
 def icon_ring():
