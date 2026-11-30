@@ -1,0 +1,8 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "spur", "teeth": 20, "pos_x": -107.5, "pos_y": -22.5}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "helical", "teeth": 20, "face_width": 12, "pos_x": -42.5, "pos_y": 42.5}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "herringbone", "teeth": 20, "face_width": 14, "pos_x": 22.5, "pos_y": 107.5}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "double_helical", "teeth": 20, "face_width": 14, "groove_width": 4, "pos_x": -22.5, "pos_y": -107.5}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "ring", "form": "straight", "teeth": 36, "ring_rim": 5, "pos_x": 42.5, "pos_y": -42.5}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "rack", "form": "straight", "teeth": 10, "rack_height": 12, "pos_x": 76, "pos_y": 16}}}
+]}

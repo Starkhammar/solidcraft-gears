@@ -1,0 +1,11 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "spur", "teeth": 20, "pos_x": 0, "pos_y": 0, "bore_type": "hex", "bore_diameter": 6}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "ring", "teeth": 56, "ring_rim": 6, "angle": 0}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "spur", "teeth": 36, "pos_x": 175, "pos_y": 0, "bore_type": "round", "bore_diameter": 8, "hub": true, "hub_diameter": 20, "hub_height": 8, "set_screw": "M3", "body_style": "spokes", "body_count": 5, "rim_thickness": 4}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g3", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 18, "angle": 90, "bore_type": "round", "bore_diameter": 5, "keyway": true, "keyway_width": 2, "keyway_depth": 1}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "herringbone", "teeth": 32, "face_width": 14, "pos_x": -15, "pos_y": 160, "bore_type": "round", "bore_diameter": 8, "body_style": "holes", "body_count": 6, "rim_thickness": 5}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "helical", "teeth": 24, "face_width": 12, "pos_x": 105, "pos_y": 100, "bore_type": "d", "bore_diameter": 6}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g6", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 16, "angle": 0, "bore_type": "same"}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "rack", "form": "straight", "teeth": 24, "rack_height": 12, "pos_x": -60, "pos_y": -125}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g8", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 16, "rack_offset": 20, "bore_type": "round", "bore_diameter": 5}}}
+]}

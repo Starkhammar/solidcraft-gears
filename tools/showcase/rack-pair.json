@@ -1,0 +1,4 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "rack", "form": "straight", "teeth": 24, "rack_height": 12, "pos_x": 0, "pos_y": 0}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 16, "rack_offset": 20, "bore_type": "round", "bore_diameter": 5}}}
+]}

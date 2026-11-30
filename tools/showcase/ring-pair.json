@@ -1,0 +1,37 @@
+{
+  "commands": [
+    {
+      "command": "plugin.run",
+      "params": {
+        "path": "@GEARS@",
+        "approval": "@APPROVAL@",
+        "entry": "create",
+        "params": {
+          "type": "spur",
+          "teeth": 20,
+          "pos_x": 0,
+          "pos_y": 0,
+          "bore_type": "hex",
+          "bore_diameter": 6
+        }
+      }
+    },
+    {
+      "command": "plugin.run",
+      "params": {
+        "path": "@GEARS@",
+        "approval": "@APPROVAL@",
+        "entry": "mate",
+        "params": {
+          "gear_id": "g1",
+          "relation": "meshes",
+          "size_by": "teeth",
+          "type": "ring",
+          "teeth": 56,
+          "ring_rim": 6,
+          "angle": 0
+        }
+      }
+    }
+  ]
+}
