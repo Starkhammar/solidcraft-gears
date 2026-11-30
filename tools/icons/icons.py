@@ -60,13 +60,12 @@ def shade(n, shades):
     return top if n[2] / l > 0.5 else (left if n[1] / l > 0.5 else rest)
 
 
-def prism(contours, frame, w0, w1, sides=GREY, cap=FACE, cap_at=None, smooth=(), marks=None):
+def prism(contours, frame, w0, w1, sides=GREY, cap=FACE, cap_at=None, smooth=()):
     """Shapes of a prism: its visible sides back to front, then its cap.
 
     contours: closed outlines in (u, v), the outer one counter-clockwise, holes clockwise. The
     contours whose indices are in smooth (circles) draw each run of equally shaded sides as one
-    band. marks(i): polygons drawn over the side from point i to i + 1 of the first contour, as
-    (fill, outline width or None, [(u, v, w) points]), drawn right after that side. cap: the cap's fill, or None for no cap; the
+    band. cap: the cap's fill, or None for no cap; the
     cap is drawn at w1 (cap_at overrides) when w points at the viewer, else at w0."""
     quads = []
     for c, pts in enumerate(contours):
@@ -93,11 +92,8 @@ def prism(contours, frame, w0, w1, sides=GREY, cap=FACE, cap_at=None, smooth=(),
             ends = run + [(run[-1] + 1) % n]
             q3 = [frame.world(*pts[i], w1) for i in ends] + [frame.world(*pts[i], w0) for i in ends[::-1]]
             depth = sum(sum(p) for p in q3) / len(q3)
-            lines = [(fill, w, [frame.at(*p) for p in poly]) for fill, w, poly in marks(run[0])] if marks and c == 0 else []
-            quads.append((depth, fills[run[0]], [iso(*p) for p in q3], lines))
-    shapes = []
-    for _, fill, q, lines in sorted(quads, key=lambda t: t[0]):
-        shapes += [(fill, EDGE, q)] + lines
+            quads.append((depth, fills[run[0]], [iso(*p) for p in q3]))
+    shapes = [(fill, EDGE, q) for _, fill, q in sorted(quads, key=lambda t: t[0])]
     if cap is not None:
         toward = sum(frame.w) > 0
         w = cap_at if cap_at is not None else (w1 if toward else w0)
