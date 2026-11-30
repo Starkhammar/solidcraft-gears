@@ -1,6 +1,7 @@
 //! The manual's topics: the one list the dialog's Topic choice is made from (a test compares it
 //! with the manifest), in dropdown order.
 
+mod centre;
 mod size;
 mod start;
 mod teeth;
@@ -54,6 +55,10 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "ring_rim", title: "Ring rim", group: Group::SizeAndShape, page: size::ring_rim },
     Topic { id: "rack_size", title: "Rack height and length", group: Group::SizeAndShape, page: size::rack_size },
     Topic { id: "position", title: "Position and axis", group: Group::SizeAndShape, page: size::position },
+    Topic { id: "bore", title: "Bore", group: Group::Centre, page: centre::bore },
+    Topic { id: "keyway", title: "Keyway", group: Group::Centre, page: centre::keyway },
+    Topic { id: "hub", title: "Hub, set screw and nut trap", group: Group::Centre, page: centre::hub },
+    Topic { id: "body", title: "Body: solid, spokes, holes", group: Group::Centre, page: centre::body },
 ];
 
 pub fn find(id: &str) -> Option<&'static Topic> {
@@ -73,7 +78,10 @@ mod tests {
     use gear_math::limits::{SMALL_MODULE, TEETH_MAX, TEETH_MIN};
     use gear_math::limits::{FACE_WIDTH_MAX, GROOVE_WIDTH_MIN, HELIX_ANGLE_MAX, ROW_WIDTH_MIN, THIN_FACE};
     use gear_math::limits::{RACK_OVER_TEETH, RACK_TEETH_MAX, RACK_TEETH_MIN};
-    use gear_math::spec::{GearSpec, GearType, ShiftMode, MAX_TIP_DIAMETER, MAX_TWIST_TURNS};
+    use gear_math::limits::{BODY_COUNT_MAX, BODY_COUNT_MIN, BORE_OVERSIZE_MAX, HUB_OVER_BORE, KEYWAY_HUB_MARGIN};
+    use gear_math::limits::{NUT_WALL_EXTRA, SET_SCREW_HUB_EXTRA};
+    use gear_math::pockets::{hole_diameter, pocket_radii, MIN_HOLE_DIAMETER};
+    use gear_math::spec::{BodyStyle, GearSpec, GearType, ShiftMode, MAX_TIP_DIAMETER, MAX_TWIST_TURNS};
     use gear_math::warnings::warnings;
     use serde_json::{json, Value};
 
@@ -164,6 +172,8 @@ mod tests {
             ("tooth_chamfer", "tooth_chamfer"),
             ("face_width", "face_width"),
             ("groove_width", "groove_width"),
+            ("bore", "bore_type"),
+            ("keyway", "keyway"),
         ] {
             assert_eq!(find(id).unwrap().title, create[field]["title"], "{id}");
         }
@@ -194,6 +204,13 @@ mod tests {
             ("ring_rim", format!("{} mm", num(MAX_TIP_DIAMETER))),
             ("rack_size", format!("{} to {} teeth", RACK_TEETH_MIN, RACK_TEETH_MAX)),
             ("rack_size", format!("{} mm more", num(RACK_OVER_TEETH))),
+            ("bore", format!("0 to {} mm", num(BORE_OVERSIZE_MAX))),
+            ("keyway", format!("{} mm inside the hub", num(KEYWAY_HUB_MARGIN))),
+            ("hub", format!("{} mm wider", num(HUB_OVER_BORE))),
+            ("hub", format!("{} mm taller", num(SET_SCREW_HUB_EXTRA))),
+            ("hub", format!("{} mm thicker", num(NUT_WALL_EXTRA))),
+            ("body", format!("{} to {}", BODY_COUNT_MIN, BODY_COUNT_MAX)),
+            ("body", format!("{} mm across", num(MIN_HOLE_DIAMETER))),
         ];
         for (id, words) in quoted {
             let text = (find(id).unwrap().page)().explanation.join(" ");
@@ -207,7 +224,46 @@ mod tests {
     fn drawn_gears() -> Vec<(&'static str, GearSpec)> {
         let mut all = teeth::drawn_gears();
         all.extend(size::drawn_gears());
+        all.extend(centre::drawn_gears());
         all
+    }
+
+    /// The Body page says a rim is at least one module: `validate_root_circle`'s rule, which has
+    /// no constant of its own.
+    #[test]
+    fn body_rim_rule_is_one_module() {
+        let spoked = |rim_thickness| {
+            let mut s = GearSpec { teeth: 40, ..dialog_default() };
+            s.centre.body = BodyStyle::Spokes { count: 5 };
+            s.centre.rim_thickness = rim_thickness;
+            s
+        };
+        assert_eq!(spoked(2.0).validate(), Ok(()));
+        assert_eq!(spoked(1.99).validate().unwrap_err().field, "rim_thickness");
+        assert!(page_of("body").explanation.join(" ").contains("at least one module"));
+    }
+
+    #[test]
+    fn centre_pages_draw_the_built_sizes() {
+        let circles = |id: &str| -> Vec<f64> {
+            page_of(id)
+                .picture
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Circle { radius, construction: false, .. } => Some(*radius),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Bore: the round bore of 5 mm cut 0.2 mm larger, drawn twice its size
+        assert!(circles("bore").iter().any(|r| (r - 2.0 * 5.2 / 2.0).abs() < 1e-9), "{:?}", circles("bore"));
+        // Body: five holes in m2 z40, rim 3, drawn 1.2 times their size, sized as the builder
+        // sizes them (from the bore as the size rules count it: a round bore without its oversize)
+        let spec = GearSpec { teeth: 40, ..dialog_default() };
+        let bore = gear_math::centre::bore_size(&spec.centre.bore, spec.print.bore_oversize);
+        let (r_in, r_out) = pocket_radii(bore, 0.0, cyl_dims(&spec).root_r, 3.0);
+        let hole = 1.2 * hole_diameter(r_in, r_out, 5) / 2.0;
+        assert_eq!(circles("body").iter().filter(|r| (*r - hole).abs() < 1e-9).count(), 5, "{:?}", circles("body"));
     }
 
     /// The Ring rim page says a rim is at least one module: `validate_ring`'s rule, which has no
