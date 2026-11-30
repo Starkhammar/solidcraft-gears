@@ -12,7 +12,7 @@ The app draws no paint inherited from the <svg> root: every element names its ow
 stroke when it has an outline. Colours come from the icon palette only.
 
 Run: python3 tools/icons/icons.py [out_dir]   (default gears/icons)"""
-import math, os, sys
+import json, math, os, sys
 
 OUT, LIGHT, DARK, MID = "#34465b", "#b8c3cf", "#8e9faf", "#e2e8ef"
 FACE, HOLE, HOLE_IN, WHITE = "#b9ddf8", "#236ead", "#328bd3", "#ffffff"
@@ -213,12 +213,12 @@ class Face:
         self.layer = 0.0
 
 
-def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE), teeth=False):
+def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE), fill_of=None, edge=EDGE, bold=BOLD):
     """Faces of a twisted prism. contours: closed outlines in (u, v), outer counter-clockwise,
     holes clockwise. sections: (w, turn) along the axis in increasing w. caps: the fills of the
-    end faces at the first and the last section (None: open). teeth: the first contour is a
-    gear_outline; its tooth tops are drawn lightest and its roots darkest, so that each tooth
-    stands out as a bar, the flanks shaded by their normal."""
+    end faces at the first and the last section (None: open). fill_of(c, i): the fill of the sides
+    on edge i of contour c, or None for the shade of their normal. edge, bold: the outline widths
+    of the sides and of a blue end face."""
     faces = []
     along = dot(frame.w, VIEW)                  # how far a section at w lies towards the viewer
     for pts in contours:
@@ -234,10 +234,8 @@ def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE), teeth=False)
                 normal = newell(q)
                 if dot(normal, outward) < 0:
                     q, normal = q[::-1], tuple(-c for c in normal)
-                fill = shade(normal, sides)
-                if teeth and pts is contours[0] and i % 4 in (1, 3):
-                    fill = MID if i % 4 == 1 else DARK
-                face = Face(q, fill, EDGE, normal)
+                fill = (fill_of(contours.index(pts), i) if fill_of else None) or shade(normal, sides)
+                face = Face(q, fill, edge, normal)
                 face.layer = along * (sections[j][0] + sections[j + 1][0]) / 2
                 faces.append(face)
     for (w, t), fill, sign in ((sections[0], caps[0], -1), (sections[-1], caps[1], 1)):
@@ -250,7 +248,7 @@ def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE), teeth=False)
             normal = unit(frame.vec(0, 0, sign))
             if dot(newell(poly), normal) < 0:
                 poly = poly[::-1]
-            face = Face(poly, fill, BOLD if fill == FACE else EDGE, normal)
+            face = Face(poly, fill, bold if fill == FACE else edge, normal)
             face.layer = along * w + sign * abs(along) * 1e-3   # just outside the end slab
             faces.append(face)
     return faces
@@ -366,7 +364,7 @@ def bsp_order(faces):
     return bsp_order(front) + here + bsp_order(back)
 
 
-def scene(faces):
+def scene(faces, project=None):
     """Shapes for the svg writer: the visible faces in order, each filled, then its outlined edges.
 
     All faces belong to solids on one axis. A face's layer is the slab between two sections (or
@@ -380,13 +378,13 @@ def scene(faces):
     ordered = [g for layer in sorted(layers) for g in bsp_order(layers[layer])]
     shapes = []
     for f in ordered:
-        pts = [iso(*p) for p in f.pts]
+        pts = [(project or iso)(*p) for p in f.pts]
         if all(f.lines):
-            shapes.append((f.fill, f.width, pts))
+            shapes.append((f.fill, f.width, pts, "outlined"))
             continue
-        # a hairline of the face's own colour hides the seams with its neighbours; a face with an
-        # outlined edge goes without, so that the hairline never cuts into an earlier outline
-        shapes.append((f.fill, None, pts, "seam" if not any(f.lines) else "plain"))
+        # a hairline of the face's own colour hides the seams with its neighbours (its own outlined
+        # edges are drawn after it)
+        shapes.append((f.fill, None, pts, "seam"))
         runs, m = [], len(pts)
         start = next((k for k in range(m) if not f.lines[k - 1]), None)
         if start is None:
@@ -399,22 +397,62 @@ def scene(faces):
                     runs.append([pts[k], pts[(k + 1) % m]])
         for r in runs:
             shapes.append(("none", f.width, r, "open"))
-    return merged(shapes)
+    return compacted(shapes)
 
 
-def merged(shapes):
-    """Neighbouring shapes of one kind (the same fill without outline, or open lines of one width)
-    drawn as one path: they are drawn one after the other anyway."""
-    out = []
-    for shape in shapes:
-        last = out[-1] if out else None
-        if len(shape) == 4 and last and len(last) == 4 and last[3] == shape[3] and last[:2] == list(shape[:2]):
-            last[2].append(shape[2])
-        elif len(shape) == 4:
-            out.append([shape[0], shape[1], [shape[2]], shape[3]])
+def hull(pts):
+    """The convex hull of points, counter-clockwise (monotone chain)."""
+    pts = sorted(set(pts))
+    if len(pts) < 3:
+        return pts
+    def half(seq):
+        h = []
+        for p in seq:
+            while len(h) >= 2 and (h[-1][0] - h[-2][0]) * (p[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (p[0] - h[-2][0]) <= 0:
+                h.pop()
+            h.append(p)
+        return h
+    lower, upper = half(pts), half(pts[::-1])
+    return lower[:-1] + upper[:-1]
+
+
+def apart(a, b, margin):
+    """Whether two convex hulls lie more than margin apart (a separating axis exists)."""
+    for poly in (a, b):
+        n = len(poly)
+        for k in range(n if n > 2 else 1):
+            (x1, y1), (x2, y2) = poly[k], poly[(k + 1) % n]
+            axes = [(y2 - y1, x1 - x2)] + ([(x2 - x1, y2 - y1)] if n == 2 else [])
+            for ax, ay in axes:
+                l = math.hypot(ax, ay)
+                if l < 1e-12:
+                    continue
+                pa = [(x * ax + y * ay) / l for x, y in a]
+                pb = [(x * ax + y * ay) / l for x, y in b]
+                if min(pb) - max(pa) > margin or min(pa) - max(pb) > margin:
+                    return True
+    return False
+
+
+def compacted(shapes, margin=0.8):
+    """The shapes as few paths: a shape joins the last path of its style (fill, outline width,
+    kind) when it can be moved back to it past only shapes it does not touch on screen (their
+    convex hulls lie more than margin apart, room for the strokes); the picture is the same, as
+    only overlapping shapes depend on their order."""
+    out = []                            # [fill, width, rings, kind, hulls]
+    for fill, w, pts, kind in shapes:
+        h = hull(pts)
+        for e in reversed(out):
+            if e[:2] == [fill, w] and e[3] == kind:
+                e[2].append(pts)
+                e[4].append(h)
+                break
+            if any(not apart(g, h, margin) for g in e[4]):
+                out.append([fill, w, [pts], kind, [h]])
+                break
         else:
-            out.append(shape)
-    return [tuple(x) for x in out]
+            out.append([fill, w, [pts], kind, [h]])
+    return [tuple(e[:4]) for e in out]
 
 
 # ---------------------------------------------------------------- the icons
@@ -423,66 +461,104 @@ def icon_gear():
     return "Gear", gear(AXIS_X)
 
 
-# The four gear types share one body, laid flat (axis vertical, the blue face on top) and seen
-# from above in front as SolidCraft shows them: a thick gear with 11 big teeth, so that the teeth
-# of the near half of the rim face the viewer and their form is the subject: straight bars for a
-# spur gear, slanted bars for a helical one, chevrons for a herringbone, chevrons broken by an empty
-# groove for a double helical gear. It is a true 3D solid. The helix angle is a strong 32 degrees.
-TYPE = dict(z=11, ro=27.0, ri=21.0)
-BETA = math.radians(32)
-PITCH_R = 24.0
-THICK = 30.0
-FLAT = AXIS_Z
+# The four gear types are the plugin's own gears: module 2, 13 teeth, pressure angle 20, bore 6,
+# no root fillet; spur and helical 14 wide, herringbone 14 wide, double helical 16 wide with a 3 mm
+# groove; helix angle 30, right hand (the default). Each was built headless by the plugin, exported
+# as a mesh and reduced to its tooth outline, its bore and the turn of its section up the face width
+# (tools/icons/meshes/derive.py says how); here it is rebuilt as a solid from that and drawn lying
+# flat, seen as SolidCraft's isometric view shows it. That view is not mirrored (iso() above is:
+# +x runs right-down there), so a right-hand gear shows its near teeth leaning as in SolidCraft.
+
+MESHES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "meshes")
+TIP_FILL, FLANK_FILL, ROOT_FILL = MID, LIGHT, DARK
+SIDE_LINE, TOP_LINE = 1.3, 1.8
 
 
-def steps(w0, w1, t0, t1, n):
-    """n + 1 sections from (w0, turn t0) to (w1, turn t1)."""
-    return [(w0 + (w1 - w0) * k / n, t0 + (t1 - t0) * k / n) for k in range(n + 1)]
+def view(x, y, z):
+    """SolidCraft's isometric view from (1, 1, 1) with +z up: +x runs left-down, +y right-down."""
+    return ((y - x) * C30, (x + y) * S30 - z)
 
 
-def turn(width):
-    """The turn of the section over an axial width at the helix angle BETA."""
-    return width * math.tan(BETA) / PITCH_R
+def simplified(pts, tol):
+    """The closed outline with points dropped while it stays within tol (Douglas-Peucker)."""
+    def dp(seq):
+        if len(seq) < 3:
+            return seq
+        (x1, y1), (x2, y2) = seq[0], seq[-1]
+        dx, dy = x2 - x1, y2 - y1
+        l = math.hypot(dx, dy) or 1e-9
+        far, k = max((abs(dy * (x - x1) - dx * (y - y1)) / l, k) for k, (x, y) in enumerate(seq))
+        if far <= tol:
+            return [seq[0], seq[-1]]
+        return dp(seq[:k + 1])[:-1] + dp(seq[k:])
+    pts = [p for k, p in enumerate(pts) if math.dist(p, pts[k - 1]) > 1e-4]
+    start = max(range(len(pts)), key=lambda k: math.hypot(*pts[k]))   # a tip corner: kept
+    ring = pts[start:] + pts[:start]
+    half = max(range(len(ring)), key=lambda k: math.dist(ring[k], ring[0]))   # kept too
+    return dp(ring[:half + 1])[:-1] + dp(ring[half:] + [ring[0]])[:-1]
 
 
-def type_teeth(sections, caps=(None, FACE)):
-    return solid([gear_outline(TYPE["z"], TYPE["ro"], TYPE["ri"], tip=0.16, root=0.29)], FLAT,
-                 sections, caps=caps, teeth=True)
+def chosen(secs, most=math.radians(16)):
+    """Of the measured sections (height, turn) of one row: its ends, the heights where the turn
+    changes direction (a herringbone's apex), and enough between them that no slab turns more
+    than most (a slab's sides then stay nearly flat)."""
+    keep = [secs[0]]
+    for k in range(1, len(secs) - 1):
+        before, after = secs[k][1] - secs[k - 1][1], secs[k + 1][1] - secs[k][1]
+        kink = before * after < 0 and min(abs(before), abs(after)) > math.radians(0.5)
+        if kink or abs(secs[k + 1][1] - keep[-1][1]) > most:
+            keep.append(secs[k])
+    return keep + [secs[-1]]
 
 
-# Hands as the plugin builds them: a helical gear is right hand; a herringbone's or a double
-# helical gear's lower half or row has the gear's hand (right) and the upper one is its mirror
-# image. A section that turns by a rising angle as w rises is a right hand here (the projection
-# is a mirror image of the world's axes): on screen its near teeth lean "/", rising to the right
-# as the manual says, the same way as the right-hand helical gear in SolidCraft's own picture
-# (docs/images/types.png).
+def plugin_gear(name, tol=0.3):
+    """The faces of a plugin gear (tools/icons/meshes/<name>.json), centred on the origin, and
+    its bore radius and top height."""
+    data = json.load(open(os.path.join(MESHES, name + ".json")))
+    pts = simplified([tuple(p) for p in data["outline"]], tol)
+    radii = [math.hypot(*p) for p in pts]
+    tip, root = max(radii), min(radii)
+    def fill_of(c, i):
+        (x1, y1), (x2, y2) = pts[i], pts[(i + 1) % len(pts)]
+        r = math.hypot((x1 + x2) / 2, (y1 + y2) / 2)
+        return TIP_FILL if r > tip - 0.3 else ROOT_FILL if r < root + 0.3 else FLANK_FILL
+    h = data["height"]
+    frame = Frame((0.0, 0.0, -h / 2), (1, 0, 0), (0, 1, 0), (0, 0, 1))
+    faces = []
+    rows = data["rows"]
+    for k, (a, b) in enumerate(rows):
+        secs = [s for s in data["sections"] if a - 1e-6 <= s[0] <= b + 1e-6]
+        secs = chosen(secs)
+        caps = (None, FACE if k == len(rows) - 1 else ROOT_FILL)
+        faces += solid([pts], frame, [tuple(s) for s in secs], caps=caps, fill_of=fill_of,
+                       edge=SIDE_LINE, bold=TOP_LINE)
+    if len(rows) == 2:                  # the groove between the rows
+        faces += solid([circle(data["groove_radius"], 52)], frame, [(rows[0][1], 0.0), (rows[1][0], 0.0)],
+                       caps=(None, None), fill_of=lambda c, i: ROOT_FILL, edge=SIDE_LINE)
+    return faces, data["bore"], h / 2
+
+
+def plugin_icon(title, name):
+    faces, rb, top = plugin_gear(name)
+    rim = [view(rb * math.cos(a), rb * math.sin(a), top) for a in (2 * math.pi * k / 40 for k in range(40))]
+    bore_shapes = [(HOLE, None, rim), ("none", TOP_LINE, rim)]
+    return title, scene(faces, view) + bore_shapes, 1
+
 
 def icon_spur():
-    t = THICK
-    return "Spur gear", scene(type_teeth([(-t / 2, 0.0), (t / 2, 0.0)])) + bore(FLAT, t / 2, 6.0), 1
+    return plugin_icon("Spur gear", "spur")
 
 
 def icon_helical():
-    t = THICK
-    a = turn(t)
-    return "Helical gear", scene(type_teeth(steps(-t / 2, t / 2, -a / 2, a / 2, 4))) + bore(FLAT, t / 2, 6.0), 1
+    return plugin_icon("Helical gear", "helical")
 
 
 def icon_herringbone():
-    t = THICK
-    a = turn(t / 2)
-    secs = steps(-t / 2, 0.0, 0.0, a, 2) + steps(0.0, t / 2, a, 0.0, 2)[1:]
-    return "Herringbone gear", scene(type_teeth(secs)) + bore(FLAT, t / 2, 6.0), 1
+    return plugin_icon("Herringbone gear", "herringbone")
 
 
 def icon_double_helical():
-    t, gap = THICK + 4.0, 8.0
-    row = (t - gap) / 2
-    a = turn(row)
-    lower = type_teeth(steps(-t / 2, -gap / 2, 0.0, a, 2), caps=(None, DARK))
-    hub = solid([circle(TYPE["ri"] - 4.0, 54)], FLAT, [(-gap / 2, 0.0), (gap / 2, 0.0)], caps=(None, None))
-    upper = type_teeth(steps(gap / 2, t / 2, a, 0.0, 2))
-    return "Double helical gear", scene(lower + hub + upper) + bore(FLAT, t / 2, 6.0), 1
+    return plugin_icon("Double helical gear", "double-helical")
 
 
 def icon_ring():
@@ -618,11 +694,11 @@ def svg(title, shapes, digits=2):
         tag = shape[3] if len(shape) > 3 else None
         d = path(pts, close=tag != "open")
         if tag == "seam":                   # a 3D face without outline: a hairline of its own colour
-            out.append(f'  <path d="{d}" fill="{fill}" stroke="{fill}" stroke-width="0.4"/>')  # hides the seams
+            out.append(f'  <path d="{d}" fill="{fill}" stroke="{fill}" stroke-width="0.5" stroke-linejoin="round"/>')  # hides the seams
         elif w is None:
             out.append(f'  <path d="{d}" fill="{fill}"/>')
         elif tag == "open":
-            out.append(f'  <path d="{d}" fill="none" stroke="{OUT}" stroke-width="{w}" stroke-linecap="round"/>')
+            out.append(f'  <path d="{d}" fill="none" stroke="{OUT}" stroke-width="{w}" stroke-linejoin="round" stroke-linecap="round"/>')
         else:
             out.append(f'  <path d="{d}" fill="{fill}" stroke="{OUT}" stroke-width="{w}" stroke-linejoin="round" stroke-linecap="round"/>')
     out.append("</svg>")

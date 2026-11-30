@@ -1,239 +1,222 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <title>Helical gear</title>
-  <path d="M22 33.6L21 29.9L26.1 22.7L25.9 26.4Z" fill="#e2e8ef"/>
-  <path d="M25.9 26.4L22 33.6L21 29.9L26.1 22.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M13.3 38.4L9 35.7L12.4 27L15.7 30.2Z" fill="#e2e8ef"/>
-  <path d="M15.7 30.2L13.3 38.4L9 35.7L12.4 27" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M10.5 45.3L4.4 44.3L5 34.9L10.7 36.6Z" fill="#e2e8ef"/>
-  <path d="M10.7 36.6L10.5 45.3L4.4 44.3L5 34.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M37.2 50.3L37.2 50.3L37.5 50.7Z" fill="#8e9faf"/>
-  <path d="M37.2 50.3L37.5 50.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M45.3 58.3L41.2 55.8L37.2 50.3L40.7 53.5L41.3 54.1Z" fill="#b8c3cf"/>
-  <path d="M45.3 58.3L41.2 55.8L37.2 50.3M40.7 53.5L41.3 54.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M11.4 48.2L10.5 45.3L10.7 36.6L10.6 39.5Z" fill="#8e9faf" stroke="#34465b" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-  <path d="M18.1 54L14.6 51.9L12.5 43.5L15.2 46Z" fill="#8e9faf"/>
-  <path d="M15.2 46L18.1 54L14.6 51.9L12.5 43.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M8.2 52.6L6.2 50.3L4.8 41.1L6.1 43.9Z" fill="#e2e8ef"/>
-  <path d="M8.2 52.6L6.2 50.3L4.8 41.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M14.6 51.9L8.5 53L6.1 43.9L12.5 43.5Z" fill="#e2e8ef"/>
-  <path d="M12.5 43.5L14.6 51.9L8.5 53L6.1 43.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M8.5 53L8.2 52.6L6.1 43.9Z" fill="#e2e8ef"/>
-  <path d="M6.1 43.9L8.5 53L8.2 52.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M19.5 58.8L15.7 57.5L11.7 49.1L15.5 51.1Z" fill="#e2e8ef"/>
-  <path d="M19.5 58.8L15.7 57.5L11.7 49.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M24.2 56.1L20.1 59L15.5 51.1L20.5 48.8Z" fill="#e2e8ef"/>
-  <path d="M20.5 48.8L24.2 56.1L20.1 59L15.5 51.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M29.2 56.9L24.2 56.1L20.5 48.8L25.1 50Z" fill="#8e9faf"/>
-  <path d="M25.1 50L29.2 56.9L24.2 56.1L20.5 48.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M20.1 59L19.5 58.8L15.5 51.1Z" fill="#e2e8ef"/>
-  <path d="M15.5 51.1L20.1 59L19.5 58.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M34.8 60.4L30.4 60.5L25.1 53.7L30.1 54.2Z" fill="#e2e8ef"/>
-  <path d="M34.8 60.4L30.4 60.5L25.1 53.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M36.3 56.7L35.5 60.4L30.1 54.2L32.1 50.7Z" fill="#e2e8ef"/>
-  <path d="M32.1 50.7L36.3 56.7L35.5 60.4L30.1 54.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M41.2 55.8L36.3 56.7L32.1 50.7L37.2 50.3L37.5 50.7Z" fill="#8e9faf"/>
-  <path d="M37.5 50.7L41.2 55.8L36.3 56.7L32.1 50.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M35.5 60.4L34.8 60.4L30.1 54.2Z" fill="#e2e8ef"/>
-  <path d="M30.1 54.2L35.5 60.4L34.8 60.4" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M49.2 57L45.6 58.5L40.7 53.5L45.3 52.3Z" fill="#e2e8ef"/>
-  <path d="M49.2 57L45.6 58.5L40.7 53.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M45.6 58.5L45.3 58.3L41.3 54.1Z" fill="#b8c3cf"/>
-  <path d="M41.3 54.1L45.6 58.5L45.3 58.3" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M47 53.5L49.8 56.8L45.3 52.3L43.7 48.7Z" fill="#e2e8ef"/>
-  <path d="M43.7 48.7L47 53.5L49.8 56.8L45.3 52.3" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M53.9 34.8L50 37.7L51.9 33.6L56.8 31.2Z" fill="#8e9faf"/>
-  <path d="M56.8 31.2L53.9 34.8L50 37.7L51.9 33.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M59.6 43.2L53.5 44.4L53.2 40.6L59.5 40Z" fill="#8e9faf"/>
-  <path d="M59.5 40L59.6 43.2L53.5 44.4L53.2 40.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M53.5 44.4L53 47.4L51.6 43.4L53.2 40.6Z" fill="#8e9faf"/>
-  <path d="M53.2 40.6L53.5 44.4L53 47.4L51.6 43.4" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M50.2 51.2L47 53.5L43.7 48.7L47.7 46.8Z" fill="#8e9faf"/>
-  <path d="M47.7 46.8L50.2 51.2L47 53.5L43.7 48.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M56 52L50.2 51.2L47.7 46.8L53.5 48.3Z" fill="#b8c3cf"/>
-  <path d="M56 52L50.2 51.2L47.7 46.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M49.8 56.8L49.2 57L45.3 52.3Z" fill="#e2e8ef"/>
-  <path d="M45.3 52.3L49.8 56.8L49.2 57" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M58.4 49.3L56.5 52L53.5 48.3L56.3 45.9Z" fill="#e2e8ef"/>
-  <path d="M56.3 45.9L58.4 49.3L56.5 52L53.5 48.3" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M56.5 52L56 52L53.5 48.3Z" fill="#b8c3cf"/>
-  <path d="M53.5 48.3L56.5 52L56 52" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M25.9 26.4L26.1 22.7L31.5 16L30 19.6Z" fill="#e2e8ef"/>
-  <path d="M26.1 22.7L31.5 16M30 19.6L25.9 26.4" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M15.7 30.2L12.4 27L16.6 18.8L18.7 22.2Z" fill="#e2e8ef"/>
-  <path d="M12.4 27L16.6 18.8M18.7 22.2L15.7 30.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M10.7 36.6L5 34.9L6.6 25.7L11.7 27.9Z" fill="#e2e8ef"/>
-  <path d="M5 34.9L6.6 25.7M11.7 27.9L10.7 36.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M33 44.4L33.1 44.4L33.4 44.8Z" fill="#8e9faf"/>
-  <path d="M33.1 44.4L33.4 44.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M40.4 53.2L37.2 50.3L33.1 44.4L35.4 47.9L36.1 48.6Z" fill="#b8c3cf"/>
-  <path d="M37.2 50.3L33.1 44.4L35.4 47.9L36.1 48.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M15.2 46L12.5 43.5L11.1 34.9L12.9 37.7Z" fill="#8e9faf"/>
-  <path d="M12.5 43.5L11.1 34.9M12.9 37.7L15.2 46" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M5.9 43.5L4.8 41.1L4.4 31.7L4.7 34.6Z" fill="#e2e8ef"/>
-  <path d="M4.8 41.1L4.4 31.7L4.7 34.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M12.5 43.5L6.1 43.9L4.7 34.6L11.1 34.9Z" fill="#e2e8ef"/>
-  <path d="M6.1 43.9L4.7 34.6M11.1 34.9L12.5 43.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M6.1 43.9L5.9 43.5L4.7 34.6Z" fill="#e2e8ef"/>
-  <path d="M4.7 34.6L6.1 43.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M15 50.8L11.7 49.1L8.5 40.4L11.5 42.7Z" fill="#e2e8ef"/>
-  <path d="M11.7 49.1L8.5 40.4" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M20.5 48.8L15.5 51.1L11.5 42.7L17.2 41Z" fill="#e2e8ef"/>
-  <path d="M15.5 51.1L11.5 42.7M17.2 41L20.5 48.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M25.1 50L20.5 48.8L17.2 41L21.3 42.8Z" fill="#8e9faf"/>
-  <path d="M20.5 48.8L17.2 41M21.3 42.8L25.1 50" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M15.5 51.1L15 50.8L11.5 42.7Z" fill="#e2e8ef"/>
-  <path d="M11.5 42.7L15.5 51.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M29.4 54.2L25.1 53.7L20 46.4L24.8 47.4Z" fill="#e2e8ef"/>
-  <path d="M25.1 53.7L20 46.4" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M32.1 50.7L30.1 54.2L24.8 47.4L27.9 44.2Z" fill="#e2e8ef"/>
-  <path d="M30.1 54.2L24.8 47.4M27.9 44.2L32.1 50.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M37.2 50.3L32.1 50.7L27.9 44.2L33 44.4L33.4 44.8Z" fill="#8e9faf"/>
-  <path d="M32.1 50.7L27.9 44.2M33.4 44.8L37.2 50.3" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M30.1 54.2L29.4 54.2L24.8 47.4Z" fill="#e2e8ef"/>
-  <path d="M24.8 47.4L30.1 54.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M44.7 52.4L40.7 53.5L35.4 47.9L40.3 47.2Z" fill="#e2e8ef"/>
-  <path d="M40.7 53.5L35.4 47.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M40.7 53.5L40.4 53.2L36.1 48.6Z" fill="#b8c3cf"/>
-  <path d="M36.1 48.6L40.7 53.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M43.7 48.7L45.3 52.3L40.3 47.2L40 43.5Z" fill="#e2e8ef"/>
-  <path d="M45.3 52.3L40.3 47.2M40 43.5L43.7 48.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M56.8 31.2L51.9 33.6L53.1 29.6L58.7 27.8Z" fill="#8e9faf"/>
-  <path d="M51.9 33.6L53.1 29.6M58.7 27.8L56.8 31.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M44.5 42.1L44.5 42.1L44.8 42.5Z" fill="#8e9faf"/>
-  <path d="M44.5 42.1L44.8 42.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M53.2 40.6L51.6 43.4L49.5 39.2L52 36.6Z" fill="#8e9faf"/>
-  <path d="M51.6 43.4L49.5 39.2M52 36.6L53.2 40.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M59 40.1L53.2 40.6L52 36.6L58.4 36.8Z" fill="#b8c3cf"/>
-  <path d="M53.2 40.6L52 36.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M59.6 37.1L59.5 40L58.4 36.8L59.5 34Z" fill="#e2e8ef"/>
-  <path d="M59.5 34L59.6 37.1L59.5 40L58.4 36.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M59.5 40L59 40.1L58.4 36.8Z" fill="#b8c3cf"/>
-  <path d="M58.4 36.8L59.5 40" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M53 48.2L47.7 46.8L44.5 42.1L49.7 44.3Z" fill="#b8c3cf"/>
-  <path d="M47.7 46.8L44.5 42.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M47.7 46.8L43.7 48.7L40 43.5L44.5 42.1L44.8 42.5Z" fill="#8e9faf"/>
-  <path d="M43.7 48.7L40 43.5M44.8 42.5L47.7 46.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M45.3 52.3L44.7 52.4L40.3 47.2Z" fill="#e2e8ef"/>
-  <path d="M40.3 47.2L45.3 52.3" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M56.3 45.9L53.5 48.3L49.7 44.3L53.3 42.2Z" fill="#e2e8ef"/>
-  <path d="M53.5 48.3L49.7 44.3M53.3 42.2L56.3 45.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M53.5 48.3L53 48.2L49.7 44.3Z" fill="#b8c3cf"/>
-  <path d="M49.7 44.3L53.5 48.3" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M30 19.6L31.5 16L36.8 10L34.2 13.4Z" fill="#e2e8ef"/>
-  <path d="M31.5 16L36.8 10L34.2 13.4L30 19.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M18.7 22.2L16.6 18.8L21.4 11L22.3 14.7Z" fill="#e2e8ef"/>
-  <path d="M16.6 18.8L21.4 11M22.3 14.7L18.7 22.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M11.7 27.9L6.6 25.7L9.3 16.7L13.5 19.5Z" fill="#e2e8ef"/>
-  <path d="M6.6 25.7L9.3 16.7M13.5 19.5L11.7 27.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M11.1 34.9L4.7 34.6L4.4 25.2L10.5 26.3Z" fill="#e2e8ef"/>
-  <path d="M4.7 34.6L4.4 25.2M10.5 26.3L11.1 34.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M12.9 37.7L11.1 34.9L10.5 26.3L11.4 29.2Z" fill="#8e9faf"/>
-  <path d="M11.1 34.9L10.5 26.3M11.4 29.2L12.9 37.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M21.3 42.8L17.2 41L14.4 32.9L17.9 35.1Z" fill="#8e9faf"/>
-  <path d="M17.2 41L14.4 32.9M17.9 35.1L21.3 42.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M11.1 42.4L8.5 40.4L6.1 31.3L8.3 33.9Z" fill="#e2e8ef"/>
-  <path d="M8.5 40.4L6.1 31.3" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M17.2 41L11.5 42.7L8.3 33.9L14.4 32.9Z" fill="#e2e8ef"/>
-  <path d="M11.5 42.7L8.3 33.9M14.4 32.9L17.2 41" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M11.5 42.7L11.1 42.4L8.3 33.9Z" fill="#e2e8ef"/>
-  <path d="M8.3 33.9L11.5 42.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M24.2 47.3L20 46.4L15.4 38.5L19.7 40Z" fill="#e2e8ef"/>
-  <path d="M20 46.4L15.4 38.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M27.9 44.2L24.8 47.4L19.7 40L23.9 37.2Z" fill="#e2e8ef"/>
-  <path d="M24.8 47.4L19.7 40M23.9 37.2L27.9 44.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M33.1 44.4L27.9 44.2L23.9 37.2L28.9 38Z" fill="#8e9faf"/>
-  <path d="M27.9 44.2L23.9 37.2M28.9 38L33.1 44.4" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M24.8 47.4L24.2 47.3L19.7 40Z" fill="#e2e8ef"/>
-  <path d="M19.7 40L24.8 47.4" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M39.7 47.3L35.4 47.9L30 41.7L35.1 41.6Z" fill="#e2e8ef"/>
-  <path d="M35.4 47.9L30 41.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M40 43.5L40.3 47.2L35.1 41.6L36 37.9Z" fill="#e2e8ef"/>
-  <path d="M40.3 47.2L35.1 41.6M36 37.9L40 43.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M50.5 20.2L47.6 23.4L50.2 19.1L54.2 16.2Z" fill="#8e9faf"/>
-  <path d="M54.2 16.2L50.5 20.2L47.6 23.4L50.2 19.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M58.7 27.8L53.1 29.6L53.5 25.8L59.6 24.6Z" fill="#8e9faf"/>
-  <path d="M53.1 29.6L53.5 25.8M59.6 24.6L58.7 27.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M53.1 29.6L53.5 32.6L52.9 28.7L53.5 25.8Z" fill="#8e9faf"/>
-  <path d="M53.5 25.8L53.1 29.6L53.5 32.6L52.9 28.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M40.8 37.1L40.9 37.1L41.2 37.5Z" fill="#8e9faf"/>
-  <path d="M40.9 37.1L41.2 37.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M52 36.6L49.5 39.2L46.8 34.8L50.1 32.5Z" fill="#8e9faf"/>
-  <path d="M49.5 39.2L46.8 34.8M50.1 32.5L52 36.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M57.9 36.8L52 36.6L50.1 32.5L56.3 33.4Z" fill="#b8c3cf"/>
-  <path d="M52 36.6L50.1 32.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M59.5 34L58.4 36.8L56.3 33.4L58.3 30.7Z" fill="#e2e8ef"/>
-  <path d="M58.4 36.8L56.3 33.4M58.3 30.7L59.5 34" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M58.4 36.8L57.9 36.8L56.3 33.4Z" fill="#b8c3cf"/>
-  <path d="M56.3 33.4L58.4 36.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M49.3 44.1L44.5 42.1L40.9 37.1L45.3 39.8Z" fill="#b8c3cf"/>
-  <path d="M44.5 42.1L40.9 37.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M44.5 42.1L40 43.5L36 37.9L40.8 37.1L41.2 37.5Z" fill="#8e9faf"/>
-  <path d="M40 43.5L36 37.9M41.2 37.5L44.5 42.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M40.3 47.2L39.7 47.3L35.1 41.6Z" fill="#e2e8ef"/>
-  <path d="M35.1 41.6L40.3 47.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M53.3 42.2L49.7 44.3L45.3 39.8L49.4 38.1Z" fill="#e2e8ef"/>
-  <path d="M49.7 44.3L45.3 39.8M49.4 38.1L53.3 42.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M49.7 44.3L49.3 44.1L45.3 39.8Z" fill="#b8c3cf"/>
-  <path d="M45.3 39.8L49.7 44.3" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M22.3 14.7L21.4 11L26.5 3.8L26.2 7.5Z" fill="#e2e8ef"/>
-  <path d="M21.4 11L26.5 3.8L26.2 7.5L22.3 14.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M13.5 19.5L9.3 16.7L12.7 8L15.9 11.2Z" fill="#e2e8ef"/>
-  <path d="M9.3 16.7L12.7 8L15.9 11.2L13.5 19.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M10.5 26.3L4.4 25.2L5.1 15.9L10.8 17.6Z" fill="#e2e8ef"/>
-  <path d="M4.4 25.2L5.1 15.9L10.8 17.6L10.5 26.3" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M36.9 31.6L36.9 31.6L37.2 31.9Z" fill="#8e9faf"/>
-  <path d="M36.9 31.6L36.9 31.6L37.2 31.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M44.9 39.6L40.9 37.1L36.9 31.6L40.3 34.7L40.9 35.4Z" fill="#b8c3cf"/>
-  <path d="M40.9 37.1L36.9 31.6L40.3 34.7L40.9 35.4" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M11.4 29.2L10.5 26.3L10.8 17.6L10.6 20.5Z" fill="#8e9faf"/>
-  <path d="M10.5 26.3L10.8 17.6L10.6 20.5L11.4 29.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M17.9 35.1L14.4 32.9L12.4 24.5L15 27.1Z" fill="#8e9faf"/>
-  <path d="M14.4 32.9L12.4 24.5L15 27.1L17.9 35.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M8 33.6L6.1 31.3L4.7 22L6 24.8Z" fill="#e2e8ef"/>
-  <path d="M6.1 31.3L4.7 22L6 24.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M14.4 32.9L8.3 33.9L6 24.8L12.4 24.5Z" fill="#e2e8ef"/>
-  <path d="M8.3 33.9L6 24.8L12.4 24.5L14.4 32.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M8.3 33.9L8 33.6L6 24.8Z" fill="#e2e8ef"/>
-  <path d="M6 24.8L8.3 33.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M19.2 39.8L15.4 38.5L11.4 30.1L15.1 32.1Z" fill="#e2e8ef"/>
-  <path d="M15.4 38.5L11.4 30.1L15.1 32.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M23.9 37.2L19.7 40L15.1 32.1L20.2 29.8Z" fill="#e2e8ef"/>
-  <path d="M19.7 40L15.1 32.1L20.2 29.8L23.9 37.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M28.9 38L23.9 37.2L20.2 29.8L24.8 31.2Z" fill="#8e9faf"/>
-  <path d="M23.9 37.2L20.2 29.8L24.8 31.2L28.9 38" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M19.7 40L19.2 39.8L15.1 32.1Z" fill="#e2e8ef"/>
-  <path d="M15.1 32.1L19.7 40" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M34.4 41.6L30 41.7L24.7 34.9L29.7 35.4Z" fill="#e2e8ef"/>
-  <path d="M30 41.7L24.7 34.9L29.7 35.4" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M36 37.9L35.1 41.6L29.7 35.4L31.8 31.9Z" fill="#e2e8ef"/>
-  <path d="M35.1 41.6L29.7 35.4L31.8 31.9L36 37.9" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M40.9 37.1L36 37.9L31.8 31.9L36.9 31.6L37.2 31.9Z" fill="#8e9faf"/>
-  <path d="M36 37.9L31.8 31.9L36.9 31.6M37.2 31.9L40.9 37.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M35.1 41.6L34.4 41.6L29.7 35.4Z" fill="#e2e8ef"/>
-  <path d="M29.7 35.4L35.1 41.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M48.9 38.3L45.3 39.8L40.3 34.7L44.9 33.6Z" fill="#e2e8ef"/>
-  <path d="M45.3 39.8L40.3 34.7L44.9 33.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M45.3 39.8L44.9 39.6L40.9 35.4Z" fill="#b8c3cf"/>
-  <path d="M40.9 35.4L45.3 39.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M46.8 34.8L49.4 38.1L44.9 33.6L43.5 30Z" fill="#e2e8ef" stroke="#34465b" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-  <path d="M54.2 16.2L50.2 19.1L52.1 15L57 12.6Z" fill="#8e9faf"/>
-  <path d="M50.2 19.1L52.1 15L57 12.6L54.2 16.2" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M59.6 24.6L53.5 25.8L53.1 21.9L59.5 21.5Z" fill="#8e9faf"/>
-  <path d="M53.5 25.8L53.1 21.9L59.5 21.5L59.6 24.6" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M53.5 25.8L52.9 28.7L51.5 24.7L53.1 21.9Z" fill="#8e9faf"/>
-  <path d="M52.9 28.7L51.5 24.7L53.1 21.9L53.5 25.8" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M50.1 32.5L46.8 34.8L43.5 30L47.5 28.1Z" fill="#8e9faf"/>
-  <path d="M46.8 34.8L43.5 30L47.5 28.1L50.1 32.5" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M55.8 33.3L50.1 32.5L47.5 28.1L53.2 29.7Z" fill="#b8c3cf"/>
-  <path d="M50.1 32.5L47.5 28.1L53.2 29.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M58.3 30.7L56.3 33.4L53.2 29.7L56.1 27.3Z" fill="#e2e8ef"/>
-  <path d="M56.3 33.4L53.2 29.7L56.1 27.3L58.3 30.7" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M56.3 33.4L55.8 33.3L53.2 29.7Z" fill="#b8c3cf"/>
-  <path d="M53.2 29.7L56.3 33.4" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M49.4 38.1L48.9 38.3L44.9 33.6Z" fill="#e2e8ef"/>
-  <path d="M44.9 33.6L49.4 38.1" fill="none" stroke="#34465b" stroke-width="1.5" stroke-linecap="round"/>
-  <path d="M43.5 30L44.9 33.6L40.3 34.7L36.9 31.6L31.8 31.9L29.7 35.4L24.7 34.9L24.8 31.2L20.2 29.8L15.1 32.1L11.4 30.1L15 27.1L12.4 24.5L6 24.8L4.7 22L10.6 20.5L10.8 17.6L5.1 15.9L6.7 13.1L13 13.7L15.9 11.2L12.7 8L16.7 6.2L21.4 8.7L26.2 7.5L26.5 3.8L31.5 3.5L33.2 7.1L38.3 7.6L42 4.6L46.6 5.9L44.7 9.4L48.4 11.4L54.4 10.1L57 12.6L52.1 15L53.3 17.8L59.6 18.5L59.5 21.5L53.1 21.9L51.5 24.7L56.1 27.3L53.2 29.7L47.5 28.1Z" fill="#b9ddf8" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
-  <path d="M36.4 22L35.8 22.3L35.1 22.5L34.4 22.7L33.6 22.9L32.8 23L32 23L31.2 23L30.4 22.9L29.7 22.7L28.9 22.5L28.3 22.3L27.7 22L27.1 21.6L26.7 21.2L26.3 20.8L26.1 20.4L25.9 19.9L25.9 19.5L25.9 19L26.1 18.5L26.3 18.1L26.7 17.7L27.1 17.3L27.7 17L28.3 16.7L28.9 16.4L29.7 16.2L30.4 16L31.2 15.9L32 15.9L32.8 15.9L33.6 16L34.4 16.2L35.1 16.4L35.8 16.7L36.4 17L36.9 17.3L37.3 17.7L37.7 18.1L38 18.5L38.1 19L38.2 19.5L38.1 19.9L38 20.4L37.7 20.8L37.3 21.2L36.9 21.6Z" fill="#236ead"/>
-  <path d="M35.2 24.6L34.7 24.8L34.2 25L33.7 25.2L33.2 25.3L32.6 25.3L32 25.4L31.4 25.3L30.9 25.3L30.3 25.2L29.8 25L29.3 24.8L28.9 24.6L28.5 24.4L28.2 24.1L27.9 23.8L27.7 23.5L27.6 23.1L27.6 22.8L27.6 22.5L27.7 22.2L27.9 21.8L28.2 21.5L28.5 21.3L28.9 21L29.3 20.8L29.8 20.6L30.3 20.5L30.9 20.3L31.4 20.3L32 20.3L32.6 20.3L33.2 20.3L33.7 20.5L34.2 20.6L34.7 20.8L35.2 21L35.5 21.3L35.9 21.5L36.1 21.8L36.3 22.2L36.4 22.5L36.4 22.8L36.4 23.1L36.3 23.5L36.1 23.8L35.9 24.1L35.5 24.4Z" fill="#328bd3"/>
-  <path d="M36.4 22L35.8 22.3L35.1 22.5L34.4 22.7L33.6 22.9L32.8 23L32 23L31.2 23L30.4 22.9L29.7 22.7L28.9 22.5L28.3 22.3L27.7 22L27.1 21.6L26.7 21.2L26.3 20.8L26.1 20.4L25.9 19.9L25.9 19.5L25.9 19L26.1 18.5L26.3 18.1L26.7 17.7L27.1 17.3L27.7 17L28.3 16.7L28.9 16.4L29.7 16.2L30.4 16L31.2 15.9L32 15.9L32.8 15.9L33.6 16L34.4 16.2L35.1 16.4L35.8 16.7L36.4 17L36.9 17.3L37.3 17.7L37.7 18.1L38 18.5L38.1 19L38.2 19.5L38.1 19.9L38 20.4L37.7 20.8L37.3 21.2L36.9 21.6Z" fill="none" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M36.2 29.8L36.6 27.8L30.1 18L30.6 20Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M30.6 20L36.2 29.8L36.6 27.8L30.1 18" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M45.4 23.8L41 16.4L41.2 16.9L44 21.7Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M45.4 23.8L41 16.4L41.2 16.9" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M47.5 29.7L47.9 28.5L41.2 16.9L41.6 19.1Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M47.5 29.7L47.9 28.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M47.9 28.5L47.9 28L45.4 23.8L44 21.7ZM60.1 36.4L59.4 27.5L58.8 27.9L59.3 33.6Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M47.9 28.5L47.9 28L45.4 23.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M45.3 32.3L47.2 30.6L41.6 19.1L40.5 21Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M40.5 21L45.3 32.3L47.2 30.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M47.2 30.6L47.5 29.7L41.6 19.1ZM55.2 35.3L57.1 33.8L52.5 20.7L51 23.2Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M47.2 30.6L47.5 29.7M55.2 35.3L57.1 33.8L52.5 20.7" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M51.3 36.9L54.4 36L51 23.2L48.4 24.5Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M48.4 24.5L51.3 36.9L54.4 36" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54.4 36L55.2 35.3L51 23.2Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M54.4 36L55.2 35.3M60.1 36.4L59.4 27.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M57.8 42.2L59.8 41.7L58.8 27.9L56 29.3ZM52.9 42.6L56.4 42.6L56 29.3L52.6 29.8Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M57.8 42.2L59.8 41.7" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M59.8 41.7L60.5 41.4L60.1 36.4L59.3 33.6Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M59.8 41.7L60.5 41.4L60.1 36.4M52.6 29.8L52.9 42.6L56.4 42.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M52.4 44.1L52.9 42.6L52.6 29.8L52.6 30.1Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M52.4 44.1L52.9 42.6L52.6 29.8L52.6 30.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M56.4 42.6L57.8 42.2L56 29.3Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M56.4 42.6L57.8 42.2" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M52.1 45L52.4 44.1L52.6 30.1L53 32.2Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M52.6 30.1L53 32.2L52.1 45L52.4 44.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M47.1 50L49.7 48.1L52.1 35.6L50.4 37.8Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M50.4 37.8L47.1 50L49.7 48.1L52.1 35.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M57.4 49.1L58 48.4L58.6 42.9L57.6 48Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M57.4 49.1L58 48.4M58.6 42.9L57.6 48" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M58 48.4L58.5 47.7L60.3 33.8L60.2 34.6Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M58 48.4L58.5 47.7L60.3 33.8L60.2 34.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M58 48.4L60.2 34.6L59.9 35.4L58.6 42.9Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M59.9 35.4L58.6 42.9" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M57.2 49.1L57.4 49.1L59.9 35.4L57.3 35.9ZM49.7 48.1L54.7 49.2L57.3 35.9L52.1 35.6Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M57.2 49.1L57.4 49.1L59.9 35.4" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M57.4 49.1L57.4 49.1L57.6 48Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M57.6 48L57.4 49.1L57.4 49.1M52.1 35.6L49.7 48.1L54.7 49.2" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54.7 49.2L57.2 49.1L57.3 35.9Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M54.7 49.2L57.2 49.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M48.9 54.9L50.6 54.1L55.7 41.2L54.1 42.5L52.3 46.4Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M48.9 54.9L50.6 54.1L55.7 41.2M54.1 42.5L52.3 46.4" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M45.7 54.2L48.5 55.1L54.1 42.5L49.6 41.9ZM42.5 52.1L44.4 53.8L49.6 41.9L46.9 40.6Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M45.7 54.2L48.5 55.1L54.1 42.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M48.5 55.1L48.9 54.9L52.3 46.4Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M52.3 46.4L48.5 55.1L48.9 54.9M46.9 40.6L42.5 52.1L44.4 53.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M38.6 53.1L42.5 52.1L46.9 40.6L43.7 42.1Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M43.7 42.1L38.6 53.1L42.5 52.1L46.9 40.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M44.4 53.8L45.7 54.2L49.6 41.9Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M44.4 53.8L45.7 54.2" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M38.9 53L42.8 47.1L42.5 47L39.5 51.4Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M34.1 56.5L35.2 57.6L42.5 47L39.7 45.5ZM32.8 53.7L33.2 55.7L39.7 45.5L38.4 43.6ZM18.9 28.6L20.8 31.4L16.5 23.9L13.3 21.5ZM8.7 32.1L10.9 34.5L7.4 27.8L5.2 26.5Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M34.1 56.5L35.2 57.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M35.2 57.6L35.8 58L38.9 53L39.5 51.4Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M35.2 57.6L35.8 58" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M35.8 58L38.5 57.7L45.6 46.5L43.2 47.2Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M43.2 47.2L35.8 58L38.5 57.7L45.6 46.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M35.8 58L43.2 47.2L42.8 47.1Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M35.8 58L43.2 47.2M38.4 43.6L32.8 53.7L33.2 55.7M13.3 21.5L18.9 28.6L20.8 31.4L16.5 23.9M5.2 26.5L8.7 32.1L10.9 34.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M10.9 34.5L13.8 35.6L11.7 29L8.4 28.4Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M10.9 34.5L13.8 35.6L11.7 29" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M10.9 34.5L8.4 28.4L7.4 27.8ZM6.8 40.7L7.6 40.9L6.6 34.9L4.5 34.5Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M6.8 40.7L7.6 40.9" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M3.7 39.4L4.4 39.8L4.5 34.5L3.7 34.3Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M3.7 34.3L3.7 39.4L4.4 39.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M4.4 39.8L6.8 40.7L4.5 34.5Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M4.4 39.8L6.8 40.7" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M7.6 40.9L11 41.2L11.6 34.8L8.1 35.1Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M7.6 40.9L11 41.2L11.6 34.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M11 41.2L11.1 41.8L12.6 36.6L11.6 34.8Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M11.6 34.8L11 41.2L11.1 41.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M7.6 40.9L8.1 35.1L6.6 34.9Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M11.1 41.8L11.3 43.6L12.9 37.1L12.6 36.6Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M11.1 41.8L11.3 43.6L12.9 37.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M5.6 47.3L9.8 47.6L11.9 41.3L8.8 41.6Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M5.6 47.3L9.8 47.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M9.8 47.6L13.1 46.8L16.1 40L13.3 41.2Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M9.8 47.6L13.1 46.8L16.1 40" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M13.1 46.8L13.7 47.5L18.8 41.4L16.1 40Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M16.1 40L13.1 46.8L13.7 47.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M9.8 47.6L13.3 41.2L11.9 41.3Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M13.7 47.5L15.2 48.9L19.2 41.6L18.8 41.4Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M13.7 47.5L15.2 48.9L19.2 41.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15.6 47L16.7 45.7L16.7 45.5Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M12.6 50.2L11.1 52.3L16.7 45.5L17.3 43.3Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M17.3 43.3L12.6 50.2L11.1 52.3" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M11.1 52.3L10.9 52.7L15.6 47L16.7 45.5Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M11.1 52.3L10.9 52.7" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M10.9 52.7L12.8 53.8L18.5 46.5L16.8 46Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M16.8 46L10.9 52.7L12.8 53.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M10.9 52.7L16.8 46L16.7 45.7Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M10.9 52.7L16.8 46" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M12.8 53.8L17.1 52.8L21.6 45.6L19.1 46.8Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M19.1 46.8L12.8 53.8L17.1 52.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M12.8 53.8L19.1 46.8L18.5 46.5Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M12.8 53.8L19.1 46.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M17.1 52.8L19.4 51.3L24.3 43.3L22.8 45.1Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M17.1 52.8L19.4 51.3L24.3 43.3L22.8 45.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M19.4 51.3L20.5 51.7L27.8 43.9L24.3 43.3ZM28.6 53.6L32.8 53.7L38.4 43.6L34.3 44.1Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M24.3 43.3L19.4 51.3L20.5 51.7M34.3 44.1L28.6 53.6L32.8 53.7L38.4 43.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M17.1 52.8L22.8 45.1L21.6 45.6ZM33.2 55.7L34.1 56.5L39.7 45.5ZM26.4 56.6L27.8 55.6L34.4 46.1L32.9 48.1L29.4 52.3Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M33.2 55.7L34.1 56.5M26.4 56.6L27.8 55.6L34.4 46.1L32.9 48.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M25.1 57.4L25.4 57.3L32.9 48.1L32.4 48.5L31 50.2Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M25.1 57.4L25.4 57.3M32.4 48.5L31 50.2" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M25.4 57.3L26.4 56.6L29.4 52.3Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M25.4 57.3L26.4 56.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M22.7 57.2L24.8 57.6L32.4 48.5L29.7 48.5L27.4 51.2Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M22.7 57.2L24.8 57.6L32.4 48.5M29.7 48.5L27.4 51.2" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M24.8 57.6L25.1 57.4L31 50.2Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M31 50.2L24.8 57.6L25.1 57.4" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M21.9 55.3L22.2 57.1L29.7 48.5L28 46Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M21.9 55.3L22.2 57.1L29.7 48.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M22.2 57.1L22.7 57.2L27.4 51.2ZM4.4 45.8L5.2 47.3L8.8 41.6L7.3 40.3ZM58.3 22.5L56.3 13.9L55.9 14.3L57.2 20Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M27.4 51.2L22.2 57.1L22.7 57.2" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M23 52.6L21.8 54.5L28 46L28.3 44Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M28.3 44L23 52.6L21.8 54.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M20.5 51.7L23 52.6L28.3 44L27.8 43.9Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M20.5 51.7L23 52.6L28.3 44" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M21.8 54.5L21.9 55.3L28 46Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M21.8 54.5L21.9 55.3M7.3 40.3L4.4 45.8L5.2 47.3L8.8 41.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M5.2 47.3L5.6 47.3L8.8 41.6ZM30.6 20L30.1 18L28.2 15.5L28.7 16.9ZM41.5 18.2L41.2 16.9L33.9 6.5L35.3 8.5Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M8.8 41.6L5.2 47.3L5.6 47.3M30.1 18L28.2 15.5M28.7 16.9L30.6 20M41.2 16.9L33.9 6.5L35.3 8.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M40.5 21L41.6 19.1L35.3 8.5L35.1 10.5Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M35.3 8.5L35.1 10.5L40.5 21" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41.6 19.1L41.5 18.2L35.3 8.5ZM51.5 22.4L52.5 20.7L46.6 8.3L46.2 11Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M52.5 20.7L46.6 8.3L46.2 11" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M48.4 24.5L51 23.2L46.2 11L44.4 12.7Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M46.2 11L44.4 12.7L48.4 24.5M58.3 22.5L56.3 13.9L55.9 14.3" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M51 23.2L51.5 22.4L46.2 11ZM57.2 28.7L58.8 27.9L55.9 14.3L53.8 16.1Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M55.9 14.3L53.8 16.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M58.8 27.9L59.4 27.5L58.3 22.5L57.2 20Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M59.4 27.5L58.3 22.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M52.6 29.8L56 29.3L53.8 16.1L50.8 17.1ZM28.5 46.8L28.6 46.8L28.6 46.6Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M53.8 16.1L50.8 17.1L52.6 29.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M56 29.3L57.2 28.7L53.8 16.1ZM59.7 35.4L59.9 35.4L60.2 21.4L58.2 22.3Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M50.4 37.8L52.1 35.6L53 22.8L52.4 25.2Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M52.1 35.6L53 22.8L52.4 25.2L50.4 37.8M60.2 21.4L58.2 22.3" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M52.1 35.6L57.3 35.9L58.2 22.3L53 22.8Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M58.2 22.3L53 22.8L52.1 35.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M57.3 35.9L59.7 35.4L58.2 22.3ZM51 42.1L54.1 42.5L57.7 29.1L53.5 29.2Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M57.7 29.1L53.5 29.2" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M46.9 40.6L49.6 41.9L53.5 29.2L50.3 28.4Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M53.5 29.2L50.3 28.4L46.9 40.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M43.7 42.1L46.9 40.6L50.3 28.4L47.9 30.4Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M46.9 40.6L50.3 28.4L47.9 30.4L43.7 42.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M49.6 41.9L51 42.1L53.5 29.2Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M45.9 41.8L49.3 35.3L49 35.2L46.3 40.1Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M49.3 35.3L49 35.2" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M40.9 46.1L42.5 47L49 35.2L45.6 34.2Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M49 35.2L45.6 34.2" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M42.5 47L43.2 47.2L45.9 41.8L46.3 40.1Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M38.4 43.6L39.7 45.5L45.6 34.2L43.4 32.6Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M45.6 34.2L43.4 32.6L38.4 43.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M34.3 44.1L38.4 43.6L43.4 32.6L39.7 33.7Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M38.4 43.6L43.4 32.6L39.7 33.7L34.3 44.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32.6 48.3L32.9 48.1L40.2 37.8L40 38.3L38.6 40.1Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M32.9 48.1L40.2 37.8L40 38.3L38.6 40.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M39.7 45.5L40.9 46.1L45.6 34.2Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M30.2 48.5L32.4 48.5L40 38.3L37.3 38.7L34.7 42Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M32.4 48.5L40 38.3L37.3 38.7L34.7 42" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32.4 48.5L32.6 48.3L38.6 40.1Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M38.6 40.1L32.4 48.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M28.6 46.8L29.7 48.5L37.3 38.7L34.6 36.5L28.6 46.6Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M29.7 48.5L37.3 38.7L34.6 36.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M29.7 48.5L30.2 48.5L34.7 42Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M34.7 42L29.7 48.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M28.3 44L28 46L34.6 36.5L34 34.5ZM13.3 21.5L16.5 23.9L13.3 17L9.1 15.1ZM5.2 26.5L8.4 28.4L6.3 22.1L3.6 21.2ZM8.4 28.4L11.7 29L11 22.7L7.5 22.5Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M34.6 36.5L34 34.5L28.3 44M16.5 23.9L13.3 17L9.1 15.1L13.3 21.5M6.3 22.1L3.6 21.2L5.2 26.5M11.7 29L11 22.7L7.5 22.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M23.9 18.8L24.8 20.7L19.8 12.6L18 10.9Z" fill="#b8c3cf" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M33.6 35.2L34 34.5L32.9 34.5Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M33.6 35.2L34 34.5L32.9 34.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M8.4 28.4L7.5 22.5L6.3 22.1ZM5.7 34.7L8.1 35.1L8.8 29.1L6.6 29.1L5.4 32.1Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M7.5 22.5L6.3 22.1M8.8 29.1L6.6 29.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M4.2 34.4L4.5 34.5L6.6 29.1L5.8 29ZM22.3 39.5L23.6 38L23.5 37.8Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M6.6 29.1L5.8 29" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M4.5 34.5L5.7 34.7L5.4 32.1ZM8.1 35.1L11.6 34.8L13.6 28.3L10.4 29.1Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M11.6 34.8L13.6 28.3L10.4 29.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M11.6 34.8L11.9 35.5L15.4 29.8L13.6 28.3Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M15.4 29.8L13.6 28.3L11.6 34.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M8.1 35.1L10.4 29.1L8.8 29.1Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M10.4 29.1L8.8 29.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M11.9 35.5L12.9 37.1L15.9 30.3L15.4 29.8Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M12.9 37.1L15.9 30.3L15.4 29.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M9.2 41.6L13.3 41.2L16.9 34.5L14 35.3Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M16.9 34.5L14 35.3" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M13.3 41.2L16.1 40L20.3 32.6L18.2 34.1Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M16.1 40L20.3 32.6L18.2 34.1" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16.1 40L17.1 40.5L23.6 33.5L20.3 32.6Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M23.6 33.5L20.3 32.6L16.1 40" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M13.3 41.2L18.2 34.1L16.9 34.5Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M18.2 34.1L16.9 34.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M17.1 40.5L19.2 41.6L24 33.7L23.6 33.5ZM24.3 43.3L28.3 44L33.6 35.2L32.9 34.5L29.8 34.5Z" fill="#8e9faf" stroke="#8e9faf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M19.2 41.6L24 33.7L23.6 33.5M28.3 44L33.6 35.2M32.9 34.5L29.8 34.5L24.3 43.3M23.6 38L23.5 37.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M17.3 43.3L16.7 45.5L23.5 37.8L23 35.6ZM19.4 46.6L22.8 45.1L29.1 36.5L26.3 38.6ZM28 46L28.5 46.8L34.6 36.5ZM28.2 15.5L23.7 9.2L25.1 11.1L28.7 16.9Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M23.5 37.8L23 35.6L17.3 43.3M22.8 45.1L29.1 36.5L26.3 38.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16.7 45.5L16.8 46L22.3 39.5L23.5 37.8ZM7.7 39.9L7.3 40.3L12.1 34L12.1 33.7ZM16.8 46L19.1 46.8L26.3 38.6L23.7 38.2Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M12.1 34L12.1 33.7L7.7 39.9L7.3 40.3M28.2 15.5L23.7 9.2L25.1 11.1L28.7 16.9M19.1 46.8L26.3 38.6L23.7 38.2L16.8 46" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M19.1 46.8L19.4 46.6L26.3 38.6Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M26.3 38.6L19.1 46.8" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16.8 46L23.7 38.2L23.6 38ZM7.3 40.3L8.8 41.6L14 35.3L12 34.2Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M16.8 46L23.7 38.2L23.6 38M8.8 41.6L14 35.3L12 34.2L7.3 40.3" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M8.8 41.6L9.2 41.6L14 35.3Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M14 35.3L8.8 41.6" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M7.3 40.3L12 34.2L12.1 34ZM59.9 35.4L60.2 34.6L60.3 20.6L60.4 21.4Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M7.3 40.3L12 34.2L12.1 34M60.2 34.6L60.3 20.6L60.4 21.4L59.9 35.4" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M59.9 35.4L60.4 21.4L60.2 21.4Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M59.9 35.4L60.4 21.4L60.2 21.4" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54.1 42.5L55.7 41.2L59 27.7L58.1 29.1ZM43.2 47.2L45.6 46.5L51.8 34.3L49.7 35.4Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M55.7 41.2L59 27.7L58.1 29.1L54.1 42.5" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M54.1 42.5L58.1 29.1L57.7 29.1Z" fill="#b8c3cf" stroke="#b8c3cf" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M54.1 42.5L58.1 29.1L57.7 29.1M45.6 46.5L51.8 34.3L49.7 35.4L43.2 47.2" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M43.2 47.2L49.7 35.4L49.3 35.3Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M43.2 47.2L49.7 35.4L49.3 35.3" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M3.5 32.7L3.7 34.3L5.8 29L4.8 27.5Z" fill="#e2e8ef" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M3.7 34.3L4.2 34.4L5.8 29Z" fill="#e2e8ef" stroke="#e2e8ef" stroke-width="0.5" stroke-linejoin="round"/>
+  <path d="M5.8 29L3.7 34.3" fill="none" stroke="#34465b" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M60.3 20.6L60.1 19.8L57.6 19.3L52.3 19.4L50.8 17.1L53.8 16.1L55.9 14.3L56.3 13.9L54.8 12.6L50.2 13.1L47.5 14.3L44.4 12.7L46.2 11L46.6 8.3L44.2 7.6L43.5 7.8L40.6 9.3L39.1 11.1L35.1 10.5L35.3 8.5L33.9 6.5L33.5 6L30.8 6L29 8.5L29.1 10.5L25.1 11.1L23.7 9.2L20.1 7.5L17.7 8.2L17.6 8.7L18 10.9L19.8 12.6L16.7 14.2L12.1 12.6L9.4 12.4L8.6 13.1L7.9 13.7L9.1 15.1L13.3 17L11.8 19.3L8.3 18.9L4.7 19.4L3.9 19.6L3.6 21.2L7.5 22.5L11 22.7L11.5 25.1L8.2 25.7L4.8 27.5L5.8 29L6.6 29.1L10.4 29.1L13.6 28.3L15.9 30.3L13.5 31.7L12.1 33.7L12 34.2L14 35.3L18.2 34.1L20.3 32.6L24 33.7L23 35.6L23.5 37.8L23.7 38.2L26.3 38.6L29.1 36.5L29.8 34.5L34 34.5L34.6 36.5L37.3 38.7L40 38.3L40.2 37.8L40.7 35.7L39.7 33.7L43.4 32.6L45.6 34.2L49 35.2L49.7 35.4L51.8 34.3L50.4 31.8L47.9 30.4L50.3 28.4L53.5 29.2L58.1 29.1L59 27.7L58.5 27.3L55.8 25.8L52.4 25.2L53 22.8L58.2 22.3L60.4 21.4Z" fill="#b9ddf8" stroke="#34465b" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M28.3 24.6L28.9 24.9L29.6 25.2L30.4 25.3L31.2 25.4L32 25.5L32.8 25.4L33.6 25.3L34.3 25.2L35 24.9L35.7 24.6L36.2 24.2L36.6 23.8L36.9 23.4L37.1 23L37.2 22.5L37.1 22L36.9 21.6L36.6 21.1L36.2 20.7L35.7 20.4L35 20.1L34.3 19.8L33.6 19.6L32.8 19.5L32 19.5L31.2 19.5L30.4 19.6L29.6 19.8L28.9 20.1L28.3 20.4L27.8 20.7L27.4 21.1L27 21.6L26.9 22L26.8 22.5L26.9 23L27 23.4L27.4 23.8L27.8 24.2Z" fill="#236ead"/>
+  <path d="M28.3 24.6L28.9 24.9L29.6 25.2L30.4 25.3L31.2 25.4L32 25.5L32.8 25.4L33.6 25.3L34.3 25.2L35 24.9L35.7 24.6L36.2 24.2L36.6 23.8L36.9 23.4L37.1 23L37.2 22.5L37.1 22L36.9 21.6L36.6 21.1L36.2 20.7L35.7 20.4L35 20.1L34.3 19.8L33.6 19.6L32.8 19.5L32 19.5L31.2 19.5L30.4 19.6L29.6 19.8L28.9 20.1L28.3 20.4L27.8 20.7L27.4 21.1L27 21.6L26.9 22L26.8 22.5L26.9 23L27 23.4L27.4 23.8L27.8 24.2Z" fill="none" stroke="#34465b" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
 </svg>
