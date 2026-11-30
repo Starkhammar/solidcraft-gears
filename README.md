@@ -10,7 +10,7 @@ A plugin for the SolidCraft CAD app that makes spur, helical, herringbone, doubl
 - **A centre for the shaft:** a round, D or hexagonal bore, a keyway, a hub with a set screw and a nut trap, and a solid body or one with spokes or holes.
 - **Mate:** pick a gear and get a partner that meshes with it beside it, on a crossed axis, as a ring around it or a pinion inside a ring, as a rack or a pinion on a rack, or stacked on the same shaft. Each partner is placed in mesh, its teeth between the picked gear's, linked by SolidCraft's joints so that driving one gear turns the whole train, and every parallel pair is checked for colliding teeth before it is built.
 - **Edit and List:** change a gear later without breaking its meshes (what would break one is refused), and list the gears, their settings and links.
-- **A manual inside the app:** 31 illustrated pages, drawn in the 3D view from the plugin's own geometry, and every dialog field names the page that explains it.
+- **A manual inside the app:** 31 illustrated pages, each drawn in the 3D view from the plugin's own geometry when you run the Manual, and removed again when you close it or build a gear; every dialog field names the page that explains it.
 - **Made for 3D printing:** backlash between the teeth, an oversize for printed bores, root fillets, a tooth chamfer on spur gears, and a warning for teeth too fine to print.
 
 ## Gallery
@@ -20,9 +20,9 @@ A plugin for the SolidCraft CAD app that makes spur, helical, herringbone, doubl
 | ![Spur, helical, herringbone, double helical, a ring gear and a rack](docs/images/types.png) | ![A spur pinion inside a ring gear](docs/images/ring-pair.png) |
 | The six gear types | A pinion in a ring gear |
 | ![A spur pinion on a rack](docs/images/rack-pair.png) | ![The manual's Start here page](docs/images/manual-start-here.png) |
-| A pinion on a rack | The manual: Start here |
+| A pinion on a rack | A manual page as it is drawn in the 3D view (headless render): Start here |
 | ![The manual's Backlash page](docs/images/manual-backlash.png) | ![The manual's Pinion in a ring gear page](docs/images/manual-pinion-in-ring.png) |
-| The manual: Backlash | The manual: Pinion in a ring gear |
+| A manual page as drawn (headless render): Backlash | A manual page as drawn (headless render): Pinion in a ring gear |
 
 ![The plugin's 14 icons](docs/images/icons.png)
 
@@ -42,7 +42,7 @@ Gears 0.3.0 was tested on SolidCraft 0.52.0 (the app and `solidcraft-cli`). The 
 - **Mate Gear** builds a partner for a gear you pick: choose how it relates (meshes beside it, meshes on a crossed axis, or on the same shaft), its type and size (by teeth or by ratio), and where it sits. The partner copies what the two must share, is placed and turned to mesh, and is linked to the picked gear.
 - **Edit Gear** opens a gear's settings; the gear is rebuilt in place, keeping its component, joint, position and links. A gear that meshes keeps its teeth; what it may still change is checked against its partners.
 - **List** lists the gears in the design, their settings, where they stand, and the links between them. It changes nothing.
-- **Manual** shows the manual: see [The manual](#the-manual).
+- **Manual** draws a page of the manual in the 3D view; Close the manual, or building a gear, removes it: see [The manual](#the-manual).
 
 A gear's settings and links are saved with the design, so a gear can be changed later without breaking its meshes.
 
@@ -57,7 +57,7 @@ The full reference, with every field, reply, refusal and warning, and the tables
 
 ## The manual
 
-Open it with **Gears › manual**. Its dialog has one field, the Topic. While the dialog is open (with Preview on) the chosen topic's page is drawn in the 3D view, square on and filling it: a title, a picture drawn from the plugin's own geometry (the gears on a page are ones Create Gear and Mate Gear would make, by the plugin's own rules), a short explanation and the related topics. Choosing another topic redraws the page. The topics, grouped as in the list:
+Open it with **Gears › manual**; its dialog has one field, the Topic (the manifest titles the entry "Manual" and tells you to choose a topic and press Run; whether SolidCraft 0.52.0 shows that title and line in the dialog has not been seen yet). Choose a topic and press **Run**: the page is drawn in the 3D view, in the design's root component, and the camera turns square on to it, placed clear of the ribbon, the Browser and the History bar. A page is a title, a picture drawn from the plugin's own geometry (the gears on a page are ones Create Gear and Mate Gear would make, by the plugin's own rules), a short explanation and the related topics. The topics, grouped as in the list:
 
 - **Start:** Start here.
 - **Gear types:** Spur gear, Helical gear, Herringbone gear, Double helical gear, Ring gear, Rack.
@@ -66,16 +66,20 @@ Open it with **Gears › manual**. Its dialog has one field, the Topic. While th
 - **Centre:** Bore; Keyway; Hub, set screw and nut trap; Body: solid, spokes, holes.
 - **Working together:** Meshing side by side, Same shaft, Crossed helical gears, Pinion in a ring gear, Pinion on a rack, Editing linked gears.
 
+The last choice of the list, **Close the manual**, removes the page and returns the view to Home.
+
 Every field in Create Gear, Mate Gear and Edit Gear explains itself in one sentence and ends with the page to read, as "Manual: Backlash". Every limit a page quotes is the one the plugin applies (`gear_math::limits`, tied by tests).
 
-**Cancel** closes the dialog and leaves the design as it was: the page is only a preview. **Run** adds nothing either and says so (`The manual is shown while its dialog is open and adds nothing to your design.`).
+The page is made of sketches named `Manual Picture`, `Manual Text`, `Manual Text 2` and so on, and nothing else; the plugin records which ones in the design. It goes away by itself:
 
-Two things have not yet been seen in the app, only headless:
+- running the Manual again replaces it with the new topic's page (there is never more than one);
+- **Close the manual** removes it and leaves the design as it was before the first page;
+- the next Create Gear, Mate Gear or Edit Gear removes it before building (List leaves it);
+- one **Undo** after the Manual removes it, since each run is one undo step.
 
-- Whether the page appears square on at once, on the dialog's first preview. The plugin turns the camera with `view.apply`; SolidCraft's plugin documentation (0.51.2) promises only that a first preview's `view.fit` or `view.home` is applied, and later previews leave the camera alone. The page lies flat on the XY plane, so if it appears at an angle, SolidCraft's Top view shows it square on. `PageView::IsoHome` in `crates/gears-plugin/src/manual/render.rs` is the fallback that uses `view.home` instead.
-- What happens to the camera after Cancel. Nothing of a plugin runs on Cancel, and a preview cannot read your camera, so the plugin cannot put it back. SolidCraft does not say that it restores it, so the view may stay where the manual put it: press **Home** (or pick a saved view) to go back to your design.
+Only the sketches the plugin recorded are removed, so a sketch of your own with a similar name stays. The page never touches your gears, their links or which component is active. SolidCraft 0.52.0 does not show a sketch-only result in a dialog's live preview, so the page appears when you press Run, not while the dialog is open.
 
-From a script, `plugin.run` with entry `manual`, `preview: true` and `{"topic": "<id>"}` draws a page (the ids are the manifest's, such as `pressure_angle`).
+From a script, `plugin.run` with entry `manual` and `{"topic": "<id>"}` draws a page (the ids are the manifest's, such as `pressure_angle`); `{"topic": "close"}` removes it.
 
 ## Limits
 
@@ -96,7 +100,7 @@ just build         # compile and make gears/gears.wasm
 just check         # solidcraft-cli plugin check gears
 just test          # the Rust tests, the plugin's test cases and the scripted checks
 just mesh-check    # turn a sample of mated pairs through a pitch on real solids (run it alone: about 40 minutes)
-just manual-check  # draw every manual page through the plugin: under 200 host calls and 3 s each
+just manual-check  # every manual page through the plugin, kept, replacing a page: under 200 host calls and 3 s each; Close and Create remove it
 just manual-pages  # draw the manual's pages to target/manual/<topic>.png
 just icons         # draw the icons in gears/icons/
 just zip           # build, then make gears.zip for Install plugin…

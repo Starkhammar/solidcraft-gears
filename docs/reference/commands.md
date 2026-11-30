@@ -1291,7 +1291,7 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
 | Command | Parameters used | Reply |
 |---|---|---|
 | `component.activate` | `component: "<name>"` | `{"active": 1}` |
-| `timeline.delete` | `features: [names]` (features and sketches; ids or names) | `{"deleted": [4, 5, 6, 3]}`; a sketch takes its dependent features with it |
+| `timeline.delete` | `features: [names]` (features and sketches; ids or names) | `{"deleted": [4, 5, 6, 3]}`; a sketch takes its dependent features with it. A sketch's id is the `sketch` of its `sketch.create` reply (see "The manual"); an id or name the design does not hold fails the whole plugin run |
 | `inspect.measure` | `names_only: true` | `{"body_count": 1, "bodies": [{"name": "g1 Gear", "definition": "g1 Gear"}]}` (no longer called by the plugin: reconcile reads `component.list`) |
 | `component.list` | `{}` (not compact) | `{"components": [{"name": "Spur m2 z20", "features": ["g1 Teeth", "g1 Bore"], "sketches": ["g1 Profile", "g1 Bore"], "bodies": [...], "occurrences": [{..., "transform": 4x4}], ...}]}` |
 
@@ -1508,13 +1508,57 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
   polyline is one cheap call: 400 / 1200 / 3000 points in 3.7 / 14.5 / 61 ms, one profile each, so a
   whole gear outline is one call. `sketch.dimension` exists but constrains or annotates sketch
   geometry; the pages draw their own dimension lines.
+- **A dialog's live preview does not show a sketch-only result** (the app, 0.52.0, 2026-11-30,
+  the owner): with the Manual dialog open, Preview ticked and a topic chosen, the 3D view stayed
+  empty and the camera did not move, with no message. The same page drawn by a kept run
+  (`plugin.run`, as Run does) showed at once and readably on the app's dark background, and its
+  `view.apply` turned the camera square on. So the manual draws on Run; a preview draws the same
+  page (harmless if nothing shows).
 - **Preview and kept runs.** `plugin.preview` answers `{"preview": true}` in `plugin.run {...,
-  "preview": true}` and `false` otherwise. An `effect: "edit"` entry that changes nothing
-  succeeds in a kept run (`[{"result": ...}]`, no error), so Run in the manual's dialog needs no
-  refusal: the entry replies with a message and adds nothing. `solidcraft-cli eval` of that kept
-  run gives `{"body_count": 0, "sketches": [], "timeline": []}` (`just manual-check` asserts it);
-  the same script as a preview leaves the page's sketches. A plugin case cannot run a preview, so
-  `just manual-check` draws every page through scripts.
+  "preview": true}` and `false` otherwise. The manual no longer asks: it does the same in both.
+- **Where the page is drawn, and how it is found again** (0.52.0, `run --results`, 2026-11-30):
+  - `sketch.create`'s reply `sketch` is the sketch's timeline id: `timeline.inspect {feature:
+    "Manual Picture"}` gives the same `id` (8 in `one-spur.sc`, after its joint 7), and
+    `timeline.delete {features: [8]}` deletes it. Ids are not reused: after deleting sketch 1, the
+    next sketch got 3.
+  - A sketch on an explicit world plane lands in the active component; `component.list {}` gives
+    `"active"` (0: the root) and lists the root as component 0 with its `sketches` by name. The
+    manual activates the root for the drawing (`component.activate.parent`) and the user's
+    component again after it by its numeric id (`component.activate {component: 1}`), so the page
+    is never inside a gear's component: checked on `spur-pair.sc` with `Spur m2 z20` active, the
+    page's six sketches are on the root and `active` is 1 after the run and after Close.
+  - **A failed command fails the whole plugin run**, even when the plugin ignores the failure:
+    a probe calling `timeline.delete {features: [999]}` and carrying on failed with `Gears: command
+    timeline.delete failed: invalid parameters for timeline.delete: no feature 999`. So nothing
+    missing may ever be deleted.
+  - `document.inspect {"timeline": false, "bodies": false}` lists the design's `sketches` with
+    their `id` and `name` (and curves, dof, profiles, status), in every component: one call tells
+    which recorded ids still exist. With `"timeline": "summary"` it also lists each feature as
+    `{id, name, type}` (`"Sketch"`, `"ExtrudeFeature"`).
+  - The manual records its page in the plugin's document, `manual_page: {"sketches": [{id,
+    name}]}`. It removes exactly the recorded sketches that `document.inspect` still shows under
+    the same id and name, in one `timeline.delete` by id. Without a record (a page drawn before
+    the record was kept), it removes the root's sketches named `Manual Picture`, `Manual Text` and
+    `Manual Text <n>`, but only when the root holds both `Manual Picture` and `Manual Text`. Create,
+    Mate and Edit run the same removal after their `component.list` (reconcile), at no host call
+    when there is no record and no page. With a page it costs them 2 host calls
+    (`document.inspect`, `timeline.delete`; Edit 3, as it then saves) and under 1e7 fuel: the
+    heaviest pinned rebuild, `edit-pinion-395-in-400-wider`, passes at 1.1225e10 fuel and runs out
+    at 1.12203e10 alone, and passes at 1.12297e10 and runs out at 1.1225e10 after a kept manual
+    run (searched to 5e6, a scratch copy of the package with the fuel set, 2026-11-30).
+  - `storage.patch {patch}` (an RFC 7396 merge patch) keeps the rest of the document as it is:
+    `{"manual_page": null}` removes the key, and the document `{}` stays. `storage.set
+    {"document": null}` leaves `storage.get` with `"document": null` (and `"format": 1`). The
+    manual uses `storage.set` with the document it read, so the gears data is written back as
+    read, and Close writes `null` when the record was all the document held.
+  - **Undo** after a kept manual run (`edit.undo` → `{"undone": "Run Plugin"}`) removes the page
+    and its record together (`spur-pair.sc`: the timeline back to `g1 Profile`, `g1 Teeth`, `g2
+    Profile`, `g2 Teeth`; the document without `manual_page`).
+  - `just manual-check` evaluates saved designs: a run, a second run and Close the manual give
+    `{"body_count": 0, "sketches": [], "timeline": []}` and a `null` document; the two runs alone
+    leave exactly the second page's recorded sketches; a run then Create on `spur-pair.sc` give
+    the same bodies, sketches, timeline and gears data as Create alone (but for the new gear's
+    `occurrence_id`, 18 against 12: the page's sketches took ids).
 - **Turning the camera from a run.** With `view.*` listed in the manifest's `runtime.commands`
   (no command group needed), a preview may call `view.front`, `view.top`, `view.isometric`,
   `view.apply`, `view.home`, `view.fit` and `view.list`. The reply's `view` is the last view
@@ -1523,11 +1567,15 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
   that store a camera) or `{"kind": "navigate", ...}`. `view.top` gives pitch
   1.5707953267948966, yaw 0; `view.isometric` yaw −0.7853981633974483, pitch 0.6154797086703874
   (the default Home direction). A run's session starts at the default camera (distance 150,
-  target the origin), so **a preview cannot read the user's camera**. plugins.md (0.51.2) says
-  the dialog applies the first successful preview's last view command once if it is `view.fit`
-  or `view.home`; whether 0.52.0 also applies a `camera` kind there is not documented and cannot
-  be seen headless (the manual uses `view.apply`, with `view.home` as its fallback,
-  `PageView::IsoHome` in `render.rs`).
+  target the origin), so **a run cannot read the user's camera**. **`view.apply` from a kept
+  plugin run moves the app's camera** (0.52.0, the owner, 2026-11-30: the page went square on).
+  The manual's camera (`page_camera` in `render.rs`) is made from the page frame and the part
+  of the app's view its panels leave free, measured on a 2692 x 1626 window: the ribbon about the
+  top 20 %, the Browser the left 19 % (to about 85 % of the height), the History bar the bottom
+  7 %, the view cube the top right corner. The page frame is centred in x 21 % to 97 %, y 22 % to
+  91 % with 4 % to spare: distance 423.913, target (-50.5317, 22.0435, 0). A snapshot at 2692 x
+  1626 with the panels drawn over it shows the frame at about x 27 % to 91 %, y 23 % to 90 %,
+  clear of them all. `view.home` stays the fallback (`PageView::IsoHome`).
 - **Planes.** A sketch on `{"origin": [0,0,0], "x_dir": [1,0,0], "y_dir": [0,1,0]}` reads upright
   in `--view top` (x right, y up). On `"XZ"` sketch y runs along −Z, so text there reads upside
   down from the front. The plane `x_dir [0.70710678, 0.70710678, 0]`, `y_dir [-0.40824829,
@@ -1540,19 +1588,17 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
   `distance`, whatever the aspect (a 300 mm rectangle spans 938 px of a 1000 px image at distance
   400). `--body NAME:color=#rrggbb` colours a body and `opacity` below 1 makes it see-through,
   but opacity 0 still draws its edges: to leave a body out, build a scene without it.
-- **What a page costs** (`just manual-check`, `run --timings`, 0.3.0 with the manual): the
-  busiest page, Hub, set screw and nut trap, about 119 host calls; the slowest, Bore, about
-  1.4 s. The check's margins are 200 calls (the manifest allows 256) and 3 s a page.
+- **What a page costs** (`just manual-check`, `run --timings`, kept runs into a design that
+  already holds the Hub page, so each also removes a page): the busiest page, Hub, set screw and
+  nut trap, 123 host calls; the slowest, Bore, about 1.4 s. The check's margins are 200 calls
+  (the manifest allows 256) and 3 s a page. Close the manual with a page: 6 calls.
 - **The centre pages draw the builder's own shapes.** Bore, Keyway, Hub and Body run the
   plugin's real `build_centre` against a host that only records its calls, and draw those calls.
   A call they cannot read (another command, a sketch or cylinder of an unknown name, a line
   without points, a pattern of another sketch's entity, a count past what the builder makes) is
   an error, which the entry gives as its refusal, never a panic.
-- **The camera after the dialog closes.** plugins.md says Cancel "discards" the preview and leaves
-  the design as it was, and that a run with no view command leaves the camera unchanged; it says
-  nothing about restoring the camera after a preview. Nothing of a plugin runs on Cancel and a
-  preview cannot read the camera, so the plugin cannot put the camera back: if SolidCraft does
-  not, the view stays where the page was, and Home (or a saved view) returns to the design.
+- **The camera after the manual.** A run cannot read the user's camera, so the plugin cannot put
+  it back where it was; "Close the manual" removes the page and calls `view.home`.
 
 ## Icons and the package
 
