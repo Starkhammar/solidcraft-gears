@@ -19,6 +19,9 @@ const ARROW_ANGLE_DEG: f64 = 20.0;
 const LABEL_GAP: f64 = 1.5;
 /// How far extension lines run past the dimension line, mm.
 const EXTENSION_PAST: f64 = 1.5;
+/// A gap dimension: how far its tails run beyond the arrowheads, and the radius of its mark, mm.
+const GAP_TAIL: f64 = 4.0;
+const GAP_MARK: f64 = 3.5;
 
 /// The gear the Create dialog makes with its defaults (spur m2 z20, Auto shift, root fillet, 5 mm bore).
 pub fn dialog_default() -> GearSpec {
@@ -175,19 +178,21 @@ pub fn angle_dimension(vertex: P, from_deg: f64, to_deg: f64, radius: f64, label
 }
 
 /// A gap too narrow for arrows inside it (backlash): an arrow at each end pointing in along a→b,
-/// each on a short tail outside the gap, and a leader from b straight down `drop` to the label,
-/// centred below it.
-pub fn gap_dimension(a: P, b: P, text: &str, drop: f64) -> Vec<Item> {
+/// each on a long tail outside the gap, a small circle round the gap that marks it, and a leader
+/// from that circle to `to`, with the label centred below `to`.
+pub fn gap_dimension(a: P, b: P, text: &str, to: P) -> Vec<Item> {
     let u = unit(a, b);
-    let tail = ARROW_LENGTH + EXTENSION_PAST;
-    let end = [b[0], b[1] - drop];
+    let tail = ARROW_LENGTH + GAP_TAIL;
+    let middle = scaled(add(a, b), 0.5);
+    let start = add(middle, scaled(unit(middle, to), GAP_MARK));
     vec![
         Item::Line { points: vec![add(a, scaled(u, -tail)), a], construction: false },
         arrowhead(a, u),
         Item::Line { points: vec![b, add(b, scaled(u, tail))], construction: false },
         arrowhead(b, scaled(u, -1.0)),
-        Item::Line { points: vec![b, end], construction: false },
-        label(text, [end[0], end[1] - LABEL_GAP], Align::Centre),
+        circle(middle, GAP_MARK, false),
+        Item::Line { points: vec![start, to], construction: false },
+        label(text, [to[0], to[1] - LABEL_GAP], Align::Centre),
     ]
 }
 
@@ -268,7 +273,7 @@ mod tests {
 
     #[test]
     fn gap_dimension_points_in_from_outside() {
-        let items = gap_dimension([0.0, 0.0], [1.0, 0.0], "0.1 mm", 20.0);
+        let items = gap_dimension([0.0, 0.0], [1.0, 0.0], "0.1 mm", [0.5, -20.0]);
         let arrows: Vec<&Vec<P>> = items
             .iter()
             .filter_map(|i| match i {
@@ -282,11 +287,12 @@ mod tests {
         assert!(arrows[0][0][0] < 0.0 && arrows[0][2][0] < 0.0);
         assert_eq!(arrows[1][1], [1.0, 0.0]);
         assert!(arrows[1][0][0] > 1.0 && arrows[1][2][0] > 1.0);
-        // a leader straight down from b to the label, centred below it
-        assert!(items.contains(&Item::Line { points: vec![[1.0, 0.0], [1.0, -20.0]], construction: false }));
+        // the gap is ringed, and the leader leaves the ring towards the label, centred below its end
+        assert!(items.contains(&circle([0.5, 0.0], GAP_MARK, false)));
+        assert!(items.contains(&Item::Line { points: vec![[0.5, -GAP_MARK], [0.5, -20.0]], construction: false }));
         let Some(Item::Text { text, at, align, .. }) = items.iter().find(|i| matches!(i, Item::Text { .. })) else { panic!() };
         assert_eq!((text.as_str(), *align), ("0.1 mm", Align::Centre));
-        assert!((at[0] - 1.0).abs() < 1e-12 && at[1] < -20.0, "{at:?}");
+        assert!((at[0] - 0.5).abs() < 1e-12 && at[1] < -20.0, "{at:?}");
     }
 
     #[test]

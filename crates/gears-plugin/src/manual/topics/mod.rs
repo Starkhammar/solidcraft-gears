@@ -64,7 +64,8 @@ mod tests {
     use gear_math::limits::{ADDENDUM_MAX, BACKLASH_MAX, CHAMFER_PER_MODULE, DEDENDUM_MAX, DEDENDUM_OVER_ADDENDUM};
     use gear_math::limits::{MODULE_MAX, MODULE_MIN, PRESSURE_ANGLE_MAX, PRESSURE_ANGLE_MIN, SHIFT_MAX, SHIFT_MIN};
     use gear_math::limits::{SMALL_MODULE, TEETH_MAX, TEETH_MIN};
-    use gear_math::spec::GearSpec;
+    use gear_math::spec::{GearSpec, ShiftMode};
+    use gear_math::warnings::warnings;
     use serde_json::{json, Value};
 
     fn manifest() -> Value {
@@ -180,18 +181,31 @@ mod tests {
         }
     }
 
-    /// The fewest teeth a standard spur gear (addendum 1, 20°) has without undercut, unshifted:
-    /// the least z whose undercut-free shift is at most 0. Auto shifts every gear below it.
-    fn least_undercut_free_teeth() -> u32 {
-        (TEETH_MIN..).find(|&z| undercut_free_shift(1.0, z, 20f64.to_radians(), 0.0) <= 0.0).unwrap()
-    }
+    use super::teeth::{drawn_gears, least_undercut_free_teeth};
 
     #[test]
     fn least_undercut_free_teeth_follows_the_auto_rule() {
         // The brief said 17; the rule (x = 1 - z sin²20° / 2) still shifts z17 by 0.0057.
         assert_eq!(least_undercut_free_teeth(), 18);
+        assert!(undercut_free_shift(1.0, 17, 20f64.to_radians(), 0.0) > 0.0);
         let auto = |teeth| cyl_dims(&GearSpec { teeth, ..dialog_default() }).x;
         assert!(auto(17) > 0.0 && auto(18) == 0.0);
+    }
+
+    /// Every gear a page draws is one the plugin builds without a warning, except two that are
+    /// undercut on purpose: Profile shift's unshifted row shows what undercut is, and Pressure
+    /// angle's 14.5° row keeps the teeth of the other rows (z18, no shift) so that only the angle
+    /// differs (an open question for the page's owner, Task 1).
+    #[test]
+    fn drawn_gears_are_accepted_without_warnings() {
+        for (id, spec) in drawn_gears() {
+            assert_eq!(spec.validate(), Ok(()), "{id}: {spec:?}");
+            let codes: Vec<&str> = warnings(&spec, &cyl_dims(&spec)).iter().map(|w| w.code).collect();
+            let shown = (id == "profile_shift" && spec.shift == ShiftMode::None)
+                || (id == "pressure_angle" && spec.pressure_angle_deg == 14.5);
+            let expected: Vec<&str> = if shown { vec!["undercut"] } else { vec![] };
+            assert_eq!(codes, expected, "{id}: {spec:?}");
+        }
     }
 
     fn page_of(id: &str) -> Page {

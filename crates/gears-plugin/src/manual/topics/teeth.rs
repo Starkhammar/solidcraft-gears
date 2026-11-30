@@ -39,8 +39,78 @@ fn relabelled(items: Vec<Item>, to: P, how: Align) -> Vec<Item> {
 }
 
 /// The fewest teeth a standard gear (addendum 1, 20°) has without undercut, unshifted.
-fn least_undercut_free_teeth() -> u32 {
+pub(super) fn least_undercut_free_teeth() -> u32 {
     (TEETH_MIN..).find(|&z| undercut_free_shift(1.0, z, 20f64.to_radians(), 0.0) <= 0.0).expect("some count is free")
+}
+
+fn module_gears() -> [GearSpec; 3] {
+    [2.0, 3.0, 4.0].map(|m| GearSpec { teeth: 12, module: m, ..dialog_default() })
+}
+
+/// The smallest count is the least that draws no warning at module 2 (8 and 9 have thin tips).
+fn teeth_gears() -> [GearSpec; 3] {
+    [10, 16, 24].map(|teeth| GearSpec { teeth, ..dialog_default() })
+}
+
+fn pressure_angle_gears() -> [GearSpec; 3] {
+    [14.5, 20.0, 25.0].map(|pa| GearSpec {
+        module: 10.0,
+        teeth: 18,
+        pressure_angle_deg: pa,
+        shift: ShiftMode::None,
+        ..GearSpec::default()
+    })
+}
+
+fn addendum_dedendum_gears() -> [GearSpec; 2] {
+    [(1.0, 1.25), (0.8, 1.0)].map(|(addendum, dedendum)| GearSpec { teeth: 18, module: 10.0, addendum, dedendum, ..dialog_default() })
+}
+
+/// Manual 0.6: 0.8 brings these teeth to a point (refused), 0.65 already warns of a thin tip.
+fn profile_shift_gears() -> [GearSpec; 3] {
+    [ShiftMode::None, ShiftMode::Auto, ShiftMode::Manual(0.6)]
+        .map(|shift| GearSpec { teeth: 10, module: 8.0, shift, ..dialog_default() })
+}
+
+fn backlash_gears() -> [GearSpec; 3] {
+    [0.0, 0.1, 0.3].map(|b| {
+        let mut spec = GearSpec { teeth: 20, module: 1.0, ..dialog_default() };
+        spec.print.backlash = b;
+        spec
+    })
+}
+
+fn root_fillet_gears() -> [GearSpec; 2] {
+    [false, true].map(|fillet| {
+        let mut spec = GearSpec { teeth: 12, module: 10.0, ..dialog_default() };
+        spec.print.root_fillet = fillet;
+        spec
+    })
+}
+
+/// 0.75 mm the largest: a chamfer stays below 0.4 module, 0.8 mm at module 2.
+fn tooth_chamfer_gears() -> [GearSpec; 3] {
+    [0.0, 0.5, 0.75].map(|chamfer| {
+        let mut spec = dialog_default();
+        spec.print.tooth_chamfer = chamfer;
+        spec
+    })
+}
+
+/// Every gear the teeth pages draw, by topic (a test checks them against the rules).
+#[cfg(test)]
+pub(super) fn drawn_gears() -> Vec<(&'static str, GearSpec)> {
+    let mut all = Vec::new();
+    let mut add = |id: &'static str, specs: &[GearSpec]| all.extend(specs.iter().map(|s| (id, s.clone())));
+    add("module", &module_gears());
+    add("teeth", &teeth_gears());
+    add("pressure_angle", &pressure_angle_gears());
+    add("addendum_dedendum", &addendum_dedendum_gears());
+    add("profile_shift", &profile_shift_gears());
+    add("backlash", &backlash_gears());
+    add("root_fillet", &root_fillet_gears());
+    add("tooth_chamfer", &tooth_chamfer_gears());
+    all
 }
 
 /// Whole gears drawn `scale` times their size side by side, each with its pitch circle, its pitch
@@ -62,7 +132,10 @@ fn whole_gears(gears: [(GearSpec, String); 3], scale: f64) -> Vec<Item> {
 
 /// Module: gears of 12 teeth at module 2, 3 and 4.
 pub fn module() -> Page {
-    let gears = [2.0, 3.0, 4.0].map(|m| (GearSpec { teeth: 12, module: m, ..dialog_default() }, format!("Module {}", num(m))));
+    let gears = module_gears().map(|s| {
+        let name = format!("Module {}", num(s.module));
+        (s, name)
+    });
     Page {
         picture: whole_gears(gears, 1.5),
         explanation: vec![
@@ -80,12 +153,14 @@ pub fn module() -> Page {
     }
 }
 
-/// Teeth: gears of module 2 with 8, 16 and 24 teeth, drawn twice their size (at 1.5 the 8-tooth
-/// gear's roots are too close to its centre for the value "16 mm" between them).
+/// Teeth: gears of module 2 with 10, 16 and 24 teeth.
 pub fn teeth() -> Page {
-    let gears = [8, 16, 24].map(|z| (GearSpec { teeth: z, ..dialog_default() }, format!("{z} teeth")));
+    let gears = teeth_gears().map(|s| {
+        let name = format!("{} teeth", s.teeth);
+        (s, name)
+    });
     Page {
-        picture: whole_gears(gears, 2.0),
+        picture: whole_gears(gears, 1.5),
         explanation: vec![
             "The number of teeth. With the same module, more teeth make a larger gear.".into(),
             "Meshing gears turn at the ratio of their teeth: 16 driving 24 turn it at two thirds the speed.".into(),
@@ -104,8 +179,8 @@ pub fn teeth() -> Page {
 pub fn pressure_angle() -> Page {
     let pitch_line = 22.0;
     let mut picture = Vec::new();
-    for (pa, x) in [14.5, 20.0, 25.0].into_iter().zip(THREE) {
-        let spec = GearSpec { module: 10.0, teeth: 18, pressure_angle_deg: pa, shift: ShiftMode::None, ..GearSpec::default() };
+    for (spec, x) in pressure_angle_gears().into_iter().zip(THREE) {
+        let pa = spec.pressure_angle_deg;
         let d = cyl_dims(&spec);
         let c = [x, pitch_line - d.pitch_r];
         picture.push(teeth_row(&spec, c, 1.0, 0.0, -1, 1));
@@ -152,30 +227,32 @@ pub fn pressure_angle() -> Page {
     }
 }
 
-/// Addendum and dedendum: rows of z18 module 10 teeth, standard (1 and 1.25) and short (0.8 and
-/// 1.0), with their tip, pitch and root circles; the addendum dimensioned on tooth 0 (its value
-/// above the tip), the dedendum in the space right of it (its value below the row, at the end of
-/// a leader through the gear's body).
+/// Addendum and dedendum: rows of z18 module 10 teeth 1.3 times their size, standard (1 and
+/// 1.25) and short (0.8 and 1.0), with their tip, pitch and root circles; the addendum dimensioned
+/// on tooth 0's centre line (its value above the tip), the dedendum in the space right of it (its
+/// value below the row, at the end of a leader through the gear's body).
 pub fn addendum_dedendum() -> Page {
-    let pitch_line = 24.0;
+    const SCALE: f64 = 1.3;
+    let pitch_line = 26.0;
     let mut picture = Vec::new();
-    for ((ha, hf, name), x) in [(1.0, 1.25, "Standard: 1 and 1.25"), (0.8, 1.0, "Short: 0.8 and 1")].into_iter().zip(TWO) {
-        let spec = GearSpec { teeth: 18, module: 10.0, addendum: ha, dedendum: hf, ..dialog_default() };
+    for ((spec, name), x) in addendum_dedendum_gears().into_iter().zip(["Standard: 1 and 1.25", "Short: 0.8 and 1"]).zip(TWO) {
+        let (ha, hf) = (spec.addendum, spec.dedendum);
         let d = cyl_dims(&spec);
-        let c = [x, pitch_line - d.pitch_r];
-        picture.push(teeth_row(&spec, c, 1.0, 0.0, -1, 1));
-        for r in [d.tip_r, d.pitch_r, d.root_r] {
+        let (tip, pitch, root_r) = (d.tip_r * SCALE, d.pitch_r * SCALE, d.root_r * SCALE);
+        let c = [x, pitch_line - pitch];
+        picture.push(teeth_row(&spec, c, SCALE, 0.0, -1, 1));
+        for r in [tip, pitch, root_r] {
             picture.push(arc(c, r, 55.0, 125.0, true));
         }
         let mm = |k: f64| format!("{} = {} mm", num(k), num(k * spec.module));
-        let addendum = radial_dimension(c, d.pitch_r, d.tip_r, 90.0, &format!("addendum {}", mm(ha)));
-        picture.extend(relabelled(addendum, [x, pitch_line + 16.0], Align::Centre));
+        let addendum = radial_dimension(c, pitch, tip, 90.0, &format!("addendum {}", mm(ha)));
+        picture.extend(relabelled(addendum, [x, pitch_line + 20.0], Align::Centre));
         let space = 90.0 - 180.0 / spec.teeth as f64;
-        let root = on(c, d.root_r, space);
-        let dedendum = radial_dimension(c, d.root_r, d.pitch_r, space, &format!("dedendum {}", mm(hf)));
-        picture.extend(relabelled(dedendum, [root[0], pitch_line - 32.0], Align::Centre));
-        picture.push(line(vec![root, [root[0], pitch_line - 30.5]]));
-        picture.push(label(name, [x, pitch_line + 26.0], Align::Centre));
+        let root = on(c, root_r, space);
+        let dedendum = radial_dimension(c, root_r, pitch, space, &format!("dedendum {}", mm(hf)));
+        picture.extend(relabelled(dedendum, [root[0], pitch_line - 40.0], Align::Centre));
+        picture.push(line(vec![root, [root[0], pitch_line - 38.5]]));
+        picture.push(label(name, [x, pitch_line + 30.0], Align::Centre));
     }
     Page {
         picture,
@@ -197,26 +274,29 @@ pub fn addendum_dedendum() -> Page {
 /// Profile shift: rows of a 10-tooth gear, module 8, with no shift, Auto and Manual 0.6, their
 /// pitch and base circles, and how far the tips reach past the pitch circle.
 pub fn profile_shift() -> Page {
-    let pitch_line = 18.0;
-    let base = GearSpec { teeth: 10, module: 8.0, ..dialog_default() };
-    let auto = cyl_dims(&base).x;
-    let variants = [
-        (ShiftMode::None, "None".to_string()),
-        (ShiftMode::Auto, format!("Auto: {}", num(auto))),
-        (ShiftMode::Manual(0.6), "Manual: 0.6".to_string()),
-    ];
+    let pitch_line = 30.0;
     let mut picture = Vec::new();
-    for ((shift, name), x) in variants.into_iter().zip(THREE) {
-        let spec = GearSpec { shift, ..base.clone() };
+    for (spec, x) in profile_shift_gears().into_iter().zip(THREE) {
         let d = cyl_dims(&spec);
+        let name = match spec.shift {
+            ShiftMode::None => "None".to_string(),
+            ShiftMode::Auto => format!("Auto: {}", num(d.x)),
+            ShiftMode::Manual(v) => format!("Manual: {}", num(v)),
+        };
         let c = [x, pitch_line - d.pitch_r];
         picture.push(teeth_row(&spec, c, 1.0, 0.0, -1, 1));
         picture.push(arc(c, d.pitch_r, 36.0, 144.0, true));
         picture.push(arc(c, d.base_r, 36.0, 144.0, true));
         let reach = radial_dimension(c, d.pitch_r, d.tip_r, 90.0, &format!("{} mm", num(d.tip_r - d.pitch_r)));
-        picture.extend(relabelled(reach, [x, pitch_line + 19.0], Align::Centre));
-        picture.push(label(&name, [x, pitch_line + 28.0], Align::Centre));
+        picture.extend(relabelled(reach, [x, pitch_line + 21.0], Align::Centre));
+        picture.push(label(&name, [x, pitch_line + 30.0], Align::Centre));
+        // the first row names its circles once, from their left ends down to labels below it
+        if spec.shift == ShiftMode::None {
+            picture.extend(leader(on(c, d.base_r, 144.0), [x - 32.0, pitch_line - 28.0], "Base circle", Align::Left));
+            picture.extend(leader(on(c, d.pitch_r, 144.0), [x - 46.0, pitch_line - 38.0], "Pitch circle", Align::Left));
+        }
     }
+    picture.push(label("The arrows: tip height above the pitch circle", [0.0, pitch_line - 46.0], Align::Centre));
     Page {
         picture,
         explanation: vec![
@@ -239,9 +319,8 @@ pub fn backlash() -> Page {
     const SCALE: f64 = 10.0;
     let pitch_line = 21.0;
     let mut picture = Vec::new();
-    for (b, x) in [0.0, 0.1, 0.3].into_iter().zip(THREE) {
-        let mut spec = GearSpec { teeth: 20, module: 1.0, ..dialog_default() };
-        spec.print.backlash = b;
+    for (spec, x) in backlash_gears().into_iter().zip(THREE) {
+        let b = spec.print.backlash;
         let d = cyl_dims(&spec);
         let pitch = 2.0 * PI / spec.teeth as f64;
         // the pair a quarter pitch right, so that the six teeth stand centred about x
@@ -260,7 +339,12 @@ pub fn backlash() -> Page {
             let half = d.tooth_thickness_t / (2.0 * d.pitch_r);
             let from = on(upper, d.pitch_r * SCALE, (tooth + half).to_degrees());
             let to = on(lower, d.pitch_r * SCALE, (FRAC_PI_2 + half).to_degrees());
-            picture.extend(gap_dimension(from, to, &format!("{} mm", num(b)), 20.0));
+            // the value below tooth 0, the leader through its body
+            picture.extend(gap_dimension(from, to, &format!("{} mm", num(b)), [lower[0], pitch_line - 20.0]));
+        } else {
+            // the first pair names its gears once, inside their bodies
+            picture.push(label("Partner", [lower[0], pitch_line + 21.0], Align::Centre));
+            picture.push(label("Gear", [lower[0], pitch_line - 17.0], Align::Centre));
         }
         let name = if b > 0.0 { format!("Backlash {} mm", num(b)) } else { "No backlash".into() };
         picture.push(label(&name, [x, pitch_line + 32.0], Align::Centre));
@@ -276,7 +360,7 @@ pub fn backlash() -> Page {
                 num(dialog_default().print.backlash),
                 num(BACKLASH_MAX)
             ),
-            format!("A ring gear and its pinion need at least {:.3} mm at module 2.", stated_least_ring_backlash(2.0)),
+            format!("A ring gear and its pinion need at least {:.3} mm backlash at module 2.", stated_least_ring_backlash(2.0)),
         ],
         see_also: vec!["module"],
     }
@@ -286,9 +370,8 @@ pub fn backlash() -> Page {
 pub fn root_fillet() -> Page {
     let pitch_line = 27.0;
     let mut picture = Vec::new();
-    for (fillet, x) in [false, true].into_iter().zip(TWO) {
-        let mut spec = GearSpec { teeth: 12, module: 10.0, ..dialog_default() };
-        spec.print.root_fillet = fillet;
+    for (spec, x) in root_fillet_gears().into_iter().zip(TWO) {
+        let fillet = spec.print.root_fillet;
         let d = cyl_dims(&spec);
         let c = [x, pitch_line - d.pitch_r];
         let row = teeth_row(&spec, c, 1.0, 0.0, -1, 1);
@@ -325,14 +408,17 @@ pub fn root_fillet() -> Page {
 
 /// Tooth chamfer: one tooth of the default gear seen from the side (face width across, tip at the
 /// top) 8 times its size, with chamfers of 0, 0.5 and 0.75 mm: 45° cut off its corners at the tip.
+/// The brief's 1 mm is refused at module 2.
 pub fn tooth_chamfer() -> Page {
     const SCALE: f64 = 8.0;
     let bottom = 2.0;
-    let spec = dialog_default();
-    let d = cyl_dims(&spec);
-    let (half, top) = (spec.face_width * SCALE / 2.0, bottom + (d.tip_r - d.root_r) * SCALE);
     let mut picture = Vec::new();
-    for (chamfer, x) in [0.0, 0.5, 0.75].into_iter().zip(THREE) {
+    for (spec, x) in tooth_chamfer_gears().into_iter().zip(THREE) {
+        let chamfer = spec.print.tooth_chamfer;
+        let d = cyl_dims(&spec);
+        let (half, top) = (spec.face_width * SCALE / 2.0, bottom + (d.tip_r - d.root_r) * SCALE);
+        // every value on one line above its tooth: the largest chamfer's is its dimension's
+        let names_top = top + 12.0;
         let cut = chamfer * SCALE;
         let (left, right) = (x - half, x + half);
         let mut outline = vec![[left, bottom], [right, bottom]];
@@ -344,12 +430,13 @@ pub fn tooth_chamfer() -> Page {
         outline.push([left, bottom]);
         picture.push(line(outline));
         if chamfer == 0.75 {
-            // its value kept well clear of the dimension line
-            let size = dimension([left, top - cut], [left, top], 6.0, &format!("{} mm", num(chamfer)));
-            picture.extend(relabelled(size, [left - 10.0, top - cut / 2.0 + LABEL_HEIGHT / 2.0], Align::Right));
+            // the cut's width at the right corner, dimensioned above it; its value is the tooth's name
+            let size = dimension([right - cut, top], [right, top], 4.0, &format!("{} mm", num(chamfer)));
+            picture.extend(relabelled(size, [right - cut / 2.0, names_top], Align::Centre));
+        } else {
+            let name = if chamfer > 0.0 { format!("{} mm", num(chamfer)) } else { "No chamfer".into() };
+            picture.push(label(&name, [x, names_top], Align::Centre));
         }
-        let name = if chamfer > 0.0 { format!("{} mm", num(chamfer)) } else { "No chamfer".into() };
-        picture.push(label(&name, [x, top + 3.0 + LABEL_HEIGHT], Align::Centre));
     }
     picture.push(label("One tooth from the side, its tip at the top", [0.0, bottom - 5.0], Align::Centre));
     Page {
