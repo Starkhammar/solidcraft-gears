@@ -340,11 +340,25 @@ mod tests {
         }
         // ring_rim (stage 2b Task 7), rack_height (Task 8)
         assert_eq!(shared, 33);
-        // The deliberate option lists are create's with "same" first.
+        // The deliberate option lists are create's with "same" first. Only the manual page an
+        // option names may differ: mate's ring partner is a ring round the picked pinion, so it
+        // names "Pinion in a ring gear" where create's ring names "Ring gear" (manifest.rs pins both).
+        let without_page = |options: &[Value]| -> Vec<Value> {
+            options
+                .iter()
+                .map(|o| {
+                    let mut o = o.clone();
+                    o.as_object_mut().unwrap().remove("description");
+                    o
+                })
+                .collect()
+        };
         for key in ["type", "bore_type"] {
             let options = mate[key]["oneOf"].as_array().unwrap();
             assert_eq!(options[0]["const"], "same", "{key}");
-            assert_eq!(&options[1..], create[key]["oneOf"].as_array().unwrap().as_slice(), "{key}");
+            assert_eq!(without_page(&options[1..]), without_page(create[key]["oneOf"].as_array().unwrap()), "{key}");
+            let pages = |options: &[Value]| options.iter().filter(|o| o["const"] != "ring").map(|o| o["description"].clone()).collect::<Vec<_>>();
+            assert_eq!(pages(&options[1..]), pages(create[key]["oneOf"].as_array().unwrap()), "{key}");
             assert_eq!(mate[key]["default"], "same", "{key}");
         }
     }

@@ -316,7 +316,8 @@ const FIELD_TOPICS: &[(&str, &str, &str)] = &[
     ("mate", "type=helical", "Helical gear"),
     ("mate", "type=herringbone", "Herringbone gear"),
     ("mate", "type=double_helical", "Double helical gear"),
-    ("mate", "type=ring", "Ring gear"),
+    // a ring partner is a ring round the picked pinion, which that page shows
+    ("mate", "type=ring", "Pinion in a ring gear"),
     ("mate", "type=rack", "Rack"),
     ("mate", "size_by", "Meshing side by side"),
     ("mate", "module", "Module"),
@@ -333,7 +334,7 @@ const FIELD_TOPICS: &[(&str, &str, &str)] = &[
     ("mate", "helix_angle", "Helix angle and hand"),
     ("mate", "hand", "Helix angle and hand"),
     ("mate", "groove_width", "Groove width"),
-    ("mate", "ring_rim", "Pinion in a ring gear"),
+    ("mate", "ring_rim", "Ring rim"),
     ("mate", "rack_height", "Rack height and length"),
     ("mate", "angle", "Meshing side by side"),
     ("mate", "side", "Same shaft"),

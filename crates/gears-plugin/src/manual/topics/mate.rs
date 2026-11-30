@@ -356,6 +356,7 @@ pub fn pinion_in_ring() -> Result<Page, String> {
     let distance = dimension(pc, [0.0, 0.0], -out, &format!("centre distance {} mm", num(pair.centre_distance)));
     picture.extend(relabelled(distance, below, Align::Centre));
     picture.push(label("pinion", [pc[0], pc[1] + 7.0], Align::Centre));
+    picture.push(label("ring", [0.0, cyl_dims(ring_spec).tip_r - 6.0], Align::Centre));
     // the ring's rim (Mate's Rim thickness): from its root circle out, lower right, its label
     // beyond the outer end
     let rim_at = -40.0f64;
@@ -375,7 +376,7 @@ pub fn pinion_in_ring() -> Result<Page, String> {
         explanation: vec![
             "A pinion in a ring turns the same way as the ring: choose it for a compact reduction. They".into(),
             "share module, pressure angle and hand. Too few ring teeth and the tips collide: Mate names".into(),
-            format!("the fewest (here z{least}) when it can. That ring only just clears; for printing add a few teeth"),
+            format!("the fewest (here z{least}) when it can. That ring only just clears; for printing add teeth"),
             format!("or backlash. A ring pair needs at least {:.3} mm backlash at module 2.", stated_least_ring_backlash(2.0)),
         ],
         see_also: vec!["ring", "backlash"],
