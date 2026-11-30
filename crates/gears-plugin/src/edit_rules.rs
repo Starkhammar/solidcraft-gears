@@ -13,7 +13,7 @@ use gear_math::internal::{check_internal_within, internal_geometry};
 use gear_math::mesh::{check_external_within, parallel_geometry, PairRefusal};
 use gear_math::mesh_check::{RunWork, RUN_WORK};
 use gear_math::rack::{rack_length, rack_shear, rack_space_x};
-use gear_math::rack_pair::{check_rack_within, rack_geometry, rack_holds_pinion_both_ways, RackCause};
+use gear_math::rack_pair::{check_rack_within, rack_geometry, rack_holds_pinion_both_ways, rack_too_short, RackCause};
 use gear_math::spec::{GearSpec, GearType, ShiftMode, SpecError};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -363,9 +363,16 @@ fn cost_reason(id: &str, other: &str, field: &str, exhausted: bool, spent: &[(St
 
 /// Why pinion `other`, its foot `foot` mm along `rack`, would no longer stand over it: which end
 /// is too near, and where along a rack of that length it must stand ([`rack_offset_range`]), or
-/// that it can stand nowhere on it.
+/// that it can stand nowhere on it. An edit never moves the pinion, so when the pair check would
+/// refuse the rack wherever the pinion stood ([`rack_too_short`]) the refusal names the least
+/// tooth count instead of a place.
 fn off_the_rack(other: &str, foot: f64, pinion: &GearSpec, rack: &GearSpec) -> String {
     let (teeth, length) = (rack.teeth, rack_length(rack));
+    if let Some(remedy) = rack_too_short(pinion, rack) {
+        return format!(
+            "a rack of {teeth} teeth ({length:.2} mm long) is too short to keep gear {other} in mesh through one tooth of travel wherever it stands: {remedy}"
+        );
+    }
     let why = "so that its contact stays on the teeth through one tooth of travel either way";
     // The middle space under the pitch point (shift 0) is where a rack holds a pinion if it holds
     // it anywhere ([`rack_offset_range`]).
@@ -946,10 +953,11 @@ mod tests {
     /// Spur g1 and a rack g2 of 10 teeth beside it (along +y from (20, -31.415927), the pinion's
     /// foot 5 p = 31.415927 along it, its middle space under it). The rack may change its tooth
     /// count while its pinion stays over it, its contact on the teeth through one pitch of travel
-    /// either way: with 12 teeth (75.40 mm) it does; with 5 (31.42 mm) the foot is the rack's end,
-    /// where the pinion must stand 11.79 to 19.63 mm along it: the range is symmetric about the
-    /// rack's middle (15.71 mm, the offsets -3.92 to 3.92 mm, each rounded inwards to 0.01 mm),
-    /// and 15.708 - 3.92 = 11.788 prints as 11.79.
+    /// either way: with 12 teeth (75.40 mm) it does. With 5 (31.42 mm) the foot is the rack's end,
+    /// and no place along it would do: an edit never moves the pinion, and the pair check refuses
+    /// a rack of 5 teeth for this pinion wherever it stands (at the worst phase it needs 6), so the
+    /// refusal names the least tooth count, as the pair check does. With 6 (37.70 mm) the pinion
+    /// could stand over it, and the refusal says where (the foot is still past its end).
     #[test]
     fn a_rack_may_grow_but_not_leave_its_pinion() {
         let mut host = pair(json!({"root_fillet": false}), json!({"type": "rack", "teeth": 10, "rack_height": 12}));
@@ -959,9 +967,12 @@ mod tests {
         assert_eq!(e.field, "teeth", "{}", e.reason);
         assert_eq!(
             e.reason,
-            "gear g1 would stand 31.42 mm along the rack, too near its end: on a rack of 5 teeth (31.42 mm long) \
-             it must stand 11.79 to 19.63 mm along it, so that its contact stays on the teeth through one tooth of travel either way"
+            "a rack of 5 teeth (31.42 mm long) is too short to keep gear g1 in mesh through one tooth of travel wherever it stands: \
+             use a rack of at least 6 teeth"
         );
+        let e = refused(edit(&mut host, "g2", with(&rack_g2(), json!({"teeth": 6}))));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1 would stand 31.42 mm along the rack, too near its end: on a rack of 6 teeth (37.70 mm long) it must stand "), "{}", e.reason);
         assert!(built_nothing(&host));
         edit(&mut host, "g2", with(&rack_g2(), json!({"rack_height": 15}))).unwrap();
         let e = refused(edit(&mut host, "g2", with(&rack_g2(), json!({"module": 2.5}))));

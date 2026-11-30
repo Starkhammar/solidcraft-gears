@@ -203,15 +203,25 @@ pub fn check_rack_within(pinion: &GearSpec, rack: &GearSpec, run: &RunWork) -> R
     if let Some(reason) = collision {
         return refuse(RackCause::Collision, "teeth", reason);
     }
-    if !rack_holds_pinion_at_any_phase(pinion, rack) {
-        let fits = (FEWEST_RACK_TEETH..=MOST_RACK_TEETH).find(|&teeth| rack_holds_pinion_at_any_phase(pinion, &GearSpec { teeth, ..rack.clone() }));
-        let remedy = match fits {
-            Some(n) => format!("use a rack of at least {n} teeth"),
-            None => format!("no rack up to {MOST_RACK_TEETH} teeth is long enough"),
-        };
+    if let Some(remedy) = rack_too_short(pinion, rack) {
         return refuse(RackCause::TooShort, "teeth", format!("the rack is too short to keep this pinion in mesh through one tooth: {remedy}"));
     }
     Ok(pair)
+}
+
+/// When `rack` cannot keep `pinion` in mesh through one pitch of travel at every phase (the rule
+/// [`check_rack`] judges a rack's length by, wherever along it the pinion stands), what to use
+/// instead: "use a rack of at least n teeth", or that no rack up to the most teeth is long enough.
+/// None when it can.
+pub fn rack_too_short(pinion: &GearSpec, rack: &GearSpec) -> Option<String> {
+    if rack_holds_pinion_at_any_phase(pinion, rack) {
+        return None;
+    }
+    let fits = (FEWEST_RACK_TEETH..=MOST_RACK_TEETH).find(|&teeth| rack_holds_pinion_at_any_phase(pinion, &GearSpec { teeth, ..rack.clone() }));
+    Some(match fits {
+        Some(n) => format!("use a rack of at least {n} teeth"),
+        None => format!("no rack up to {MOST_RACK_TEETH} teeth is long enough"),
+    })
 }
 
 /// The most work ([`Work`]) the 2D check of a rack pair may spend (and the second check a
