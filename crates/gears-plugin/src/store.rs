@@ -195,7 +195,8 @@ struct StoredRecord {
 /// The document as `storage.set` writes it; each gear is read on its own.
 #[derive(Serialize, Deserialize)]
 struct StoredDocument {
-    /// Absent in a document the manual alone wrote (only `manual_page`).
+    /// Absent only in a document the manual alone wrote (only `manual_page`; [`Store::from_reply`]
+    /// refuses any other document without it).
     #[serde(default = "first_id")]
     next_id: u32,
     #[serde(default)]
@@ -264,8 +265,17 @@ impl Store {
             Value::Null => return Ok(Store { formats, ..Store::default() }),
             document => document,
         };
-        let stored: StoredDocument = serde_json::from_value(document.clone())
-            .map_err(|e| failed(format!("the gears data in this design cannot be read: {e}")))?;
+        let unreadable = |why: String| failed(format!("the gears data in this design cannot be read: {why}"));
+        let Some(object) = document.as_object() else { return Err(unreadable("it is not a JSON object".into())) };
+        // `next_id` and `gears` may be missing only from a document the manual alone wrote
+        if !object.keys().all(|k| k == "manual_page") {
+            for key in ["next_id", "gears"] {
+                if !object.contains_key(key) {
+                    return Err(unreadable(format!("missing field `{key}`")));
+                }
+            }
+        }
+        let stored: StoredDocument = serde_json::from_value(document.clone()).map_err(|e| unreadable(e.to_string()))?;
         let mut gears = BTreeMap::new();
         let mut unreadable = BTreeMap::new();
         let mut links = Vec::new();
@@ -1178,4 +1188,18 @@ mod tests {
         store.reconcile(&mut host).unwrap();
         assert!(store.unreadable_links.is_empty());
     }
+
+    /// Only a document that holds nothing but the manual's record may lack `next_id` and
+    /// `gears`; any other document without them, or one that is not an object, is unreadable.
+    #[test]
+    fn only_the_manuals_own_document_may_lack_the_gears() {
+        let reply = |document: Value| json!({"document": document, "format": 1, "plugin_format": 1});
+        let only_page = Store::from_reply(&reply(json!({"manual_page": {"sketches": []}}))).unwrap();
+        assert!(only_page.gears.is_empty() && only_page.next_id == 1 && only_page.manual_page.is_some());
+        for document in [json!({"links": []}), json!({"next_id": 2}), json!({"gears": {}, "manual_page": {}}), json!([1, 2]), json!("x")] {
+            let e = Store::from_reply(&reply(document.clone())).unwrap_err();
+            assert!(e.message.contains("cannot be read"), "{document}: {}", e.message);
+        }
+    }
 }
+

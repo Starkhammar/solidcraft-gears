@@ -4,6 +4,7 @@
 
 pub mod draw;
 pub mod page;
+pub mod place;
 pub mod render;
 pub mod shown;
 pub mod topics;
@@ -57,10 +58,16 @@ impl Host for Counted<'_> {
 /// (`null` when the record was all it held), and Home is asked for: {"topic": "close", "shown":
 /// false, "removed", "host_calls"}. The gears data is never parsed into anything written back.
 pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
+    manual_from(topics::TOPICS, host, params)
+}
+
+/// [`manual`] with the topics taken from `table` (a test gives its own).
+fn manual_from(table: &'static [topics::Topic], host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
+    let find = |id: &str| table.iter().find(|t| t.id == id);
     let topic = match params.get("topic") {
-        None | Some(Value::Null) => Some(topics::find(DEFAULT_TOPIC).ok_or_else(|| refuse(format!("the default topic {DEFAULT_TOPIC} is not in the manual")))?),
+        None | Some(Value::Null) => Some(find(DEFAULT_TOPIC).ok_or_else(|| refuse(format!("the default topic {DEFAULT_TOPIC} is not in the manual")))?),
         Some(Value::String(id)) if id == CLOSE => None,
-        Some(Value::String(id)) => Some(topics::find(id).ok_or_else(|| refuse(format!("topic {id} is not in the manual")))?),
+        Some(Value::String(id)) => Some(find(id).ok_or_else(|| refuse(format!("topic {id} is not in the manual")))?),
         Some(other) => return Err(refuse(format!("topic must be a topic's name, not {other}"))),
     };
     let items = match topic {
@@ -82,12 +89,15 @@ pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> 
     let list = host.run("component.list", json!({}))?;
     let held = shown::Inspected::read(&mut host)?;
     let removal = shown::remove(&mut host, store.manual_page.as_ref(), &held)?;
-    if !removal.kept_by.is_empty() {
-        let (words, several) = shown::built_on_words(&removal.kept_by);
+    if removal.kept() {
+        let (words, several) = removal.why();
         let them = if several { "them" } else { "it" };
-        return Err(refuse(format!(
-            "the manual's page cannot be replaced or removed: {words}; delete {them} or build {them} on a sketch of your own, then run the manual again"
-        )));
+        let what = if removal.kept_by.is_empty() {
+            "delete its sketches by hand if nothing is".to_string()
+        } else {
+            format!("delete {them} or build {them} on a sketch of your own")
+        };
+        return Err(refuse(format!("the manual's page cannot be replaced or removed: {words}; {what}, then run the manual again")));
     }
     let recorded = document.as_object_mut().and_then(|d| d.remove(shown::RECORD_KEY)).is_some();
     let (Some(topic), Some(items)) = (topic, items) else {
@@ -110,7 +120,10 @@ pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> 
     if active.is_some() {
         host.run("component.activate", json!({"component": 0}))?;
     }
-    let drawn = render::render(&mut host, &items, names)?;
+    // beside the design's bodies, never over or under them
+    let page = place::page_box(&render::page_plane(render::PAGE_VIEW));
+    let by = place::page_offset(page, place::design_box(&mut host, &list, &store)?);
+    let drawn = render::render(&mut host, &items, names, by)?;
     if let Some(id) = active {
         // back to the user's component at the exact placement they had active
         let mut again = json!({"component": id});
@@ -124,7 +137,7 @@ pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> 
     }
     document[shown::RECORD_KEY] = shown::record(&drawn);
     host.run("storage.set", json!({"document": document}))?;
-    let (command, params) = render::view_call(render::PAGE_VIEW);
+    let (command, params) = render::view_call_at(render::PAGE_VIEW, by);
     host.run(command, params)?;
     Ok(json!({"topic": topic.id, "shown": true, "host_calls": host.calls}))
 }
@@ -277,7 +290,7 @@ mod tests {
     /// change; the stored data stays as it was.
     #[test]
     fn stored_data_it_cannot_write_is_refused_and_left_alone() {
-        for document in [json!(5), json!({"gears": 5})] {
+        for document in [json!(5), json!({"gears": 5}), json!([1, 2]), json!({"links": []})] {
             let mut host = FakeHost::default();
             host.document = document.clone();
             assert!(matches!(manual(&mut host, &json!({"topic": "teeth"})), Err(EntryError::Host(_))), "{document}");
@@ -393,4 +406,116 @@ mod tests {
             assert!(host.calls.len() < 200, "{}: {}", topic.id, host.calls.len());
         }
     }
+
+    /// Where the first sketch.create put the page's origin, and the camera's target.
+    fn placed(host: &FakeHost) -> ([f64; 2], [f64; 2]) {
+        let create = host.calls.iter().find(|(c, _)| c == "sketch.create").unwrap();
+        let origin = [0, 1].map(|i| create.1["plane"]["origin"][i].as_f64().unwrap());
+        let camera = &host.calls.iter().rev().find(|(c, _)| c == "view.apply").unwrap().1["camera"];
+        (origin, [0, 1].map(|i| camera["target"][i].as_f64().unwrap()))
+    }
+
+    /// The plan boxes of the gears in the fake design, as the manual sees them.
+    fn gear_boxes(host: &mut FakeHost) -> Vec<place::PlanBox> {
+        let store = Store::load(host).unwrap();
+        let list = host.run("component.list", json!({})).unwrap();
+        let ids: Vec<String> = store.gears.keys().cloned().collect();
+        crate::edit_rules::gear_frames(&list, &store, &ids).iter().map(|(id, f)| place::gear_box(f, &store.gears[id].spec)).collect()
+    }
+
+    #[test]
+    fn in_an_empty_design_the_page_is_at_the_origin() {
+        let mut host = FakeHost::default();
+        manual(&mut host, &json!({"topic": "backlash"})).unwrap();
+        let (origin, target) = placed(&host);
+        assert_eq!(origin, [0.0, 0.0]);
+        let (_, at) = render::page_camera();
+        assert_eq!(target, at);
+        assert!(!commands(&host).contains(&"inspect.measure"));
+    }
+
+    /// A gear at the origin, then a train: the page frame is drawn clear of every gear in plan,
+    /// at least the margin away, and the camera's target moves with it.
+    #[test]
+    fn with_gears_the_page_is_drawn_beside_them() {
+        for steps in [
+            vec![("create", json!({}))],
+            vec![("create", json!({})), ("mate", json!({"gear_id": "g1", "teeth": 40})), ("mate", json!({"gear_id": "g2", "teeth": 30, "angle": 90}))],
+            vec![("create", json!({"type": "rack", "teeth": 60, "pos_y": -150}))],
+        ] {
+            let mut host = FakeHost::default();
+            for (entry, params) in &steps {
+                crate::entries::execute(&mut host, entry, params).unwrap();
+            }
+            host.calls.clear();
+            manual(&mut host, &json!({"topic": "backlash"})).unwrap();
+            let (origin, target) = placed(&host);
+            let page = place::page_box(&render::page_plane(render::PAGE_VIEW)).moved(origin);
+            for gear in gear_boxes(&mut host) {
+                let gap = (0..2).map(|i| (gear.min[i] - page.max[i]).max(page.min[i] - gear.max[i])).fold(f64::NEG_INFINITY, f64::max);
+                assert!(gap >= place::MARGIN - 1e-6, "{steps:?}: page {page:?} gear {gear:?}");
+            }
+            let (_, at) = render::page_camera();
+            assert!((target[0] - at[0] - origin[0]).abs() < 1e-3 && (target[1] - at[1] - origin[1]).abs() < 1e-3);
+            // the gears' own bounds: no inspect.measure
+            assert!(!commands(&host).contains(&"inspect.measure"), "{steps:?}");
+        }
+    }
+
+    /// A body of the user's own: found by inspect.measure, and the page goes beside it too.
+    #[test]
+    fn with_a_body_of_the_users_the_page_is_drawn_beside_it() {
+        let mut host = FakeHost::default();
+        host.root_bodies.push(("Plate".into(), [-50.0, -40.0, 60.0, 30.0]));
+        manual(&mut host, &json!({"topic": "teeth"})).unwrap();
+        let (origin, _) = placed(&host);
+        let page = place::page_box(&render::page_plane(render::PAGE_VIEW)).moved(origin);
+        let plate = place::PlanBox { min: [-50.0, -40.0], max: [60.0, 30.0] };
+        assert!(!page.overlaps(plate) && origin != [0.0, 0.0], "{page:?}");
+        let measured = commands(&host).iter().filter(|c| **c == "inspect.measure").count();
+        assert!(measured > 4 && measured < 70, "{measured}");
+    }
+
+    /// The fallback that faces the page from Home: its tilted plan is kept clear the same way.
+    #[test]
+    fn the_iso_page_is_moved_clear_too() {
+        let gear = place::PlanBox { min: [-22.0, -22.0], max: [22.0, 22.0] };
+        let page = place::page_box(&render::page_plane(render::PageView::IsoHome));
+        let by = place::page_offset(page, Some(gear));
+        assert!(!page.moved(by).overlaps(gear));
+        let plane = render::page_plane_at(render::PageView::IsoHome, by);
+        let r = |x: f64| (x * 1e4).round() / 1e4;
+        assert_eq!(plane["origin"], json!([r(by[0]), r(by[1]), 0.0]));
+        assert_eq!(render::view_call_at(render::PageView::IsoHome, by), ("view.home", json!({})));
+    }
+
+    /// A page recorded by the build that drew it at the origin, in a design with a gear: the next
+    /// run removes it by the record and draws beside the gear.
+    #[test]
+    fn a_page_recorded_at_the_origin_is_removed_by_its_record() {
+        let mut host = FakeHost::default();
+        crate::entries::execute(&mut host, "create", &json!({})).unwrap();
+        // the old build's page: at the origin, over the gear
+        let old = render::render(&mut host, &[], shown::PageNames { series: 1 }, [0.0, 0.0]).unwrap();
+        host.document[shown::RECORD_KEY] = shown::record(&old);
+        host.calls.clear();
+        manual(&mut host, &json!({"topic": "teeth"})).unwrap();
+        let ids: Vec<u64> = old.iter().map(|s| s.id).collect();
+        assert!(host.root_sketches.iter().all(|(id, _)| !ids.contains(id)));
+        assert_eq!(placed(&host).0[1], 22.0 + place::MARGIN + 112.5);
+    }
+
+    /// A page that cannot be drawn is the entry's refusal, naming `topic`, before any host call.
+    #[test]
+    fn a_page_that_cannot_be_drawn_is_refused() {
+        fn broken() -> Result<page::Page, String> {
+            Err("the builder made a call the page cannot read".into())
+        }
+        static TABLE: &[topics::Topic] = &[topics::Topic { id: "broken", title: "Broken", group: topics::Group::Start, page: broken }];
+        let mut host = FakeHost::default();
+        let Err(EntryError::Invalid(e)) = manual_from(TABLE, &mut host, &json!({"topic": "broken"})) else { panic!() };
+        assert_eq!((e.field, e.reason.as_str()), ("topic", "the Broken page cannot be drawn: the builder made a call the page cannot read"));
+        assert!(host.calls.is_empty());
+    }
 }
+

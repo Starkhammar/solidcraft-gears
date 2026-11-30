@@ -63,24 +63,40 @@ pub fn page_camera() -> (f64, [f64; 2]) {
 
 /// The plane the page is drawn on, in world coordinates (never a named plane, which is the active
 /// component's). The IsoHome directions are the ones checked in SolidCraft (Appendix V6), to 8 places.
-#[allow(clippy::approx_constant)]
 pub fn page_plane(view: PageView) -> Value {
-    match view {
+    page_plane_at(view, [0.0, 0.0])
+}
+
+/// [`page_plane`] moved by `by` in world x and y (beside the design's bodies, [`super::place`]).
+#[allow(clippy::approx_constant)]
+pub fn page_plane_at(view: PageView, by: [f64; 2]) -> Value {
+    let mut plane = match view {
         PageView::TopCamera => json!({"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}),
         PageView::IsoHome => json!({
             "origin": [0, 0, 0],
             "x_dir": [0.70710678, 0.70710678, 0],
             "y_dir": [-0.40824829, 0.40824829, 0.81649658]
         }),
+    };
+    if by != [0.0, 0.0] {
+        plane["origin"] = json!([r4(by[0]), r4(by[1]), 0.0]);
     }
+    plane
 }
 
 /// The view command that faces the page.
 pub fn view_call(view: PageView) -> (&'static str, Value) {
+    view_call_at(view, [0.0, 0.0])
+}
+
+/// [`view_call`] for the page moved by `by`: the camera's target moves with it, so the page is
+/// framed exactly as at the origin. Home frames whatever the design holds.
+pub fn view_call_at(view: PageView, by: [f64; 2]) -> (&'static str, Value) {
     match view {
         PageView::TopCamera => {
             let (distance, [x, y]) = page_camera();
-            ("view.apply", json!({"camera": {"target": [x, y, 0.0], "yaw": 0, "pitch": TOP_PITCH, "distance": distance, "fov": 0}}))
+            let target = [r4(x + by[0]), r4(y + by[1])];
+            ("view.apply", json!({"camera": {"target": [target[0], target[1], 0.0], "yaw": 0, "pitch": TOP_PITCH, "distance": distance, "fov": 0}}))
         }
         PageView::IsoHome => ("view.home", json!({})),
     }
@@ -110,8 +126,8 @@ fn on_circle(centre: P, radius: f64, deg: f64) -> [f64; 2] {
 /// 1.9 to 2.5 s in one sketch and 0.14 to 0.3 s a line in sketches of their own (2026-11-29, 0.52.0).
 /// Coordinates rounded to 1e-4 mm. Returns the sketches made, with the timeline ids
 /// `sketch.create` gave them, in order (the view command is not called: [`view_call`]).
-pub fn render(host: &mut dyn Host, items: &[Item], names: PageNames) -> Result<Vec<DrawnSketch>, HostError> {
-    render_as(host, items, PAGE_VIEW, names)
+pub fn render(host: &mut dyn Host, items: &[Item], names: PageNames, by: [f64; 2]) -> Result<Vec<DrawnSketch>, HostError> {
+    render_as(host, items, PAGE_VIEW, names, by)
 }
 
 /// How many sketches [`render`] makes of `items`: the picture, the short texts, and one per line
@@ -126,8 +142,8 @@ pub fn sketch_count(items: &[Item]) -> usize {
         .sum::<usize>()
 }
 
-fn create(host: &mut dyn Host, view: PageView, name: String, made: &mut Vec<DrawnSketch>) -> Result<(), HostError> {
-    let reply = host.run("sketch.create", json!({"plane": page_plane(view), "name": name}))?;
+fn create(host: &mut dyn Host, plane: &Value, name: String, made: &mut Vec<DrawnSketch>) -> Result<(), HostError> {
+    let reply = host.run("sketch.create", json!({"plane": plane, "name": name}))?;
     let id = reply["sketch"].as_u64().ok_or_else(|| HostError {
         kind: HostErrorKind::Other,
         message: format!("sketch.create replied without the sketch's id: {reply}"),
@@ -137,10 +153,11 @@ fn create(host: &mut dyn Host, view: PageView, name: String, made: &mut Vec<Draw
 }
 
 /// [`render`] for either way of facing the page.
-pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView, names: PageNames) -> Result<Vec<DrawnSketch>, HostError> {
+pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView, names: PageNames, by: [f64; 2]) -> Result<Vec<DrawnSketch>, HostError> {
+    let plane = page_plane_at(view, by);
     let mut made = Vec::new();
     let call = |host: &mut dyn Host, command: &str, params: Value| -> Result<(), HostError> { host.run(command, params).map(|_| ()) };
-    create(host, view, names.picture(), &mut made)?;
+    create(host, &plane, names.picture(), &mut made)?;
     for item in items {
         match item {
             Item::Line { points, construction } => {
@@ -175,7 +192,7 @@ pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView, names: Pag
         };
         json!({"text": text, "at": pt(at), "height": height, "align": align, "vertical_align": "top"})
     };
-    create(host, view, names.text(1), &mut made)?;
+    create(host, &plane, names.text(1), &mut made)?;
     for item in items {
         if let Item::Text { text: t, at, height, align } = item {
             if !t.contains('\n') {
@@ -193,7 +210,7 @@ pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView, names: Pag
         for (k, line) in t.split('\n').enumerate() {
             sketch += 1;
             let at = [at[0], at[1] - k as f64 * LINE_PITCH * height];
-            create(host, view, names.text(sketch), &mut made)?;
+            create(host, &plane, names.text(sketch), &mut made)?;
             call(host, "sketch.text", text(line, at, *height, *align))?;
             call(host, "sketch.finish", json!({}))?;
         }
@@ -230,7 +247,7 @@ mod tests {
     fn render_issues_one_call_per_item_and_a_sketch_per_explanation_line() {
         for view in [PageView::TopCamera, PageView::IsoHome] {
             let mut host = FakeHost::previewing();
-            let n = render_as(&mut host, &sample(), view, PageNames { series: 1 }).unwrap();
+            let n = render_as(&mut host, &sample(), view, PageNames { series: 1 }, [0.0, 0.0]).unwrap();
             assert_eq!(
                 names(&host),
                 [
@@ -285,14 +302,14 @@ mod tests {
             assert!(host.calls.iter().filter(|(c, _)| c == "sketch.text").all(|(_, p)| p["vertical_align"] == "top"));
         }
         let mut host = FakeHost::previewing();
-        assert_eq!(render(&mut host, &sample(), PageNames { series: 1 }).unwrap().len(), 4);
+        assert_eq!(render(&mut host, &sample(), PageNames { series: 1 }, [0.0, 0.0]).unwrap().len(), 4);
         assert_eq!(host.calls[0].1["plane"], page_plane(PAGE_VIEW));
     }
 
     #[test]
     fn coordinates_are_rounded_to_a_tenth_of_a_micrometre() {
         let mut host = FakeHost::previewing();
-        render(&mut host, &[Item::Line { points: vec![[1.000049, 2.00005], [1.0 / 3.0, 0.0]], construction: false }], PageNames { series: 1 }).unwrap();
+        render(&mut host, &[Item::Line { points: vec![[1.000049, 2.00005], [1.0 / 3.0, 0.0]], construction: false }], PageNames { series: 1 }, [0.0, 0.0]).unwrap();
         assert_eq!(host.calls[1].1["points"], json!([[1.0, 2.0001], [0.3333, 0.0]]));
     }
 

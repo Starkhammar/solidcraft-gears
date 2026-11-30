@@ -90,8 +90,10 @@ impl PageNames {
 }
 
 /// Whether `name` is one the manual gives a page's sketch in the plain series: "Manual Picture",
-/// "Manual Text" or "Manual Text <n>" with n from 2 up, written plainly.
-pub fn is_page_name(name: &str) -> bool {
+/// "Manual Text" or "Manual Text <n>" with n from 2 up, written plainly. Tests only: the plugin
+/// goes by its record, never by names.
+#[cfg(test)]
+pub(crate) fn is_page_name(name: &str) -> bool {
     if name == PICTURE_SKETCH || name == TEXT_SKETCH {
         return true;
     }
@@ -142,18 +144,26 @@ pub fn page_sketches(record: Option<&Value>, held: &Inspected) -> Vec<DrawnSketc
         .collect()
 }
 
-/// The user's features built on `page`, as (feature, sketch): none to ask about when no feature
-/// but the page's own sketches follows its first sketch in the timeline; otherwise each sketch's
-/// `timeline.dependents` (what goes with it and what would fail without it).
-pub fn built_on(host: &mut dyn Host, page: &[DrawnSketch], held: &Inspected) -> Result<Vec<(String, String)>, HostError> {
+/// The user's features built on `page`, as (feature, sketch), and whether SolidCraft left that
+/// unsaid. Nothing to ask only when the timeline shows the page and no feature but its own
+/// sketches after its first one; otherwise (also when the timeline does not show the page at
+/// all) each sketch's `timeline.dependents` (what goes with it and what would fail without it).
+/// A reply without those lists leaves it unsaid, and the page is then kept: the guard fails
+/// closed.
+pub fn built_on(host: &mut dyn Host, page: &[DrawnSketch], held: &Inspected) -> Result<(Vec<(String, String)>, bool), HostError> {
     let ids: Vec<u64> = page.iter().map(|s| s.id).collect();
-    let Some(first) = held.timeline.iter().position(|(id, _)| ids.contains(id)) else { return Ok(Vec::new()) };
-    if held.timeline[first..].iter().all(|(id, _)| ids.contains(id)) {
-        return Ok(Vec::new());
+    if let Some(first) = held.timeline.iter().position(|(id, _)| ids.contains(id)) {
+        if held.timeline[first..].iter().all(|(id, _)| ids.contains(id)) {
+            return Ok((Vec::new(), false));
+        }
     }
     let mut found = Vec::new();
+    let mut unsaid = false;
     for sketch in page {
         let reply = host.run("timeline.dependents", json!({"feature": sketch.id}))?;
+        if !(reply["deleted_with_it"].is_array() && reply["would_fail"].is_array()) {
+            unsaid = true;
+        }
         for key in ["deleted_with_it", "would_fail"] {
             for feature in reply[key].as_array().into_iter().flatten() {
                 let name = feature.as_str().map(String::from).unwrap_or_else(|| feature.to_string());
@@ -163,7 +173,7 @@ pub fn built_on(host: &mut dyn Host, page: &[DrawnSketch], held: &Inspected) -> 
             }
         }
     }
-    Ok(found)
+    Ok((found, unsaid))
 }
 
 /// What became of the page.
@@ -173,6 +183,24 @@ pub struct Removal {
     pub removed: bool,
     /// The user's features built on it, (feature, sketch): the page was left as it is.
     pub kept_by: Vec<(String, String)>,
+    /// SolidCraft did not say what is built on it: the page was left as it is.
+    pub unsaid: bool,
+}
+
+impl Removal {
+    /// The page was left because of what may be built on it.
+    pub fn kept(&self) -> bool {
+        !self.kept_by.is_empty() || self.unsaid
+    }
+
+    /// Why the page was kept, and whether that names several features.
+    pub fn why(&self) -> (String, bool) {
+        if self.kept_by.is_empty() {
+            ("SolidCraft did not say whether anything of yours is built on it".into(), false)
+        } else {
+            built_on_words(&self.kept_by)
+        }
+    }
 }
 
 /// Removes the page unless the user built on it, in one `timeline.delete` by id.
@@ -181,13 +209,13 @@ pub fn remove(host: &mut dyn Host, record: Option<&Value>, held: &Inspected) -> 
     if page.is_empty() {
         return Ok(Removal::default());
     }
-    let kept_by = built_on(host, &page, held)?;
-    if !kept_by.is_empty() {
-        return Ok(Removal { removed: false, kept_by });
+    let (kept_by, unsaid) = built_on(host, &page, held)?;
+    if !kept_by.is_empty() || unsaid {
+        return Ok(Removal { removed: false, kept_by, unsaid });
     }
     let ids: Vec<u64> = page.iter().map(|s| s.id).collect();
     host.run("timeline.delete", json!({"features": ids}))?;
-    Ok(Removal { removed: true, kept_by })
+    Ok(Removal { removed: true, kept_by, unsaid })
 }
 
 /// The user's features that keep the page, in words: `your feature "A" is built on its sketch
@@ -235,12 +263,14 @@ fn page_outcome(host: &mut dyn Host, store: &mut Store) -> Result<PageOutcome, H
     // neither call can fail for a missing feature (a failed command fails the whole run).
     let held = Inspected::read(host)?;
     let removal = remove(host, record.as_ref(), &held)?;
-    if !removal.kept_by.is_empty() {
-        let (words, several) = built_on_words(&removal.kept_by);
-        let those = if several { "those are" } else { "that is" };
-        let message = format!(
-            "the manual's page was left in the design: {words}; Close the manual will not remove it until {those} deleted or built on a sketch of your own"
-        );
+    if removal.kept() {
+        let (words, several) = removal.why();
+        let message = if removal.kept_by.is_empty() {
+            format!("the manual's page was left in the design: {words}; delete its sketches by hand if nothing is")
+        } else {
+            let those = if several { "those are" } else { "that is" };
+            format!("the manual's page was left in the design: {words}; Close the manual will not remove it until {those} deleted or built on a sketch of your own")
+        };
         return Ok(PageOutcome { changed: false, warning: Some(json!({"code": PAGE_KEPT, "message": message})) });
     }
     Ok(PageOutcome { changed: store.manual_page.take().is_some(), warning: None })
@@ -294,7 +324,7 @@ mod tests {
         host.calls.clear();
         let held = Inspected::read(&mut host).unwrap();
         let removal = remove(&mut host, Some(&record(&page)), &held).unwrap();
-        assert_eq!(removal, Removal { removed: true, kept_by: vec![] });
+        assert_eq!(removal, Removal { removed: true, kept_by: vec![], unsaid: false });
         assert_eq!(host.root_sketches, [(mine, "My sketch".to_string())]);
         // no feature follows the page: no timeline.dependents
         assert_eq!(host.calls.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(), ["document.inspect", "timeline.delete"]);
@@ -402,4 +432,57 @@ mod tests {
         assert_eq!(store.manual_page, Some(record(&page)));
         assert_eq!(root_names(&host), ["Manual Picture", "Manual Text"]);
     }
+
+    /// A host that answers like FakeHost but leaves `timeline` out of `document.inspect` and, when
+    /// told, answers `timeline.dependents` with nothing at all.
+    struct Reshaped {
+        host: FakeHost,
+        mute_dependents: bool,
+    }
+
+    impl Host for Reshaped {
+        fn run(&mut self, command: &str, params: Value) -> Result<Value, HostError> {
+            let mut reply = self.host.run(command, params)?;
+            if command == "document.inspect" {
+                reply.as_object_mut().unwrap().remove("timeline");
+            }
+            if command == "timeline.dependents" && self.mute_dependents {
+                reply = json!({});
+            }
+            Ok(reply)
+        }
+        fn open_form(&mut self, entry: &str, params: Value) -> Result<(), HostError> {
+            self.host.open_form(entry, params)
+        }
+    }
+
+    /// The guard fails closed: a timeline that does not show the page makes every sketch be asked;
+    /// an answer that says nothing keeps the page.
+    #[test]
+    fn without_the_timeline_every_sketch_is_asked_and_silence_keeps_the_page() {
+        for (built, mute, removed) in [(false, false, true), (true, false, false), (false, true, false)] {
+            let mut host = FakeHost::default();
+            let page = drawn(&mut host, &["Manual Picture", "Manual Text"]);
+            if built {
+                host.build_on("Manual Text", "My Letters");
+            }
+            let mut host = Reshaped { host, mute_dependents: mute };
+            let held = Inspected::read(&mut host).unwrap();
+            assert!(held.timeline.is_empty());
+            let removal = remove(&mut host, Some(&record(&page)), &held).unwrap();
+            assert_eq!(removal.removed, removed, "built {built}, mute {mute}");
+            assert_eq!(host.host.calls.iter().filter(|(c, _)| c == "timeline.dependents").count(), 2);
+            assert_eq!(host.host.root_sketches.is_empty(), removed);
+            if mute {
+                assert!(removal.unsaid && removal.kept());
+                assert_eq!(removal.why().0, "SolidCraft did not say whether anything of yours is built on it");
+                // Create, Mate and Edit keep it and warn
+                let mut store = Store { manual_page: Some(record(&page)), ..Store::default() };
+                let outcome = remove_page(&mut host, &mut store).unwrap();
+                assert!(outcome.warning.unwrap()["message"].as_str().unwrap().contains("did not say"));
+                assert!(store.manual_page.is_some());
+            }
+        }
+    }
 }
+

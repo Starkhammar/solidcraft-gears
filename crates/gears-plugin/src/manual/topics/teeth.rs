@@ -178,7 +178,7 @@ pub fn teeth() -> Result<Page, String> {
             "The number of teeth. With the same module, more teeth make a larger gear.".into(),
             "Meshing gears turn at the ratio of their teeth: 16 driving 24 turn it at two thirds the speed.".into(),
             format!(
-                "Below {} teeth a gear is undercut unless it is shifted, which Auto profile shift does.",
+                "At 20°, below {} teeth a gear is undercut unless it is shifted, which Auto profile shift does.",
                 least_undercut_free_teeth()?
             ),
             format!("The plugin accepts {TEETH_MIN} to {TEETH_MAX} teeth."),
@@ -317,7 +317,7 @@ pub fn profile_shift() -> Result<Page, String> {
             "Shifting moves the teeth outward: the tips reach further past the pitch circle (the arrows).".into(),
             "It keeps a small gear's roots from being undercut: cut away, weak, hit by the partner's tips.".into(),
             format!(
-                "Auto gives each gear the least shift that avoids undercut, none from {} teeth.",
+                "Auto gives each gear the least shift that avoids undercut, none from {} teeth at 20°.",
                 least_undercut_free_teeth()?
             ),
             format!("Manual accepts {} to {} module. A ring gear or a rack has no shift.", num(SHIFT_MIN), num(SHIFT_MAX)),

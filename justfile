@@ -31,8 +31,9 @@ test: build
 # `plugin test` runs an entry without a case with its defaults, which `edit` refuses. The copied
 # manifest also holds the `manual` entry, which has no case here either: `plugin test` runs it
 # with its defaults as a kept run, which draws the Start here page (`manual (defaults)`). Create,
-# Mate and Edit remove a manual page first: with none (as in these cases) that is no host call,
-# only a scan of the root's sketch names; with one, 2 host calls (Edit 3) and under 1e7 fuel
+# Mate and Edit remove a manual page first: with no record of one (as in these cases) they do
+# nothing about it and make no host call; with one, 2 host calls (Edit 3, and one
+# timeline.dependents a page sketch when a feature follows the page) and under 1e7 fuel
 # (edit-pinion-395-in-400-wider passes at 1.1225e10 alone and at 1.1230e10 after a manual run,
 # to 5e6; commands.md, "The manual"). The other
 # pinned cost cases (`mate-helical-m03-400-hx45-backlash-0`, `mate-ring-391-on-386-pa25`,
@@ -155,7 +156,8 @@ manual-pages *topics: build
     done
 
 # Run every topic through the real plugin as a kept run (Run pressed) into a design that already
-# holds a page (the busiest, Hub's), so each run removes that page and draws its own: it must draw
+# holds a page (the busiest, Hub's), two mated gears and a plate of the user's (spur-pair.sc and a
+# box), so each run removes that page, measures the plate and draws its own beside them: it must draw
 # (shown), stay under 200 host calls (the manifest allows 256) and take under 3 s. Then, saved
 # designs evaluated (an erroring run fails the check, as `eval` then fails):
 # - a run, a second run and Close the manual on an empty design leave no sketch, no timeline entry,
@@ -242,14 +244,16 @@ manual-check: build
     else
         echo "built on the page: FAILED ($out/built-on.results, $out/built-on-close.err)"; exit 1
     fi
+    # every page goes beside a gear pair and a plate of the user's, which it finds by measuring
+    plate='{"command": "solid.box", "params": {"length": 60, "width": 40, "height": 5, "corner": [-30, 60, 0], "name": "My Plate", "body_name": "My Plate"}}'
     failed=""
     for t in $(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const | select(. != "close")' gears/plugin.json); do
-        { run manual '{"topic": "hub"}'; run manual "{\"topic\": \"$t\"}"; } | jq -s '{commands: .}' > $out/kept-$t.json
-        solidcraft-cli run $out/kept-$t.json --results --timings --json-out "$out/kept-$t.out" --quiet
-        calls=$(jq '.results[1].result.host_calls' "$out/kept-$t.out")
-        ms=$(jq '.timings[1].ms | floor' "$out/kept-$t.out")
-        if jq -e '.results[1].result.shown == true and .results[1].result.host_calls < 200 and .timings[1].ms < 3000' "$out/kept-$t.out" > /dev/null; then
-            echo "$t: $calls calls, $ms ms (kept, replacing a page)"
+        { echo "$plate"; run manual '{"topic": "hub"}'; run manual "{\"topic\": \"$t\"}"; } | jq -s '{commands: .}' > $out/kept-$t.json
+        solidcraft-cli run $out/kept-$t.json --in gears/tests/spur-pair.sc --results --timings --json-out "$out/kept-$t.out" --quiet
+        calls=$(jq '.results[2].result.host_calls' "$out/kept-$t.out")
+        ms=$(jq '.timings[2].ms | floor' "$out/kept-$t.out")
+        if jq -e '.results[2].result.shown == true and .results[2].result.host_calls < 200 and .timings[2].ms < 3000' "$out/kept-$t.out" > /dev/null; then
+            echo "$t: $calls calls, $ms ms (kept, replacing a page, beside two gears and a body of the user's)"
         else
             echo "$t: FAILED, $calls calls, $ms ms ($out/kept-$t.out)"
             failed="$failed $t"

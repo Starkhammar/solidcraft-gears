@@ -64,6 +64,9 @@ pub struct FakeHost {
     /// The placements from the design down to the active component (`component.list`'s
     /// `active_path`), when a test sets one.
     pub active_path: Vec<u64>,
+    /// The user's own bodies in the root, with their plan boxes [min x, min y, max x, max y]
+    /// (`component.list` lists them on the root; `inspect.measure {within}` finds them).
+    pub root_bodies: Vec<(String, [f64; 4])>,
     components: u64,
     sketches: u64,
     features: u64,
@@ -242,6 +245,14 @@ impl Host for FakeHost {
                 let timeline: Vec<Value> = timeline.iter().map(|(id, name, kind)| json!({"id": id, "name": name, "type": kind})).collect();
                 json!({"sketches": sketches, "timeline": timeline})
             }
+            "inspect.measure" if params["within"].is_object() => {
+                // only the user's root bodies have boxes here
+                let w = &params["within"];
+                let (lo, hi) = ([0, 1].map(|i| w["min"][i].as_f64().unwrap_or(0.0)), [0, 1].map(|i| w["max"][i].as_f64().unwrap_or(0.0)));
+                let meets = |b: &[f64; 4]| b[0] <= hi[0] && lo[0] <= b[2] && b[1] <= hi[1] && lo[1] <= b[3];
+                let bodies: Vec<Value> = self.root_bodies.iter().filter(|(_, b)| meets(b)).map(|(n, _)| json!({"name": n})).collect();
+                json!({"body_count": bodies.len(), "bodies": bodies})
+            }
             "timeline.dependents" => {
                 let sketch = self.root_sketches.iter().find(|(id, n)| params["feature"].as_u64() == Some(*id) || params["feature"] == n.as_str());
                 let Some((_, name)) = sketch.cloned() else {
@@ -417,7 +428,8 @@ impl Host for FakeHost {
                         })
                         .collect();
                 let root_sketches: Vec<&str> = self.root_sketches.iter().map(|(_, n)| n.as_str()).collect();
-                let root = json!({"id": 0, "name": "Untitled", "bodies": [], "features": [], "sketches": root_sketches, "occurrences": []});
+                let root_bodies: Vec<&str> = self.root_bodies.iter().map(|(n, _)| n.as_str()).collect();
+                let root = json!({"id": 0, "name": "Untitled", "bodies": root_bodies, "features": [], "sketches": root_sketches, "occurrences": []});
                 let parts: Vec<Value> = std::iter::once(root).chain(parts).collect();
                 let active = self.active.map_or(0, |i| self.parts[i].id);
                 let path = if self.active.is_some() { self.active_path.clone() } else { Vec::new() };

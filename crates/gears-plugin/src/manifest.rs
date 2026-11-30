@@ -84,6 +84,18 @@ fn icon_problems(svg: &str) -> Vec<String> {
                 problems.push(format!("coordinate {v} outside 0..64"));
             }
         }
+        if name == "circle" {
+            let n = |k: &str| get(k).and_then(|v| v.parse::<f64>().ok());
+            match (n("cx"), n("cy"), n("r")) {
+                (Some(cx), Some(cy), Some(r)) => {
+                    let reach = [cx - r, cx + r, cy - r, cy + r];
+                    if let Some(v) = reach.into_iter().find(|v| !(0.0..=64.0).contains(v)) {
+                        problems.push(format!("circle reaching {v}, outside 0..64: {tag}"));
+                    }
+                }
+                _ => problems.push(format!("<circle> without a numeric cx, cy and r: {tag}")),
+            }
+        }
     }
     problems
 }
@@ -112,6 +124,11 @@ fn an_icon_without_its_own_fill_breaks_the_rules() {
     assert_eq!(icon_problems(&svg).len(), 1);
     let svg = format!("{ROOT}\n  <path d=\"M1 1l2 2z\" fill=\"red\"/>\n</svg>\n");
     assert_eq!(icon_problems(&svg).len(), 2);
+    // a circle must lie inside the 64 x 64 box, centre ± radius
+    let svg = format!("{ROOT}\n  <circle cx=\"60\" cy=\"32\" r=\"6\" fill=\"none\"/>\n</svg>\n");
+    assert_eq!(icon_problems(&svg).len(), 1);
+    let svg = format!("{ROOT}\n  <circle cx=\"32\" cy=\"32\" r=\"6\" fill=\"none\"/>\n</svg>\n");
+    assert!(icon_problems(&svg).is_empty());
 }
 
 /// A JSON value whose objects keep their keys in the order the text writes them (a

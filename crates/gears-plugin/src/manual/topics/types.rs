@@ -189,7 +189,7 @@ pub fn herringbone() -> Result<Page, String> {
             "Two helical halves of opposite hand meet in the middle, so their pushes along the shaft".into(),
             "cancel: the lower half has the chosen hand (right here), the upper the other. Choose it".into(),
             "for heavy loads without end thrust. The preview shows the halves; the final build joins".into(),
-            "them, which takes longer: about 20 s for the dialog's herringbone, m2 z20 10 mm wide.".into(),
+            "them, which takes longer: about 23 s for this gear, and as long at the dialog's 10 mm.".into(),
         ],
         see_also: vec!["double_helical"],
     })
