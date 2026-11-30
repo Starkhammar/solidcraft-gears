@@ -1364,7 +1364,7 @@ mod tests {
              to overlap enough at this helix angle, so keep it wider"
         );
         assert!(built_nothing(&host));
-        edit(&mut host, "g1", with(&short, json!({"face_width": 6.5}))).unwrap();
+        edit(&mut host, "g1", with(&short, json!({"face_width": 6}))).unwrap();
     }
 
     /// A change of teeth is held to the same rule over the length the two share: g1 (helical z20,
