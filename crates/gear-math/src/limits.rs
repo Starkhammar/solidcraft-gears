@@ -1,13 +1,15 @@
 //! The limits the plugin applies, by name, so that the manual can quote them.
 //!
-//! `warnings` uses these constants. `GearSpec::validate` (spec.rs) still holds the same values as
-//! literals: this branch leaves spec.rs as it is because another branch changes it, and its
-//! literals are to be replaced by these constants after that merge. Until then the tests below
-//! keep the two in step: each limit is accepted at its value and refused just past it.
+//! `GearSpec::validate` (spec.rs) and `warnings` apply these constants, and so do the partner rules
+//! that repeat a range (`mesh::teeth_for_ratio`, the smallest ring's search in `internal`, the
+//! shortest rack's search in `rack_pair`). The tests below hold each limit to the rule: accepted
+//! at its value and refused just past it.
 //!
 //! Limits quoted as they already are elsewhere: `spec::{MAX_TIP_DIAMETER, MAX_TWIST_TURNS}`,
 //! `pockets::{MIN_HOLE_DIAMETER, MIN_RING_WIDTH, POCKET_CLEARANCE}`,
-//! `dims::stated_least_ring_backlash(module)`.
+//! `dims::stated_least_ring_backlash(module)`, and the shortest arc SolidCraft builds,
+//! `outline::{MIN_ARC_CHORD, MIN_ARC_SWEEP}` (a gear whose tip or root arc would be shorter is
+//! refused as teeth that come to a point or spaces that close).
 
 /// Module, mm.
 pub const MODULE_MIN: f64 = 0.3;

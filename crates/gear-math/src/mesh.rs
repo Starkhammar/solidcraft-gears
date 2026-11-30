@@ -2,6 +2,7 @@
 //! Lengths in mm, angles in radians.
 
 use crate::dims::{cyl_dims, inv, undercut_free_shift, CylDims};
+use crate::limits::{TEETH_MAX, TEETH_MIN};
 use crate::mesh_check::{external_interferes_within, RunWork, EXTERNAL_UNIT, MESH_SAMPLES};
 use crate::phase::external_phase;
 use crate::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError};
@@ -387,12 +388,13 @@ pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> 
             format_ratio(teeth)
         }
     };
-    let in_range = |teeth: f64| (4.0..=400.0).contains(&teeth);
+    let (fewest, most) = (f64::from(TEETH_MIN), f64::from(TEETH_MAX));
+    let in_range = |teeth: f64| (fewest..=most).contains(&teeth);
     let out_of_range = || {
         format!(
-            "the partner needs 4 to 400 teeth: ratios from {} to {}",
-            format_ratio(4.0 / z1),
-            format_ratio(400.0 / z1)
+            "the partner needs {TEETH_MIN} to {TEETH_MAX} teeth: ratios from {} to {}",
+            format_ratio(fewest / z1),
+            format_ratio(most / z1)
         )
     };
     if (n - whole).abs() > 0.01 {
@@ -404,7 +406,7 @@ pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> 
                 format_ratio(ceil / z1)
             ),
             [one] => format!(
-                "the nearest ratio with a whole tooth count from 4 to 400 is {} ({one} teeth)",
+                "the nearest ratio with a whole tooth count from {TEETH_MIN} to {TEETH_MAX} is {} ({one} teeth)",
                 format_ratio(one / z1)
             ),
             _ => out_of_range(),

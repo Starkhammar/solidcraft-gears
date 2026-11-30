@@ -8,6 +8,7 @@
 //! pinion's centre.
 
 use crate::dims::{cyl_dims, undercut_free_shift};
+use crate::limits::{RACK_TEETH_MAX, RACK_TEETH_MIN};
 use crate::mesh::{frozen_auto_shift, PartnerRequest};
 use crate::mesh_check::{rack_interferes_within, RunWork, Work, MESH_SAMPLES, RACK_UNIT, RUN_WORK};
 #[cfg(test)]
@@ -31,12 +32,6 @@ pub struct RackPair {
     /// The overlap ratio; 0 for a straight pair.
     pub overlap_ratio: f64,
 }
-
-/// The most teeth a rack has.
-const MOST_RACK_TEETH: u32 = 200;
-
-/// The fewest teeth a rack has.
-const FEWEST_RACK_TEETH: u32 = 4;
 
 /// Values closer than this count as the same.
 const SAME: f64 = 1e-12;
@@ -217,10 +212,10 @@ pub fn rack_too_short(pinion: &GearSpec, rack: &GearSpec) -> Option<String> {
     if rack_holds_pinion_at_any_phase(pinion, rack) {
         return None;
     }
-    let fits = (FEWEST_RACK_TEETH..=MOST_RACK_TEETH).find(|&teeth| rack_holds_pinion_at_any_phase(pinion, &GearSpec { teeth, ..rack.clone() }));
+    let fits = (RACK_TEETH_MIN..=RACK_TEETH_MAX).find(|&teeth| rack_holds_pinion_at_any_phase(pinion, &GearSpec { teeth, ..rack.clone() }));
     Some(match fits {
         Some(n) => format!("use a rack of at least {n} teeth"),
-        None => format!("no rack up to {MOST_RACK_TEETH} teeth is long enough"),
+        None => format!("no rack up to {RACK_TEETH_MAX} teeth is long enough"),
     })
 }
 

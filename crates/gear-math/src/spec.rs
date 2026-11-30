@@ -2,6 +2,7 @@
 
 use crate::centre::{bore_cut_diameter, bore_size, nut_slot, screw, screw_side_wall};
 use crate::dims::{cyl_dims, ring_outer_radius, ring_virtual};
+use crate::limits::*;
 use crate::rack::rack_length;
 use crate::pockets::{hole_diameter, pocket_radii, spoke_span, MIN_HOLE_DIAMETER, MIN_RING_WIDTH, POCKET_CLEARANCE};
 use std::f64::consts::PI;
@@ -192,46 +193,55 @@ impl GearSpec {
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), SpecError> {
         self.validate_finite()?;
-        if !(0.3..=20.0).contains(&self.module) {
-            return err("module", "module must be between 0.3 and 20 mm");
+        if !(MODULE_MIN..=MODULE_MAX).contains(&self.module) {
+            return err("module", format!("module must be between {MODULE_MIN} and {MODULE_MAX} mm"));
         }
         let wheel = !matches!(self.gear_type, GearType::Ring | GearType::Rack);
-        if wheel && !(4..=400).contains(&self.teeth) {
-            return err("teeth", "teeth must be between 4 and 400");
+        if wheel && !(TEETH_MIN..=TEETH_MAX).contains(&self.teeth) {
+            return err("teeth", format!("teeth must be between {TEETH_MIN} and {TEETH_MAX}"));
         }
-        if !(14.5..=30.0).contains(&self.pressure_angle_deg) {
-            return err("pressure_angle", "pressure angle must be between 14.5 and 30 degrees");
+        if !(PRESSURE_ANGLE_MIN..=PRESSURE_ANGLE_MAX).contains(&self.pressure_angle_deg) {
+            return err(
+                "pressure_angle",
+                format!("pressure angle must be between {PRESSURE_ANGLE_MIN} and {PRESSURE_ANGLE_MAX} degrees"),
+            );
         }
-        if !(self.face_width > 0.0 && self.face_width <= 500.0) {
-            return err("face_width", "face width must be above 0 and at most 500 mm");
+        if !(self.face_width > 0.0 && self.face_width <= FACE_WIDTH_MAX) {
+            return err("face_width", format!("face width must be above 0 and at most {FACE_WIDTH_MAX} mm"));
         }
         if self.gear_type == GearType::DoubleHelical {
-            if !(self.groove_width >= 0.5) {
-                return err("groove_width", "groove width must be at least 0.5 mm");
+            if !(self.groove_width >= GROOVE_WIDTH_MIN) {
+                return err("groove_width", format!("groove width must be at least {GROOVE_WIDTH_MIN} mm"));
             }
-            if !((self.face_width - self.groove_width) / 2.0 >= 1.0) {
-                return err("groove_width", "each tooth row, (face width - groove width) / 2, must be at least 1 mm wide");
+            if !((self.face_width - self.groove_width) / 2.0 >= ROW_WIDTH_MIN) {
+                return err(
+                    "groove_width",
+                    format!("each tooth row, (face width - groove width) / 2, must be at least {ROW_WIDTH_MIN} mm wide"),
+                );
             }
         }
-        if self.family() != GearType::Spur && !(0.0..=45.0).contains(&self.helix_angle_deg) {
-            return err("helix_angle", "helix angle must be between 0 and 45 degrees");
+        if self.family() != GearType::Spur && !(0.0..=HELIX_ANGLE_MAX).contains(&self.helix_angle_deg) {
+            return err("helix_angle", format!("helix angle must be between 0 and {HELIX_ANGLE_MAX} degrees"));
         }
         if let (true, ShiftMode::Manual(x)) = (wheel, &self.shift) {
-            if !(-0.6..=1.0).contains(x) {
-                return err("profile_shift", "profile shift must be between -0.6 and 1.0");
+            if !(SHIFT_MIN..=SHIFT_MAX).contains(x) {
+                return err("profile_shift", format!("profile shift must be between {SHIFT_MIN} and {SHIFT_MAX:.1}"));
             }
         }
-        if !(self.addendum > 0.0 && self.addendum <= 1.5) {
-            return err("addendum", "addendum must be above 0 and at most 1.5 module");
+        if !(self.addendum > 0.0 && self.addendum <= ADDENDUM_MAX) {
+            return err("addendum", format!("addendum must be above 0 and at most {ADDENDUM_MAX} module"));
         }
-        if !(self.dedendum >= self.addendum + 0.1 && self.dedendum <= 2.0) {
-            return err("dedendum", "dedendum must be at least the addendum + 0.1 and at most 2 module");
+        if !(self.dedendum >= self.addendum + DEDENDUM_OVER_ADDENDUM && self.dedendum <= DEDENDUM_MAX) {
+            return err(
+                "dedendum",
+                format!("dedendum must be at least the addendum + {DEDENDUM_OVER_ADDENDUM} and at most {DEDENDUM_MAX} module"),
+            );
         }
-        if !(0.0..=1.0).contains(&self.print.backlash) {
-            return err("backlash", "backlash must be between 0 and 1 mm");
+        if !(0.0..=BACKLASH_MAX).contains(&self.print.backlash) {
+            return err("backlash", format!("backlash must be between 0 and {BACKLASH_MAX} mm"));
         }
-        if !(0.0..=1.0).contains(&self.print.bore_oversize) {
-            return err("bore_oversize", "bore oversize must be between 0 and 1 mm");
+        if !(0.0..=BORE_OVERSIZE_MAX).contains(&self.print.bore_oversize) {
+            return err("bore_oversize", format!("bore oversize must be between 0 and {BORE_OVERSIZE_MAX} mm"));
         }
         match self.gear_type {
             GearType::Ring => return self.validate_ring(),
@@ -266,8 +276,8 @@ impl GearSpec {
         }
         self.validate_centre()?;
         self.validate_root_circle()?;
-        if !(self.print.tooth_chamfer >= 0.0 && self.print.tooth_chamfer < 0.4 * self.module) {
-            return err("tooth_chamfer", "tooth chamfer must be at least 0 and below 0.4 module");
+        if !(self.print.tooth_chamfer >= 0.0 && self.print.tooth_chamfer < CHAMFER_PER_MODULE * self.module) {
+            return err("tooth_chamfer", format!("tooth chamfer must be at least 0 and below {CHAMFER_PER_MODULE} module"));
         }
         if !(self.print.tooth_chamfer < self.face_width / 2.0) {
             return err("tooth_chamfer", "tooth chamfer must be below half the face width");
@@ -351,8 +361,8 @@ impl GearSpec {
     // `!(x >= y)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_ring(&self) -> Result<(), SpecError> {
-        if !(10..=400).contains(&self.teeth) {
-            return err("teeth", "a ring gear needs 10 to 400 teeth");
+        if !(RING_TEETH_MIN..=TEETH_MAX).contains(&self.teeth) {
+            return err("teeth", format!("a ring gear needs {RING_TEETH_MIN} to {TEETH_MAX} teeth"));
         }
         if !(self.ring_rim >= self.module) {
             return err("ring_rim", "rim thickness must be at least one module");
@@ -387,8 +397,8 @@ impl GearSpec {
     // `!(x >= y)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_rack(&self) -> Result<(), SpecError> {
-        if !(4..=200).contains(&self.teeth) {
-            return err("teeth", "a rack has 4 to 200 teeth");
+        if !(RACK_TEETH_MIN..=RACK_TEETH_MAX).contains(&self.teeth) {
+            return err("teeth", format!("a rack has {RACK_TEETH_MIN} to {RACK_TEETH_MAX} teeth"));
         }
         if self.form == Form::Herringbone {
             return err("form", "a rack is straight or helical");
@@ -398,10 +408,13 @@ impl GearSpec {
         }
         let m = self.module;
         let teeth_height = (self.addendum + self.dedendum) * m;
-        if !(self.rack_height >= teeth_height + 1.0) {
+        if !(self.rack_height >= teeth_height + RACK_OVER_TEETH) {
             return err(
                 "rack_height",
-                format!("the rack must be at least 1 mm taller than its teeth ({:.2} mm)", teeth_height + 1.0),
+                format!(
+                    "the rack must be at least {RACK_OVER_TEETH} mm taller than its teeth ({:.2} mm)",
+                    teeth_height + RACK_OVER_TEETH
+                ),
             );
         }
         let d = cyl_dims(self);
@@ -440,8 +453,8 @@ impl GearSpec {
         if let (Some((_, depth)), Bore::Round { d }) = (c.keyway, &c.bore) {
             let reach = (d + self.print.bore_oversize) / 2.0 + depth;
             match c.hub {
-                Some((hub_d, _)) if reach > hub_d / 2.0 - 1.0 => {
-                    return err("keyway_depth", "the keyway must end at least 1 mm inside the hub");
+                Some((hub_d, _)) if reach > hub_d / 2.0 - KEYWAY_HUB_MARGIN => {
+                    return err("keyway_depth", format!("the keyway must end at least {KEYWAY_HUB_MARGIN} mm inside the hub"));
                 }
                 None if reach > root_r - self.module => {
                     return err("keyway_depth", "the keyway must end at least 1 module below the root circle");
@@ -450,8 +463,8 @@ impl GearSpec {
             }
         }
         if let BodyStyle::Spokes { count } | BodyStyle::Holes { count } = c.body {
-            if !(3..=12).contains(&count) {
-                return err("body_count", "spoke or hole count must be between 3 and 12");
+            if !(BODY_COUNT_MIN..=BODY_COUNT_MAX).contains(&count) {
+                return err("body_count", format!("spoke or hole count must be between {BODY_COUNT_MIN} and {BODY_COUNT_MAX}"));
             }
             if !(c.rim_thickness >= self.module) {
                 return err("rim_thickness", "rim thickness must be at least one module");
@@ -508,8 +521,8 @@ impl GearSpec {
         }
         let bore_size = self.bore_size();
         if let Some((hub_d, hub_h)) = c.hub {
-            if !(hub_d > bore_size + 2.0) {
-                return err("hub_diameter", "hub diameter must exceed the bore by more than 2 mm");
+            if !(hub_d > bore_size + HUB_OVER_BORE) {
+                return err("hub_diameter", format!("hub diameter must exceed the bore by more than {HUB_OVER_BORE} mm"));
             }
             if !(hub_h > 0.0) {
                 return err("hub_height", "hub height must be above 0");
@@ -526,16 +539,21 @@ impl GearSpec {
         };
         if let Some((screw_d, _)) = nominal {
             match c.hub {
-                Some((_, h)) if h >= screw_d + 3.0 => {}
-                _ => return err("set_screw", "a set screw needs a hub at least screw diameter + 3 mm high"),
+                Some((_, h)) if h >= screw_d + SET_SCREW_HUB_EXTRA => {}
+                _ => {
+                    return err(
+                        "set_screw",
+                        format!("a set screw needs a hub at least screw diameter + {SET_SCREW_HUB_EXTRA} mm high"),
+                    )
+                }
             }
         }
         if c.nut_trap {
             let (Some((_, nut_t)), Some(slot_screw), Some((hub_d, _))) = (nominal, screw(&c.set_screw), c.hub) else {
                 return err("nut_trap", "a nut trap needs a set screw and a hub");
             };
-            if (hub_d - bore_size) / 2.0 < nut_t + 2.0 {
-                return err("nut_trap", "hub wall must be at least nut thickness + 2 mm");
+            if (hub_d - bore_size) / 2.0 < nut_t + NUT_WALL_EXTRA {
+                return err("nut_trap", format!("hub wall must be at least nut thickness + {NUT_WALL_EXTRA} mm"));
             }
             let slot = nut_slot(&slot_screw, screw_side_wall(&c.bore, self.print.bore_oversize), hub_d / 2.0);
             if slot.outer_corner_radius() > hub_d / 2.0 {

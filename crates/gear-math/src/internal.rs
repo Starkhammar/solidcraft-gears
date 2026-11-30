@@ -3,6 +3,7 @@
 //! gear 1, the ring gear 2; a ring has no profile shift (x2 = 0). Lengths in mm, angles in radians.
 
 use crate::dims::{cyl_dims, inv, ring_backlash_suffices, ring_flank_fit, ring_outer_radius, stated_least_ring_backlash, undercut_free_shift};
+use crate::limits::TEETH_MAX;
 use crate::mesh::{frozen_auto_shift, inv_inverse, PairRefusal, PartnerRequest};
 use crate::mesh_check::{internal_interferes_within, RunWork, Work, INTERNAL_UNIT, MESH_SAMPLES};
 use crate::phase::{mid_twist, wrap_to_pitch};
@@ -25,9 +26,6 @@ pub struct InternalPair {
     /// Ring teeth / pinion teeth.
     pub ratio: f64,
 }
-
-/// The most teeth a ring gear has.
-const MOST_RING_TEETH: u32 = 400;
 
 /// Values closer than this count as the same.
 const SAME: f64 = 1e-12;
@@ -272,7 +270,7 @@ fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit, work: &Work) 
         Misfit::Rule(why) => {
             let remedy = match smallest() {
                 Ok(Some(n)) => format!("this pinion needs a ring of at least {n} teeth"),
-                Ok(None) => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
+                Ok(None) => format!("no ring up to {TEETH_MAX} teeth fits this pinion"),
                 Err(GaveUp) => larger,
             };
             (why, remedy)
@@ -290,7 +288,7 @@ fn fit_refusal(pinion: &GearSpec, ring: &GearSpec, misfit: Misfit, work: &Work) 
                                         or a ring with more teeth"
                     .to_string(),
                 (false, Ok(Some(n))) => format!("this pinion needs a ring of at least {n} teeth"),
-                (false, Ok(None)) => format!("no ring up to {MOST_RING_TEETH} teeth fits this pinion"),
+                (false, Ok(None)) => format!("no ring up to {TEETH_MAX} teeth fits this pinion"),
                 (false, Err(GaveUp)) => larger,
             };
             ("the pinion and ring would interfere".to_string(), remedy)
@@ -403,14 +401,14 @@ fn smallest_ring_within(pinion: &GearSpec, ring: &GearSpec, work: &Work) -> Resu
 /// over 2000 mm across, or None; too large only grows with the teeth.
 fn largest_not_too_large(ring: &GearSpec, lo: u32) -> Option<u32> {
     let too_large = |teeth: u32| 2.0 * ring_outer_radius(&GearSpec { teeth, ..ring.clone() }) > MAX_TIP_DIAMETER;
-    if lo >= MOST_RING_TEETH {
+    if lo >= TEETH_MAX {
         return None;
     }
-    if !too_large(MOST_RING_TEETH) {
-        return Some(MOST_RING_TEETH);
+    if !too_large(TEETH_MAX) {
+        return Some(TEETH_MAX);
     }
     // small is not too large (or is lo), large is.
-    let (mut small, mut large) = (lo, MOST_RING_TEETH);
+    let (mut small, mut large) = (lo, TEETH_MAX);
     while large - small > 1 {
         let mid = small + (large - small) / 2;
         if too_large(mid) {
