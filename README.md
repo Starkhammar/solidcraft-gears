@@ -4,6 +4,8 @@
 
 A plugin for the SolidCraft CAD app that makes spur, helical, herringbone, double helical, ring and rack gears for 3D printing, and mates them so they turn together.
 
+![Four gears made and mated by Gears, turning together](docs/images/train.gif)
+
 ![A spur pair with a hub and spokes, a herringbone gear with holes, a helical pair, a pinion in a ring gear and a pinion on a rack, all made by Gears](docs/images/showcase.png)
 
 ## What you get
@@ -113,6 +115,10 @@ What each check proves, the test sample, timings and the rules for working on th
 ## Roadmap
 
 Planned, not built: bevel gears, worm gears, planetary sets and hypoid gears.
+
+## Questions, ideas, problems
+
+Ask a question or show what you made in [Discussions](https://github.com/Starkhammar/solidcraft-gears/discussions); report a problem or suggest a gear in [Issues](https://github.com/Starkhammar/solidcraft-gears/issues).
 
 ## Licence
 
