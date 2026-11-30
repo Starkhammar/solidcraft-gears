@@ -62,7 +62,7 @@ pub fn start_here() -> Result<Page, String> {
             ),
             "Pick a topic and press Run to see what a field means and what changing it does.".into(),
             "Every field in Create, Mate and Edit names its page after \"Manual:\".".into(),
-            "\"Close the manual\" or building a gear removes this page; nothing else in your design changes.".into(),
+            "\"Close the manual\" or building a gear removes this page, unless you built something on it.".into(),
         ],
         see_also: vec!["module", "teeth", "spur", "face_width", "bore"],
     })

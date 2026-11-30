@@ -19,6 +19,8 @@ pub const DEFAULT_TOPIC: &str = "start_here";
 /// The Topic option that removes the page and draws none; it is not a page.
 pub const CLOSE: &str = "close";
 pub const CLOSE_TITLE: &str = "Close the manual";
+/// What "Close the manual" says when the design holds no record of a page.
+pub const NO_PAGE_RECORDED: &str = "No manual page is recorded in this design, so nothing was removed. A page left from elsewhere (for example after an older Gears dropped its record) is removed by deleting its sketches by hand: Manual Picture, Manual Text, Manual Text 2 and so on.";
 
 fn refuse(reason: String) -> EntryError {
     EntryError::Invalid(SpecError { field: "topic", reason })
@@ -78,13 +80,13 @@ pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> 
     }
     let mut document = stored["document"].clone();
     let list = host.run("component.list", json!({}))?;
-    let root = shown::root_sketches(&list);
     let held = shown::Inspected::read(&mut host)?;
-    let removal = shown::remove(&mut host, store.manual_page.as_ref(), &root, &held)?;
+    let removal = shown::remove(&mut host, store.manual_page.as_ref(), &held)?;
     if !removal.kept_by.is_empty() {
+        let (words, several) = shown::built_on_words(&removal.kept_by);
+        let them = if several { "them" } else { "it" };
         return Err(refuse(format!(
-            "the manual's page cannot be replaced or removed: {}; delete that or build it on a sketch of your own, then run the manual again",
-            shown::built_on_words(&removal.kept_by)
+            "the manual's page cannot be replaced or removed: {words}; delete {them} or build {them} on a sketch of your own, then run the manual again"
         )));
     }
     let recorded = document.as_object_mut().and_then(|d| d.remove(shown::RECORD_KEY)).is_some();
@@ -94,10 +96,14 @@ pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> 
             host.run("storage.set", json!({"document": if empty { Value::Null } else { document }}))?;
         }
         host.run("view.home", json!({}))?;
-        return Ok(json!({"topic": CLOSE, "shown": false, "removed": removal.removed, "host_calls": host.calls}));
+        let mut reply = json!({"topic": CLOSE, "shown": false, "removed": removal.removed, "host_calls": host.calls});
+        if !shown::recorded(store.manual_page.as_ref()) {
+            reply["message"] = json!(NO_PAGE_RECORDED);
+        }
+        return Ok(reply);
     };
     // the names the page may take: none another sketch or feature still holds
-    let gone: Vec<String> = if removal.removed { shown::page_sketches(store.manual_page.as_ref(), &root, &held).into_iter().map(|s| s.name).collect() } else { Vec::new() };
+    let gone: Vec<String> = if removal.removed { shown::page_sketches(store.manual_page.as_ref(), &held).into_iter().map(|s| s.name).collect() } else { Vec::new() };
     let taken: Vec<String> = held.names().into_iter().filter(|n| !gone.contains(n)).collect();
     let names = shown::PageNames::free(&taken, render::sketch_count(&items));
     let active = list["active"].as_u64().filter(|id| *id != 0);
@@ -206,17 +212,28 @@ mod tests {
         }
     }
 
+    /// Without a record nothing is the manual's, whatever it is called: Close removes nothing
+    /// and says where a page left from elsewhere is; a new page is drawn under free names.
     #[test]
-    fn a_page_drawn_without_a_record_is_closed_by_its_names_and_a_lookalike_survives() {
+    fn without_a_record_close_removes_nothing_and_says_so() {
         let mut host = FakeHost::default();
         manual(&mut host, &json!({"topic": "teeth"})).unwrap();
         // the record lost (an older Gears saved over it)
         host.document = Value::Null;
-        host.run("sketch.create", json!({"name": "Manual Text notes"})).unwrap();
+        let before = host.root_sketches.clone();
+        host.calls.clear();
+        let reply = manual(&mut host, &json!({"topic": CLOSE})).unwrap();
+        assert_eq!((&reply["removed"], &reply["message"]), (&json!(false), &json!(NO_PAGE_RECORDED)));
+        assert_eq!(host.root_sketches, before);
+        assert_eq!(host.document, Value::Null);
+        assert!(!commands(&host).contains(&"storage.set") && !commands(&host).contains(&"timeline.delete"));
+        // a page now goes beside it, under the next free names, and Close takes only that one
+        manual(&mut host, &json!({"topic": "backlash"})).unwrap();
+        assert!(root(&host).contains(&"Manual Picture (2)"));
         let reply = manual(&mut host, &json!({"topic": CLOSE})).unwrap();
         assert_eq!(reply["removed"], true);
-        assert_eq!(root(&host), ["Manual Text notes"]);
-        assert_eq!(host.document, Value::Null);
+        assert!(reply.get("message").is_none());
+        assert_eq!(host.root_sketches, before);
     }
 
     /// A sketch's name is unique in the design: with a user's sketch of a page's name, the page

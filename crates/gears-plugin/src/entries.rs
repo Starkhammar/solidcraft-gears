@@ -1868,5 +1868,36 @@ pub(crate) mod tests {
         assert!(reopened.root_sketches.is_empty());
         assert!(reopened.document.get(crate::manual::shown::RECORD_KEY).is_none());
     }
+
+    /// Two sketches of the user's named exactly as a page's, and no record: nothing is the
+    /// manual's, so Create, Mate, Edit and Close leave both, at no extra host call.
+    #[test]
+    fn without_a_record_sketches_named_like_a_page_are_the_users() {
+        let mine = |host: &mut FakeHost| {
+            for name in ["Manual Picture", "Manual Text"] {
+                host.run("sketch.create", json!({"name": name})).unwrap();
+            }
+        };
+        for steps in [
+            vec![("create", json!({"teeth": 24}))],
+            vec![("create", json!({})), ("mate", json!({"gear_id": "g1", "teeth": 40}))],
+            vec![("create", json!({})), ("edit", json!({"gear_id": "g1"}))],
+            vec![("manual", json!({"topic": "close"}))],
+        ] {
+            let mut host = FakeHost::default();
+            mine(&mut host);
+            for (entry, params) in &steps {
+                let reply = execute(&mut host, entry, params).unwrap();
+                if *entry != "manual" {
+                    assert!(reply["warnings"].as_array().is_none_or(|w| w.is_empty()), "{reply}");
+                }
+            }
+            let names: Vec<&str> = host.root_sketches.iter().map(|(_, n)| n.as_str()).collect();
+            assert_eq!(names, ["Manual Picture", "Manual Text"], "{:?}", steps.last());
+            assert!(!commands(&host).contains(&"timeline.delete"), "{:?}", steps.last());
+            // Close looks (it must find free names for a page too); the others ask nothing
+            assert!(!commands(&host).contains(&"document.inspect") || steps[0].0 == "manual");
+        }
+    }
 }
 

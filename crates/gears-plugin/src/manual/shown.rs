@@ -2,14 +2,12 @@
 //! timeline ids and names in the plugin's document (`manual_page`); the next manual run, "Close
 //! the manual" and every Create, Mate and Edit remove it. Nothing the user made is ever deleted.
 //!
-//! The rule for what is the page: with a record, exactly the recorded sketches the design still
-//! holds under the same id and name (`document.inspect`; SolidCraft fails the whole run on a
-//! `timeline.delete` of an id it does not hold, so nothing missing is ever asked for). Without a
-//! record (a page drawn before the record was kept), the root's sketches of the page's own exact
-//! names, and only when the root holds both "Manual Picture" and "Manual Text", which every page
-//! has.
+//! The rule for what is the page: a sketch is the manual's only if the plugin's record says so,
+//! and then only while the design holds it under the recorded id and name (`document.inspect`).
+//! Without a record nothing is removed, whatever the sketches are called: Create, Mate and Edit
+//! do no page handling at all, and "Close the manual" says where a page left from elsewhere is.
 //!
-//! Either way the page is removed only when nothing of the user's is built on it: a sketch takes
+//! The page is removed only when nothing of the user's is built on it: a sketch takes
 //! the features built on it with it. When a feature follows the page's first sketch in the
 //! timeline (other than the page's own sketches), each of the page's sketches is asked
 //! `timeline.dependents`; a page something is built on is kept ([`Removal::kept_by`]): Create, Mate
@@ -101,17 +99,6 @@ pub fn is_page_name(name: &str) -> bool {
     !n.starts_with('0') && n.bytes().all(|c| c.is_ascii_digit()) && n.parse::<u32>().is_ok_and(|n| n >= 2)
 }
 
-/// The names of the root component's sketches in a `component.list` reply.
-pub fn root_sketches(list: &Value) -> Vec<String> {
-    list["components"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|c| c["id"].as_u64() == Some(0))
-        .flat_map(|c| c["sketches"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from))
-        .collect()
-}
-
 /// What `document.inspect {"timeline": "summary", "bodies": false}` says: every sketch and every
 /// timeline feature, by id and name, the timeline in order.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -140,29 +127,19 @@ impl Inspected {
     }
 }
 
-/// Whether removing the page needs [`Inspected`]: a readable record of some sketches, or (no
-/// record) the root holding a whole page by its names. Otherwise there is no page to look for.
-pub fn may_hold_a_page(record: Option<&Value>, root: &[String]) -> bool {
-    match read_record(record) {
-        Some(sketches) => !sketches.is_empty(),
-        None => root.iter().any(|s| s == PICTURE_SKETCH) && root.iter().any(|s| s == TEXT_SKETCH),
-    }
+/// Whether there is a page to look for: a readable record of some sketches.
+pub fn recorded(record: Option<&Value>) -> bool {
+    read_record(record).is_some_and(|sketches| !sketches.is_empty())
 }
 
-/// The page's sketches the design holds, by the rule of this module: recorded ones still held
-/// under their id and name; without a record, the root's sketches of the plain page names when
-/// the root holds a whole page (their ids from `held`: a sketch's name is unique in the design).
-pub fn page_sketches(record: Option<&Value>, root: &[String], held: &Inspected) -> Vec<DrawnSketch> {
-    match read_record(record) {
-        Some(recorded) => recorded.into_iter().filter(|s| held.sketches.contains(&(s.id, s.name.clone()))).collect(),
-        None if may_hold_a_page(None, root) => held
-            .sketches
-            .iter()
-            .filter(|(_, n)| is_page_name(n) && root.contains(n))
-            .map(|(id, name)| DrawnSketch { id: *id, name: name.clone() })
-            .collect(),
-        None => Vec::new(),
-    }
+/// The page's sketches the design holds: the recorded ones still held under their id and name.
+/// Without a record, none.
+pub fn page_sketches(record: Option<&Value>, held: &Inspected) -> Vec<DrawnSketch> {
+    read_record(record)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| held.sketches.contains(&(s.id, s.name.clone())))
+        .collect()
 }
 
 /// The user's features built on `page`, as (feature, sketch): none to ask about when no feature
@@ -199,8 +176,8 @@ pub struct Removal {
 }
 
 /// Removes the page unless the user built on it, in one `timeline.delete` by id.
-pub fn remove(host: &mut dyn Host, record: Option<&Value>, root: &[String], held: &Inspected) -> Result<Removal, HostError> {
-    let page = page_sketches(record, root, held);
+pub fn remove(host: &mut dyn Host, record: Option<&Value>, held: &Inspected) -> Result<Removal, HostError> {
+    let page = page_sketches(record, held);
     if page.is_empty() {
         return Ok(Removal::default());
     }
@@ -213,11 +190,18 @@ pub fn remove(host: &mut dyn Host, record: Option<&Value>, root: &[String], held
     Ok(Removal { removed: true, kept_by })
 }
 
-/// "your feature "A" is built on its sketch "Manual Picture"" (and the others).
-pub fn built_on_words(kept_by: &[(String, String)]) -> String {
-    let each: Vec<String> = kept_by.iter().map(|(f, s)| format!("\"{f}\" is built on its sketch \"{s}\"")).collect();
-    let lead = if kept_by.len() == 1 { "your feature " } else { "your features " };
-    format!("{lead}{}", each.join(", "))
+/// The user's features that keep the page, in words: `your feature "A" is built on its sketch
+/// "Manual Picture"`, or `your features "A" (on its sketch "Manual Picture") and "B" (on its
+/// sketch "Manual Text") are built on it`; and whether there are several.
+pub fn built_on_words(kept_by: &[(String, String)]) -> (String, bool) {
+    match kept_by {
+        [(f, s)] => (format!("your feature \"{f}\" is built on its sketch \"{s}\""), false),
+        _ => {
+            let each: Vec<String> = kept_by.iter().map(|(f, s)| format!("\"{f}\" (on its sketch \"{s}\")")).collect();
+            let (last, rest) = each.split_last().expect("at least one feature keeps the page");
+            (format!("your features {} and {last} are built on it", rest.join(", ")), true)
+        }
+    }
 }
 
 /// What Create, Mate and Edit did about the page.
@@ -232,7 +216,7 @@ pub struct PageOutcome {
 pub const PAGE_KEPT: &str = "manual_page_kept";
 
 /// For Create, Mate and Edit, after [`Store::reconcile`]: removes the page and drops its record
-/// from `store`. No host call when there is no record and no page in the root; with one,
+/// from `store`. No host call without a record; with one,
 /// `document.inspect`, `timeline.dependents` only when a feature follows the page, and one
 /// `timeline.delete`. A page the user built on is left with its record, and a warning says so.
 pub fn remove_page(host: &mut dyn Host, store: &mut Store) -> Result<PageOutcome, HostError> {
@@ -243,20 +227,22 @@ pub fn remove_page(host: &mut dyn Host, store: &mut Store) -> Result<PageOutcome
 
 fn page_outcome(host: &mut dyn Host, store: &mut Store) -> Result<PageOutcome, HostError> {
     let record = store.manual_page.clone();
-    if !may_hold_a_page(record.as_ref(), &store.root_sketches) {
-        // an unreadable or empty record is dropped
+    if !recorded(record.as_ref()) {
+        // no page handling at all; only an empty or unreadable record of ours is dropped
         return Ok(PageOutcome { changed: store.manual_page.take().is_some(), warning: None });
     }
+    // Ids are only ever asked about as `document.inspect` just gave them, in this same run, so
+    // neither call can fail for a missing feature (a failed command fails the whole run).
     let held = Inspected::read(host)?;
-    let removal = remove(host, record.as_ref(), &store.root_sketches, &held)?;
+    let removal = remove(host, record.as_ref(), &held)?;
     if !removal.kept_by.is_empty() {
+        let (words, several) = built_on_words(&removal.kept_by);
+        let those = if several { "those are" } else { "that is" };
         let message = format!(
-            "the manual's page was left in the design: {}; Close the manual will not remove it until that is deleted or built on a sketch of your own",
-            built_on_words(&removal.kept_by)
+            "the manual's page was left in the design: {words}; Close the manual will not remove it until {those} deleted or built on a sketch of your own"
         );
         return Ok(PageOutcome { changed: false, warning: Some(json!({"code": PAGE_KEPT, "message": message})) });
     }
-    store.root_sketches.retain(|s| !is_page_name(s));
     Ok(PageOutcome { changed: store.manual_page.take().is_some(), warning: None })
 }
 
@@ -307,8 +293,7 @@ mod tests {
         let page = drawn(&mut host, &["Manual Picture", "Manual Text", "Manual Text 2"]);
         host.calls.clear();
         let held = Inspected::read(&mut host).unwrap();
-        let root = root_names(&host);
-        let removal = remove(&mut host, Some(&record(&page)), &root, &held).unwrap();
+        let removal = remove(&mut host, Some(&record(&page)), &held).unwrap();
         assert_eq!(removal, Removal { removed: true, kept_by: vec![] });
         assert_eq!(host.root_sketches, [(mine, "My sketch".to_string())]);
         // no feature follows the page: no timeline.dependents
@@ -324,8 +309,8 @@ mod tests {
         let again = sketch(&mut host, "Manual Text");
         host.root_sketches.iter_mut().find(|(id, _)| *id == page[2].id).unwrap().1 = "Notes".into();
         let held = Inspected::read(&mut host).unwrap();
-        assert_eq!(page_sketches(Some(&record(&page)), &[], &held), page[..1]);
-        remove(&mut host, Some(&record(&page)), &[], &held).unwrap();
+        assert_eq!(page_sketches(Some(&record(&page)), &held), page[..1]);
+        remove(&mut host, Some(&record(&page)), &held).unwrap();
         assert_eq!(host.root_sketches, [(page[2].id, "Notes".to_string()), (again, "Manual Text".to_string())]);
     }
 
@@ -336,12 +321,12 @@ mod tests {
         host.build_on("Manual Picture", "My Plate");
         let before = host.root_sketches.clone();
         let held = Inspected::read(&mut host).unwrap();
-        let removal = remove(&mut host, Some(&record(&page)), &[], &held).unwrap();
+        let removal = remove(&mut host, Some(&record(&page)), &held).unwrap();
         assert_eq!(removal.kept_by, [("My Plate".to_string(), "Manual Picture".to_string())]);
         assert!(!removal.removed);
         assert_eq!((host.root_sketches.clone(), host.built_on.len()), (before, 1));
         assert!(!host.calls.iter().any(|(c, _)| c == "timeline.delete"));
-        assert_eq!(built_on_words(&removal.kept_by), "your feature \"My Plate\" is built on its sketch \"Manual Picture\"");
+        assert_eq!(built_on_words(&removal.kept_by).0, "your feature \"My Plate\" is built on its sketch \"Manual Picture\"");
     }
 
     #[test]
@@ -352,33 +337,36 @@ mod tests {
         host.build_on("Mine", "My Plate");
         let held = Inspected::read(&mut host).unwrap();
         host.calls.clear();
-        assert!(remove(&mut host, Some(&record(&page)), &[], &held).unwrap().removed);
+        assert!(remove(&mut host, Some(&record(&page)), &held).unwrap().removed);
         assert_eq!(host.calls.iter().filter(|(c, _)| c == "timeline.dependents").count(), 2);
         assert_eq!(root_names(&host), ["Mine"]);
         assert_eq!(host.built_on.len(), 1);
     }
 
     #[test]
-    fn without_a_record_only_a_whole_page_is_taken_by_its_names_and_never_one_built_on() {
+    fn without_a_record_nothing_is_a_page_whatever_its_name() {
         let mut host = FakeHost::default();
-        // a user's own sketch named like one of the page's: not a page, no call
-        sketch(&mut host, "Manual Text");
-        sketch(&mut host, "Manual Text 2");
-        assert!(!may_hold_a_page(None, &root_names(&host)));
-        // an unreadable record counts as none
-        assert!(!may_hold_a_page(Some(&json!("odd")), &root_names(&host)));
-        sketch(&mut host, "Manual Picture");
-        sketch(&mut host, "Manual Text notes");
+        drawn(&mut host, &["Manual Picture", "Manual Text", "Manual Text 2"]);
+        assert!(!recorded(None));
+        assert!(!recorded(Some(&json!("odd"))));
+        assert!(!recorded(Some(&record(&[]))));
         let held = Inspected::read(&mut host).unwrap();
-        let names: Vec<String> = page_sketches(None, &root_names(&host), &held).into_iter().map(|s| s.name).collect();
-        assert_eq!(names, ["Manual Text", "Manual Text 2", "Manual Picture"]);
-        // the user built on one: the doubtful page stays whole
-        host.build_on("Manual Text", "My Letters");
-        let held = Inspected::read(&mut host).unwrap();
-        let root = root_names(&host);
-        let removal = remove(&mut host, None, &root, &held).unwrap();
-        assert_eq!(removal.kept_by, [("My Letters".to_string(), "Manual Text".to_string())]);
-        assert_eq!(root_names(&host).len(), 4);
+        assert!(page_sketches(None, &held).is_empty());
+        assert_eq!(remove(&mut host, None, &held).unwrap(), Removal::default());
+        assert_eq!(root_names(&host), ["Manual Picture", "Manual Text", "Manual Text 2"]);
+    }
+
+    #[test]
+    fn the_words_name_one_feature_or_several() {
+        let one = [("A".to_string(), "Manual Picture".to_string())];
+        assert_eq!(built_on_words(&one), ("your feature \"A\" is built on its sketch \"Manual Picture\"".to_string(), false));
+        let two = [one[0].clone(), ("B".to_string(), "Manual Text".to_string())];
+        assert_eq!(
+            built_on_words(&two),
+            ("your features \"A\" (on its sketch \"Manual Picture\") and \"B\" (on its sketch \"Manual Text\") are built on it".to_string(), true)
+        );
+        let three = [two[0].clone(), two[1].clone(), ("C".to_string(), "Manual Text".to_string())];
+        assert!(built_on_words(&three).0.starts_with("your features \"A\" (on its sketch \"Manual Picture\"), \"B\""));
     }
 
     #[test]
@@ -386,7 +374,7 @@ mod tests {
         let mut host = FakeHost::default();
         sketch(&mut host, "Manual Text");
         host.calls.clear();
-        let mut store = Store { root_sketches: vec!["Manual Text".into()], ..Store::default() };
+        let mut store = Store::default();
         assert_eq!(remove_page(&mut host, &mut store).unwrap(), PageOutcome::default());
         assert!(host.calls.is_empty());
     }
@@ -395,9 +383,9 @@ mod tests {
     fn remove_page_deletes_the_recorded_page_and_drops_the_record() {
         let mut host = FakeHost::default();
         let page = drawn(&mut host, &["Manual Picture", "Manual Text"]);
-        let mut store = Store { manual_page: Some(record(&page)), root_sketches: root_names(&host), ..Store::default() };
+        let mut store = Store { manual_page: Some(record(&page)), ..Store::default() };
         assert_eq!(remove_page(&mut host, &mut store).unwrap(), PageOutcome { changed: true, warning: None });
-        assert!(host.root_sketches.is_empty() && store.manual_page.is_none() && store.root_sketches.is_empty());
+        assert!(host.root_sketches.is_empty() && store.manual_page.is_none());
     }
 
     #[test]
@@ -405,7 +393,7 @@ mod tests {
         let mut host = FakeHost::default();
         let page = drawn(&mut host, &["Manual Picture", "Manual Text"]);
         host.build_on("Manual Picture", "My Plate");
-        let mut store = Store { manual_page: Some(record(&page)), root_sketches: root_names(&host), ..Store::default() };
+        let mut store = Store { manual_page: Some(record(&page)), ..Store::default() };
         let outcome = remove_page(&mut host, &mut store).unwrap();
         assert!(!outcome.changed);
         let warning = outcome.warning.unwrap();
@@ -413,11 +401,5 @@ mod tests {
         assert!(warning["message"].as_str().unwrap().contains("\"My Plate\" is built on its sketch \"Manual Picture\""), "{warning}");
         assert_eq!(store.manual_page, Some(record(&page)));
         assert_eq!(root_names(&host), ["Manual Picture", "Manual Text"]);
-    }
-
-    #[test]
-    fn root_sketches_are_the_root_components() {
-        let list = json!({"components": [{"id": 0, "sketches": ["A", "B"]}, {"id": 1, "sketches": ["g1 Profile"]}]});
-        assert_eq!(root_sketches(&list), ["A", "B"]);
     }
 }

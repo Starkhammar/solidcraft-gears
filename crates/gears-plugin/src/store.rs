@@ -149,9 +149,6 @@ pub struct Store {
     /// The manual's record of the page it drew (`manual_page`, [`crate::manual::shown`]), as the
     /// document holds it: written back unless a run removes the page.
     pub manual_page: Option<Value>,
-    /// The names of the sketches in the design's root component, as [`Store::reconcile`] saw
-    /// them (where the manual draws its page). Not part of the document.
-    pub root_sketches: Vec<String>,
     /// A warning for the reply when the manual's page was left in the design
     /// ([`crate::manual::shown::remove_page`]). Not part of the document.
     pub page_warning: Option<Value>,
@@ -174,7 +171,6 @@ impl Default for Store {
             lost_locks: BTreeSet::new(),
             untracked: Vec::new(),
             manual_page: None,
-            root_sketches: Vec::new(),
             page_warning: None,
         }
     }
@@ -364,11 +360,7 @@ impl Store {
         // Each placement id with its component's name and bodies.
         let mut placed: BTreeMap<u64, (String, Vec<String>)> = BTreeMap::new();
         self.component_names.clear();
-        self.root_sketches.clear();
         for c in reply["components"].as_array().into_iter().flatten() {
-            if c["id"].as_u64() == Some(0) {
-                self.root_sketches = c["sketches"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
-            }
             if let Some(name) = c["name"].as_str() {
                 self.component_names.insert(name.to_string());
                 let names: Vec<String> = c["bodies"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
