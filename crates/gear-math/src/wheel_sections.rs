@@ -294,6 +294,33 @@ pub fn least_wheel_teeth(worm_or_wheel: &GearSpec) -> u32 {
         .unwrap_or(WORM_WHEEL_TEETH_MAX + 1)
 }
 
+/// Heights across the face at which `wheel_tip_land` looks for the thinnest tip.
+const TIP_HEIGHTS: usize = 24;
+
+/// The strong wheel's tooth (arc) at radius `r` in the plane z = h; the whole pitch where the
+/// thread does not reach.
+fn tooth_at(wheel: &GearSpec, g: &Generating, h: f64, r: f64) -> f64 {
+    let pitch = 2.0 * PI / wheel.teeth as f64;
+    g.space(h, r).map(|s| (pitch - (s.beta_max - s.beta_min)) * r).unwrap_or(pitch * r)
+}
+
+/// The strong wheel's thinnest tip land across its face, mm: its tooth (arc) at its tip radius
+/// (`wheel_tip_radius`). The land narrows from the mid-plane as the hollowed tip rises, and widens
+/// again on the outer cylinder, so it is thinnest where the hollow meets the cylinder; taken there
+/// and at 25 heights evenly from one face to the other.
+pub fn wheel_tip_land(wheel: &GearSpec) -> f64 {
+    let t = thread(wheel);
+    let g = generating(wheel);
+    let half = wheel.face_width / 2.0;
+    let r_t = t.rf1 + (wheel.dedendum - wheel.addendum) * t.m_n;
+    let corner = (r_t * r_t - (g.a - outer_radius(wheel)).powi(2)).max(0.0).sqrt();
+    (0..=TIP_HEIGHTS)
+        .map(|i| -half + wheel.face_width * i as f64 / TIP_HEIGHTS as f64)
+        .chain([-corner, corner].into_iter().filter(|h| h.abs() <= half))
+        .map(|h| tooth_at(wheel, &g, h, wheel_tip_radius(wheel, h)))
+        .fold(f64::INFINITY, f64::min)
+}
+
 /// A worm pair's thinnest places at the wheel's mid-plane, mm.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Strength {
@@ -311,12 +338,7 @@ pub struct Strength {
 pub fn mid_plane_strength(wheel: &GearSpec) -> Strength {
     let t = thread(wheel);
     let g = generating(wheel);
-    let pitch = 2.0 * PI / wheel.teeth as f64;
-    let tooth = |r: f64| {
-        g.space(0.0, r)
-            .map(|s| (pitch - (s.beta_max - s.beta_min)) * r)
-            .unwrap_or(pitch * r)
-    };
+    let tooth = |r: f64| tooth_at(wheel, &g, 0.0, r);
     let root = g.x_tip(0.0).expect("the thread reaches its own axial plane");
     Strength {
         wheel_root_tooth: tooth(root + 0.5 * t.m_x),
@@ -493,6 +515,26 @@ mod tests {
         close(s.wheel_tip_land, 1.42);
         close(s.worm_pitch_thickness, 2.78);
         close(s.worm_tip, 0.91);
+    }
+
+    #[test]
+    fn the_tip_is_thinnest_where_the_hollow_meets_the_cylinder() {
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 5e-4, "{a} != {b}");
+        let wheel = turntable_wheel(40, None);
+        let g = generating(&wheel);
+        let land = |h: f64| tooth_at(&wheel, &g, h, wheel_tip_radius(&wheel, h));
+        // 1.419 at the mid-plane (as `mid_plane_strength`), thinner towards the corner at
+        // |h| = √((r_f1 + c)² − (a − r_e)²) = 3.867, wider again on the cylinder
+        close(land(0.0), 1.419);
+        close(mid_plane_strength(&wheel).wheel_tip_land, land(0.0));
+        let corner = (8.009926_f64.powi(2) - (50.0 - 42.985112_f64).powi(2)).sqrt();
+        close(corner, 3.8666);
+        close(wheel_tip_land(&wheel), land(corner));
+        close(wheel_tip_land(&wheel), 1.1677);
+        assert!(land(corner - 0.5) > land(corner) && land(corner + 0.5) > land(corner));
+        close(land(6.0), 2.340);
+        // fewer teeth, thinner
+        close(wheel_tip_land(&turntable_wheel(12, None)), 0.5163);
     }
 
     #[test]

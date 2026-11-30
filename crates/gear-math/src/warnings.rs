@@ -3,6 +3,7 @@
 use crate::dims::{undercut_free_shift, CylDims};
 use crate::limits::{SMALL_MODULE, THIN_FACE, THIN_THREAD_TIP, THIN_TIP};
 use crate::spec::{GearSpec, GearType, WheelKind};
+use crate::wheel_sections::wheel_tip_land;
 use crate::worm::thread;
 use std::f64::consts::PI;
 
@@ -39,8 +40,16 @@ pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
                 ),
             );
         }
-    } else if dims.tip_land < THIN_TIP {
-        warn("thin_tip", format!("the tooth tip is only {:.2} mm wide and may print poorly", dims.tip_land));
+    } else {
+        // The strong wheel's tips are its sections', not its stand-in's.
+        let land = if spec.gear_type == GearType::WormWheel && spec.wheel_kind == WheelKind::Strong {
+            wheel_tip_land(spec)
+        } else {
+            dims.tip_land
+        };
+        if land < THIN_TIP {
+            warn("thin_tip", format!("the tooth tip is only {land:.2} mm wide and may print poorly"));
+        }
     }
     if spec.gear_type == GearType::WormWheel && spec.wheel_kind == WheelKind::Plain {
         // The plain wheel's standard teeth leave half the axial pitch; a thread narrower than that
@@ -266,5 +275,14 @@ mod tests {
         assert!(message.contains("than a worm with thread share 0.5, which leaves only the backlash"), "{message}");
         let exact = GearSpec { thread_share: 0.5, ..plain };
         assert!(codes(&exact).is_empty());
+        // the strong wheel's tip land is its sections': module 1.25, 12 teeth at 25°
+        let small = GearSpec { module: 1.25, worm_diameter: 12.5, face_width: 7.5, ..turntable_worm(1) };
+        let strong = wheel_for(&small, &req, WheelKind::Strong).unwrap();
+        let land = wheel_tip_land(&strong);
+        assert!(land < THIN_TIP && cyl_dims(&strong).tip_land > THIN_TIP, "{land}");
+        let w = warnings(&strong, &cyl_dims(&strong));
+        assert_eq!(w.iter().map(|w| w.code).collect::<Vec<_>>(), vec!["thin_tip"]);
+        assert_eq!(w[0].message, format!("the tooth tip is only {land:.2} mm wide and may print poorly"));
+        assert!(codes(&GearSpec { wheel_kind: WheelKind::Plain, ..strong }).iter().all(|c| *c != "thin_tip"));
     }
 }
