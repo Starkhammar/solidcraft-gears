@@ -349,7 +349,7 @@ pub fn backlash() -> Page {
             picture.extend(gap_dimension(from, to, &format!("{} mm", num(b)), [lower[0], pitch_line - 20.0]));
         } else {
             // the first pair names its gears once, inside their bodies
-            picture.push(label("Partner", [lower[0], pitch_line + 21.0], Align::Centre));
+            picture.push(label("Partner", [lower[0], pitch_line + 23.5], Align::Centre));
             picture.push(label("Gear", [lower[0], pitch_line - 17.0], Align::Centre));
         }
         let name = if b > 0.0 { format!("Backlash {} mm", num(b)) } else { "No backlash".into() };

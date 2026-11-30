@@ -65,7 +65,7 @@ pub(super) struct MeshPair {
 }
 
 pub(super) fn mesh_pair() -> Result<MeshPair, String> {
-    let picked = read_gear(json!({"module": 3, "teeth": 16}))?;
+    let picked = read_gear(json!({"module": 3, "teeth": 18}))?;
     let dialog = mate_dialog(json!({"size_by": "teeth", "teeth": 24, "angle": 30}))?;
     let partner = mesh_partner(&picked, &dialog.request(&picked, 24)).map_err(why)?;
     let centre_distance = parallel_geometry(&picked, &partner).centre_distance;
@@ -105,7 +105,7 @@ pub(super) struct RingMate {
 
 pub(super) fn ring_mate() -> Result<RingMate, String> {
     let pinion = read_gear(json!({"module": 2, "teeth": 18}))?;
-    let dialog = mate_dialog(json!({"type": "ring", "size_by": "teeth", "teeth": 48}))?;
+    let dialog = mate_dialog(json!({"type": "ring", "size_by": "teeth", "teeth": 48, "angle": 4}))?;
     let ring = ring_partner(&pinion, &dialog.request(&pinion, 48), dialog.ring_rim).map_err(why)?;
     let centre_distance = internal_geometry(&pinion, &ring).centre_distance;
     let position_angle = dialog.angle_deg.to_radians();
@@ -152,7 +152,7 @@ pub(super) fn rack_mate() -> Result<RackMate, String> {
 const SHAFT_GAP: f64 = 2.0;
 
 fn shaft_gears() -> Result<(GearSpec, GearSpec), String> {
-    Ok((read_gear(json!({}))?, read_gear(json!({"module": 1.5, "teeth": 30}))?))
+    Ok((read_gear(json!({"hub": true}))?, read_gear(json!({"module": 1.5, "teeth": 30}))?))
 }
 
 /// Every gear the working together pages draw, by topic (a test checks them against the rules).
@@ -212,13 +212,15 @@ pub fn meshing() -> Result<Page, String> {
     let out = 4.0 + p2.tip_r;
     let normal = [-pair.position_angle.sin(), pair.position_angle.cos()];
     let mid = [to[0] / 2.0 + normal[0] * (out + 6.0), to[1] / 2.0 + normal[1] * (out + 6.0)];
-    let distance = dimension([0.0, 0.0], to, out, &format!("centre distance {} mm", num(a)));
+    // unshifted gears: the module times the half sum of the teeth
+    let sum = format!("{} × ({} + {}) / 2", num(pair.picked.module), pair.picked.teeth, pair.partner.teeth);
+    let distance = dimension([0.0, 0.0], to, out, &format!("centre distance {sum} = {} mm", num(a)));
     picture.extend(relabelled(distance, mid, Align::Right));
     // which way each turns
     picture.extend(turn_arrow([0.0, 0.0], p1.tip_r + 4.0, 150.0, 190.0));
     picture.extend(turn_arrow(to, p2.tip_r + 4.0, 35.0, -5.0));
-    picture.push(label("picked", [0.0, -p1.tip_r - 4.0], Align::Centre));
-    picture.push(label("partner", [to[0], to[1] + p2.tip_r + 4.0 + LABEL_HEIGHT], Align::Centre));
+    picture.push(label(&format!("picked z{}", pair.picked.teeth), [0.0, -p1.tip_r - 4.0], Align::Centre));
+    picture.push(label(&format!("partner z{}", pair.partner.teeth), [to[0], to[1] + p2.tip_r + 4.0 + LABEL_HEIGHT], Align::Centre));
     let right = extent(&picture).max[0] + 12.0;
     picture.extend(caption_block(
         &["Seen along the axes, actual size", "Orange: x and the line of centres", "Arrows: they turn opposite ways"],
@@ -227,10 +229,10 @@ pub fn meshing() -> Result<Page, String> {
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "Mate builds a partner on a parallel shaft, linked so that it turns the opposite way.".into(),
-            "Size it by teeth or by ratio (its teeth per tooth of the picked gear). Angle places it".into(),
-            "from the picked gear's x direction. It copies module, pressure angle, addendum, dedendum".into(),
-            "and backlash: meshing gears share them. For two parallel shafts.".into(),
+            "For parallel shafts, Mate builds a partner linked to turn the opposite way.".into(),
+            "Size it by teeth or by ratio (its teeth per tooth of the picked gear). Angle turns it".into(),
+            "counter-clockwise from the picked gear's x direction. It copies module, pressure angle,".into(),
+            "addendum, dedendum and backlash: meshing gears share them.".into(),
         ],
         see_also: vec!["teeth", "same_shaft"],
     })
@@ -242,18 +244,27 @@ pub fn same_shaft() -> Result<Page, String> {
     const SCALE: f64 = 2.5;
     let (below, above) = shaft_gears()?;
     let (t1, t2) = (cyl_dims(&below).tip_r * SCALE, cyl_dims(&above).tip_r * SCALE);
-    // Mate's offset for Side above: the picked gear's width, its hub and the gap
-    let offset = below.face_width + crate::mate::hub_height(&below) + SHAFT_GAP;
-    let (top1, base2) = (below.face_width * SCALE, offset * SCALE);
+    // Mate's offset for Side above: the picked gear's width, its hub and the gap, so the gap runs
+    // from the top of the picked gear's hub to the new gear's lower face
+    let hub = crate::mate::hub_height(&below);
+    let offset = below.face_width + hub + SHAFT_GAP;
+    let (top1, base2) = ((below.face_width + hub) * SCALE, offset * SCALE);
     let top2 = base2 + above.face_width * SCALE;
     let mut picture = side_view(&below, [0.0, 0.0], SCALE);
+    let hub_r = below.centre.hub.map_or(0.0, |(d, _)| d / 2.0) * SCALE;
+    let face1 = below.face_width * SCALE;
+    if hub > 0.0 {
+        picture.push(line(vec![[-hub_r, face1], [-hub_r, top1], [hub_r, top1], [hub_r, face1]], false));
+        picture.push(label("hub", [hub_r + 3.0, (face1 + top1) / 2.0 + LABEL_HEIGHT / 2.0], Align::Left));
+    }
     picture.extend(side_view(&above, [0.0, base2], SCALE));
     picture.push(line(vec![[0.0, -8.0], [0.0, top2 + 8.0]], true));
     picture.push(label("Above: the new gear, m1.5 z30", [-t2 - 5.0, (base2 + top2) / 2.0 + LABEL_HEIGHT / 2.0], Align::Right));
-    picture.push(label("Below: the picked gear, m2 z20", [-t2 - 5.0, top1 / 2.0 + LABEL_HEIGHT / 2.0], Align::Right));
-    // the gap, from the right edges of the two faces
+    picture.push(label("Below: the picked gear, m2 z20", [-t2 - 5.0, face1 / 2.0 + LABEL_HEIGHT / 2.0], Align::Right));
+    // the gap, from the top of the hub (the picked gear's face without one) to the new gear's face
     let x = t2 + 6.0;
-    picture.push(line(vec![[t1, top1], [x + 1.5, top1]], false));
+    let from = if hub > 0.0 { hub_r } else { t1 };
+    picture.push(line(vec![[from, top1], [x + 1.5, top1]], false));
     picture.push(line(vec![[t2, base2], [x + 1.5, base2]], false));
     let gap = narrow_dimension([x, top1], [x, base2], 6.0, &format!("gap {} mm", num(SHAFT_GAP)));
     picture.extend(relabelled(gap, [x + 3.0, (top1 + base2) / 2.0 + LABEL_HEIGHT / 2.0], Align::Left));
@@ -264,7 +275,7 @@ pub fn same_shaft() -> Result<Page, String> {
             "Stacks a gear on the picked gear's axis, locked to it, so that both turn together.".into(),
             "They do not mesh, so its teeth are free: any wheel type, size or module. Choose it for".into(),
             "a compound train, where one shaft carries two gears. Side puts it above or below".into(),
-            "the picked gear, Gap is the space between them.".into(),
+            "the picked gear; Gap is the space between them, from the hub if there is one.".into(),
         ],
         see_also: vec!["meshing"],
     })
@@ -310,20 +321,19 @@ pub fn crossed() -> Result<Page, String> {
     let corner = outline[1];
     picture.push(label("partner, in front", [corner[0] + 4.0, corner[1]], Align::Left));
     let low = extent(&picture).min[1];
-    picture.push(label("Seen along the line of centres; orange: the axes", [0.0, low - 5.0], Align::Centre));
-    picture.push(label("Both helical m2 z20 right 20°, twice their size", [0.0, low - 5.0 - CAPTION_PITCH], Align::Centre));
+    picture.push(label("Seen along the line of centres, twice their size; orange: the axes", [0.0, low - 5.0], Align::Centre));
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "Two helical gears whose axes cross without meeting: choose them to turn a shaft at an angle.".into(),
+            "Helical gears whose axes cross without meeting, to turn a shaft at an angle. Mate's Helix".into(),
+            "angle and Hand give the partner's, and with the picked gear's they set the shaft angle:".into(),
             format!(
-                "With the same hand the helix angles add (right {}° and right {}° make {}°), with opposite",
+                "the same hand adds them (right {}° and right {}° make {}°), opposite hands subtract.",
                 num(pair.picked.helix_angle_deg),
                 num(pair.partner.helix_angle_deg),
                 num(sigma)
             ),
-            "hands they subtract. They touch at a point and carry light loads. Both are built without".into(),
-            "profile shift, so each needs enough teeth not to be undercut.".into(),
+            "Point contact, light loads; no profile shift, so each needs enough teeth not to be undercut.".into(),
         ],
         see_also: vec!["helix"],
     })
@@ -339,9 +349,12 @@ pub fn pinion_in_ring() -> Result<Page, String> {
     let pc = [-pair.centre_distance * at.cos(), -pair.centre_distance * at.sin()];
     let mut picture = ring(ring_spec, [0.0, 0.0], 1.0, pair.ring_phase - FRAC_PI_2);
     picture.push(gear(pinion, pc, 1.0, -FRAC_PI_2));
-    let below = outside + 6.0 - pc[1];
-    let distance = dimension(pc, [0.0, 0.0], -below, &format!("centre distance {} mm", num(pair.centre_distance)));
-    picture.extend(relabelled(distance, [pc[0] / 2.0, pc[1] - below - 3.5], Align::Centre));
+    // the centre distance below the ring; at angle 4 both extension lines cross the ring's teeth
+    // on a flank, not on a tip or a space's middle
+    let out = outside + 6.0;
+    let below = [at.sin() * (out + 3.5) + pc[0] / 2.0, -at.cos() * (out + 3.5) + pc[1] / 2.0];
+    let distance = dimension(pc, [0.0, 0.0], -out, &format!("centre distance {} mm", num(pair.centre_distance)));
+    picture.extend(relabelled(distance, below, Align::Centre));
     picture.push(label("pinion", [pc[0], pc[1] + 7.0], Align::Centre));
     picture.push(label("ring", [0.0, cyl_dims(ring_spec).tip_r - 6.0], Align::Centre));
     picture.extend(turn_arrow(pc, 10.0, 200.0, 245.0));
@@ -385,15 +398,17 @@ pub fn pinion_on_rack() -> Result<Page, String> {
     picture.push(arrowhead([middle, top], [-1.0, 0.0]));
     picture.push(arrowhead([centre[0], top], [1.0, 0.0]));
     picture.push(label(&format!("offset {} mm", num(pair.rack_offset)), [centre[0] + 3.0, top + LABEL_HEIGHT / 2.0], Align::Left));
-    picture.push(label("the rack's middle", [middle - 3.0, top + LABEL_HEIGHT / 2.0], Align::Right));
+    picture.push(label("rack's middle", [middle - 3.0, top + LABEL_HEIGHT / 2.0], Align::Right));
     picture.push(label(&format!("pinion z{}", pinion.teeth), [centre[0], centre[1] - 5.0], Align::Centre));
     // one turn of the pinion counter-clockwise moves the rack this far to the right
     picture.extend(turn_arrow(centre, 12.0, 0.0, 60.0));
     let below = back_y - 8.0;
-    let (x0, x1) = (middle - 30.0, middle + 30.0);
+    // a direction, not a length: one turn moves the rack further than it is long
+    let (x0, x1) = (middle - 50.0, middle - 35.0);
     picture.push(line(vec![[x0, below], [x1, below]], false));
     picture.push(arrowhead([x1, below], [1.0, 0.0]));
-    picture.push(label(&format!("one turn: {} mm", num(pair.travel_per_turn)), [middle, below - 2.0], Align::Centre));
+    let travel = format!("one turn moves the rack {} mm", num(pair.travel_per_turn));
+    picture.push(label(&travel, [x1 + 3.0, below + LABEL_HEIGHT / 2.0], Align::Left));
     let low = below - 2.0 - LABEL_HEIGHT;
     picture.push(label("Seen across the rack's face width, 1.5 times their size", [middle, low - 5.0], Align::Centre));
     picture.push(label("Orange: the rack's middle and the pinion's centre", [middle, low - 5.0 - CAPTION_PITCH], Align::Centre));
@@ -402,16 +417,29 @@ pub fn pinion_on_rack() -> Result<Page, String> {
         explanation: vec![
             "Turns rotation into straight motion: one turn of the pinion moves the rack by the length".into(),
             "of its pitch circle, and the rack rides on a slider joint. With a rack picked, Offset along".into(),
-            "the rack sets where the pinion stands from the rack's middle. Choose it for straight travel.".into(),
+            "the rack sets the pinion's place from the rack's middle. Choose it for straight travel.".into(),
             "A helical rack and its pinion have opposite hands.".into(),
         ],
         see_also: vec!["rack"],
     })
 }
 
-/// What Edit keeps on a gear that meshes (`edit_rules::locked_change`), in the page's words, and
-/// what it may change; a test ties each word to the rule.
-pub(super) const LOCKED: [&str; 9] = ["type", "module", "teeth", "angles", "hand", "profile shift", "addendum", "dedendum", "backlash"];
+/// What Edit keeps on a gear that meshes (`edit_rules::locked_change`): the dialog's words and the
+/// rule's field, every field the rule locks; and what it may change. A test ties both to the rule.
+pub(super) const LOCKED: [(&str, &str); 12] = [
+    ("type", "type"),
+    ("tooth form", "form"),
+    ("module", "module"),
+    ("teeth", "teeth"),
+    ("pressure angle", "pressure_angle"),
+    ("helix angle", "helix_angle"),
+    ("hand", "hand"),
+    ("profile shift", "profile_shift"),
+    ("addendum", "addendum"),
+    ("dedendum", "dedendum"),
+    ("backlash", "backlash"),
+    ("groove width", "groove_width"),
+];
 pub(super) const FREE: [&str; 6] = ["face width", "bore", "hub", "body", "root fillet", "tooth chamfer"];
 
 /// Editing linked gears: the Meshing pair at 0.8 times its size, named g1 and g2 and linked, with
@@ -425,17 +453,17 @@ pub fn editing_linked() -> Result<Page, String> {
     let low = extent(&picture).min[1];
     picture.push(label("Orange: the link", [to[0] / 2.0, low - 5.0], Align::Centre));
     let x = extent(&picture).max[0] + 16.0;
-    let locked = (LOCKED[..5].join(", ") + ",", LOCKED[5..].join(", "));
-    let free = (FREE[..3].join(", ") + ",", FREE[3..].join(", "));
-    picture.extend(caption_block(&["Locked:", &locked.0, &locked.1], [x, 30.0]));
-    picture.extend(caption_block(&["Free if still in mesh:", &free.0, &free.1], [x, 30.0 - 4.0 * CAPTION_PITCH]));
+    let words: Vec<&str> = LOCKED.iter().map(|(w, _)| *w).collect();
+    let locked = [words[..4].join(", ") + ",", words[4..8].join(", ") + ",", words[8..].join(", ")];
+    let free = (FREE[..4].join(", ") + ",", FREE[4..].join(", "));
+    picture.extend(caption_block(&["Locked:", &locked[0], &locked[1], &locked[2]], [x, 34.0]));
+    picture.extend(caption_block(&["Can change (checked):", &free.0, &free.1], [x, 34.0 - 5.0 * CAPTION_PITCH]));
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "Edit rebuilds a gear in place and never moves or re-links its partners: a gear that".into(),
-            "meshes keeps all its teeth depend on (a rack may change its length), and a".into(),
-            "herringbone or double helical one its face width. A refused edit names the mate.".into(),
-            "Gears that only share a shaft may change their teeth.".into(),
+            "Edit rebuilds a gear in place, never moving its partners: a meshing gear keeps its tooth".into(),
+            "shape (a rack may change its length; herringbone and double helical, their face width).".into(),
+            "No gear may grow into the next on its shaft. A refused edit says why.".into(),
         ],
         see_also: vec!["meshing"],
     })

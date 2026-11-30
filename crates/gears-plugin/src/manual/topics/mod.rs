@@ -129,7 +129,8 @@ mod tests {
             }
             // title, explanation and see also: after the frame and the picture
             let texts: Vec<Rect> = items[1 + page.picture.len()..].iter().map(item_extent).collect();
-            assert_eq!(texts.len(), if page.see_also.is_empty() { 2 } else { 3 });
+            assert!(!page.see_also.is_empty(), "{}: every page has a See also line", topic.id);
+            assert_eq!(texts.len(), 3);
             for (k, a) in texts.iter().enumerate() {
                 assert!(!a.overlaps(&PICTURE), "{}: text {k} overlaps the picture: {a:?}", topic.id);
                 assert!(texts[k + 1..].iter().all(|b| !a.overlaps(b)), "{}: text {k} overlaps another", topic.id);
@@ -512,7 +513,7 @@ mod tests {
 
         // Meshing side by side, and the same pair on Editing linked gears
         let m = mate::mesh_pair().unwrap();
-        let (picked, partner, reply) = mated(json!({"module": 3, "teeth": 16}), json!({"size_by": "teeth", "teeth": 24, "angle": 30}));
+        let (picked, partner, reply) = mated(json!({"module": 3, "teeth": 18}), json!({"size_by": "teeth", "teeth": 24, "angle": 30}));
         assert_eq!((&picked, &partner), (&m.picked, &m.partner));
         for id in ["meshing", "editing_linked"] {
             let page = page_of(id);
@@ -534,7 +535,7 @@ mod tests {
 
         // Pinion in a ring gear: the pinion picked, the ring Mate makes around it
         let r = mate::ring_mate().unwrap();
-        let (pinion, ring, reply) = mated(json!({"module": 2, "teeth": 18}), json!({"type": "ring", "size_by": "teeth", "teeth": 48}));
+        let (pinion, ring, reply) = mated(json!({"module": 2, "teeth": 18}), json!({"type": "ring", "size_by": "teeth", "teeth": 48, "angle": 4}));
         assert_eq!((&pinion, &ring), (&r.pinion, &r.ring));
         let page = page_of("pinion_in_ring");
         let (op, cp, sp, tp) = placed_gear(&page, &r.pinion).expect("the pinion");
@@ -569,11 +570,22 @@ mod tests {
         assert!(!gap.overlap && gap.min_gap > 0.0, "rack: {gap:?}");
         let (gap, crossed) = polyline_gap(&op, true, &outline, true, &all, &all);
         assert!(!crossed && gap > 0.0, "rack: gap {gap}, crossed {crossed}");
-        assert!(page_text("pinion_on_rack").contains(&format!("one turn: {} mm", num(reply["travel_per_turn"].as_f64().unwrap()))));
+        assert!(page_text("pinion_on_rack").contains(&format!("one turn moves the rack {} mm", num(reply["travel_per_turn"].as_f64().unwrap()))));
 
-        // Same shaft: the stacked gear where Mate puts it, Side above with a gap of 2
-        let (_, _, reply) = mated(json!({}), json!({"relation": "same_shaft", "module": 1.5, "teeth": 30, "gap": 2}));
+        // Same shaft: the stacked gear where Mate puts it, Side above with a gap of 2 above the
+        // picked gear's hub (Mate's offset: its width, its hub and the gap)
+        let (picked, _, reply) = mated(json!({"hub": true}), json!({"relation": "same_shaft", "module": 1.5, "teeth": 30, "gap": 2}));
+        let hub = crate::mate::hub_height(&picked);
+        assert!(hub > 0.0);
+        assert!((reply["offset"].as_f64().unwrap() - (picked.face_width + hub + 2.0)).abs() < 1e-9, "{}", reply["offset"]);
         let page = page_of("same_shaft");
+        // the hub's top: the open line of four points above the lower gear
+        let hub_top: Vec<f64> = lines(&page)
+            .into_iter()
+            .filter(|p| p.len() == 4 && p.first() != p.last() && (p[1][1] - p[2][1]).abs() < 1e-9)
+            .map(|p| p[1][1])
+            .collect();
+        assert_eq!(hub_top.len(), 1);
         let mut faces: Vec<f64> = lines(&page)
             .into_iter()
             .filter(|p| p.len() == 5 && p.first() == p.last())
@@ -582,6 +594,7 @@ mod tests {
         faces.sort_by(f64::total_cmp);
         assert_eq!(faces.len(), 2);
         assert!((faces[1] - faces[0] - 2.5 * reply["offset"].as_f64().unwrap()).abs() < 1e-9, "{faces:?} {}", reply["offset"]);
+        assert!((faces[1] - hub_top[0] - 2.5 * 2.0).abs() < 1e-9, "the gap runs from the hub: {faces:?} {hub_top:?}");
     }
 
     /// Crossed helical gears: the partner Mate makes, seen along the line of centres. The axes
@@ -665,9 +678,21 @@ mod tests {
         gear_math::internal::ring_partner(&r.pinion, &request(least), 5.0).unwrap();
     }
 
-    /// Editing linked gears lists what Edit locks on a gear that meshes and what it leaves free:
-    /// each word of the lists, tried on a meshed pair made by Mate (g1 and its z40 partner), is
-    /// refused naming the mate, or accepted. What the explanation adds is tried too.
+    /// The fields `edit_rules::locked_change` refuses on a meshing gear, read from its source, so
+    /// that a field the rule gains fails here until the page names it.
+    fn rule_locked_fields() -> Vec<String> {
+        let source = include_str!("../../edit_rules.rs");
+        let body = &source[source.find("fn locked_change").unwrap()..];
+        let body = &body[..body.find(".into_iter()").unwrap()];
+        body.lines()
+            .filter_map(|l| l.trim().strip_prefix("(\"").and_then(|r| r.split('"').next()).map(str::to_string))
+            .collect()
+    }
+
+    /// Editing linked gears lists what Edit locks on a gear that meshes and what it leaves free,
+    /// both ways against the rule: every field the rule locks is on the page in the dialog's
+    /// words, and each, tried on a pair made by Mate, is refused on that field, naming it and
+    /// the mate; every free word is accepted. What the explanation adds is tried too.
     #[test]
     fn editing_lists_are_the_edit_rules() {
         use crate::entries::{execute, EntryError};
@@ -688,21 +713,57 @@ mod tests {
             execute(&mut host, "create", &with(&with(g1, change), json!({"gear_id": id})))
         };
         let (spur, helical) = (json!({}), json!({"type": "helical"}));
-        // each word: the gear made, and edits of what the word names
+        // the rule's fields and the page's: the same set, each word in the page's text
+        let text = page_text("editing_linked");
+        let mut page_fields: Vec<String> = mate::LOCKED.iter().map(|(_, f)| f.to_string()).collect();
+        let mut rule_fields = rule_locked_fields();
+        page_fields.sort();
+        rule_fields.sort();
+        assert_eq!(page_fields, rule_fields);
+        // each field: a pair made by Mate, the gear edited and its whole new params
+        let ring = json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5});
+        let tried = |field: &str| -> Vec<(Value, Value, &str, Value)> {
+            let on_g1 = |g1: &Value, change: Value| (g1.clone(), json!({}), "g1", with(g1, change));
+            match field {
+                "type" => vec![on_g1(&spur, json!({"type": "helical"}))],
+                "form" => vec![(
+                    json!({"root_fillet": false}),
+                    json!({"type": "ring", "teeth": 60, "ring_rim": 5}),
+                    "g2",
+                    with(&ring, json!({"form": "helical", "helix_angle": 20, "hand": "right"})),
+                )],
+                "module" => vec![on_g1(&spur, json!({"module": 2.5}))],
+                "teeth" => vec![on_g1(&spur, json!({"teeth": 21}))],
+                "pressure_angle" => vec![on_g1(&spur, json!({"pressure_angle": 25}))],
+                "helix_angle" => vec![on_g1(&helical, json!({"helix_angle": 25}))],
+                "hand" => vec![on_g1(&helical, json!({"hand": "left"}))],
+                "profile_shift" => vec![on_g1(&spur, json!({"profile_shift_mode": "manual", "profile_shift": 0.3}))],
+                "addendum" => vec![on_g1(&spur, json!({"addendum": 0.9}))],
+                "dedendum" => vec![on_g1(&spur, json!({"dedendum": 1.3}))],
+                "backlash" => vec![on_g1(&spur, json!({"backlash": 0.2}))],
+                "groove_width" => vec![on_g1(&json!({"type": "double_helical"}), json!({"groove_width": 4}))],
+                other => panic!("no edit tried for {other}"),
+            }
+        };
+        for (word, field) in mate::LOCKED {
+            assert!(text.contains(word), "{word}");
+            for (g1, mate, id, params) in tried(field) {
+                let mut host = pair(&g1, mate);
+                match execute(&mut host, "create", &with(&params, json!({"gear_id": id}))) {
+                    Err(EntryError::Invalid(e)) => {
+                        assert_eq!(e.field, field, "{word}: {}", e.reason);
+                        let other = if id == "g1" { "g2" } else { "g1" };
+                        let named = format!("meshes with {other}, so its {} cannot change", field.replace('_', " "));
+                        assert!(e.reason.contains(&named), "{word}: {}", e.reason);
+                    }
+                    other => panic!("{word} {params}: {other:?}"),
+                }
+            }
+        }
         let tried = |word: &str| -> Vec<(Value, Value)> {
             match word {
-                "type" => vec![(spur.clone(), json!({"type": "helical"}))],
-                "module" => vec![(spur.clone(), json!({"module": 2.5}))],
-                "teeth" => vec![(spur.clone(), json!({"teeth": 21}))],
-                "angles" => vec![(spur.clone(), json!({"pressure_angle": 25})), (helical.clone(), json!({"helix_angle": 25}))],
-                "hand" => vec![(helical.clone(), json!({"hand": "left"}))],
-                "profile shift" => vec![(spur.clone(), json!({"profile_shift_mode": "manual", "profile_shift": 0.3}))],
-                "addendum" => vec![(spur.clone(), json!({"addendum": 0.9}))],
-                "dedendum" => vec![(spur.clone(), json!({"dedendum": 1.3}))],
-                "backlash" => vec![(spur.clone(), json!({"backlash": 0.2}))],
                 "face width" => vec![(spur.clone(), json!({"face_width": 12}))],
                 "bore" => vec![(spur.clone(), json!({"bore_type": "d"}))],
-                "keyway" => vec![(spur.clone(), json!({"keyway": true}))],
                 "hub" => vec![(spur.clone(), json!({"hub": true}))],
                 "body" => vec![(json!({"teeth": 40}), json!({"body_style": "holes"}))],
                 "root fillet" => vec![(spur.clone(), json!({"root_fillet": false}))],
@@ -710,16 +771,6 @@ mod tests {
                 other => panic!("no edit tried for {other}"),
             }
         };
-        let text = page_text("editing_linked");
-        for word in mate::LOCKED {
-            assert!(text.contains(word), "{word}");
-            for (g1, change) in tried(word) {
-                match edit(&g1, json!({}), "g1", change.clone()) {
-                    Err(EntryError::Invalid(e)) => assert!(e.reason.contains("meshes with g2"), "{word} {change}: {}", e.reason),
-                    other => panic!("{word} {change}: {other:?}"),
-                }
-            }
-        }
         for word in mate::FREE {
             assert!(text.contains(word), "{word}");
             for (g1, change) in tried(word) {
@@ -738,6 +789,11 @@ mod tests {
         let mut host = pair(&json!({}), rack.clone());
         let e = execute(&mut host, "create", &with(&rack, json!({"gear_id": "g2", "module": 2.5})));
         assert!(matches!(e, Err(EntryError::Invalid(e)) if e.field == "module"));
+        // no gear may grow into the next one on its shaft: wider, or with a hub towards it
+        let touching = json!({"relation": "same_shaft", "module": 1.5, "teeth": 30, "gap": 0});
+        for (change, field) in [(json!({"face_width": 12}), "face_width"), (json!({"hub": true, "hub_height": 2}), "hub_height")] {
+            assert!(matches!(edit(&spur, touching.clone(), "g1", change), Err(EntryError::Invalid(e)) if e.field == field), "{field}");
+        }
         // a gear that only shares a shaft may change its teeth
         let shaft = json!({"relation": "same_shaft", "module": 1.5, "teeth": 30, "gap": 2});
         edit(&json!({}), shaft.clone(), "g1", json!({"teeth": 21})).unwrap();
