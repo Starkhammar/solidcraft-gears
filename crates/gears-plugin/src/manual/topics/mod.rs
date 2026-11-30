@@ -1,6 +1,7 @@
 //! The manual's topics: the one list the dialog's Topic choice is made from (a test compares it
 //! with the manifest), in dropdown order.
 
+mod size;
 mod start;
 mod teeth;
 
@@ -47,6 +48,12 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "backlash", title: "Backlash", group: Group::Teeth, page: teeth::backlash },
     Topic { id: "root_fillet", title: "Root fillet", group: Group::Teeth, page: teeth::root_fillet },
     Topic { id: "tooth_chamfer", title: "Tooth chamfer", group: Group::Teeth, page: teeth::tooth_chamfer },
+    Topic { id: "face_width", title: "Face width", group: Group::SizeAndShape, page: size::face_width },
+    Topic { id: "helix", title: "Helix angle and hand", group: Group::SizeAndShape, page: size::helix },
+    Topic { id: "groove_width", title: "Groove width", group: Group::SizeAndShape, page: size::groove_width },
+    Topic { id: "ring_rim", title: "Ring rim", group: Group::SizeAndShape, page: size::ring_rim },
+    Topic { id: "rack_size", title: "Rack height and length", group: Group::SizeAndShape, page: size::rack_size },
+    Topic { id: "position", title: "Position and axis", group: Group::SizeAndShape, page: size::position },
 ];
 
 pub fn find(id: &str) -> Option<&'static Topic> {
@@ -64,7 +71,9 @@ mod tests {
     use gear_math::limits::{ADDENDUM_MAX, BACKLASH_MAX, CHAMFER_PER_MODULE, DEDENDUM_MAX, DEDENDUM_OVER_ADDENDUM};
     use gear_math::limits::{MODULE_MAX, MODULE_MIN, PRESSURE_ANGLE_MAX, PRESSURE_ANGLE_MIN, SHIFT_MAX, SHIFT_MIN};
     use gear_math::limits::{SMALL_MODULE, TEETH_MAX, TEETH_MIN};
-    use gear_math::spec::{GearSpec, ShiftMode};
+    use gear_math::limits::{FACE_WIDTH_MAX, GROOVE_WIDTH_MIN, HELIX_ANGLE_MAX, ROW_WIDTH_MIN, THIN_FACE};
+    use gear_math::limits::{RACK_OVER_TEETH, RACK_TEETH_MAX, RACK_TEETH_MIN};
+    use gear_math::spec::{GearSpec, GearType, ShiftMode, MAX_TIP_DIAMETER, MAX_TWIST_TURNS};
     use gear_math::warnings::warnings;
     use serde_json::{json, Value};
 
@@ -153,6 +162,8 @@ mod tests {
             ("backlash", "backlash"),
             ("root_fillet", "root_fillet"),
             ("tooth_chamfer", "tooth_chamfer"),
+            ("face_width", "face_width"),
+            ("groove_width", "groove_width"),
         ] {
             assert_eq!(find(id).unwrap().title, create[field]["title"], "{id}");
         }
@@ -174,6 +185,15 @@ mod tests {
             ("backlash", format!("{:.3} mm", stated_least_ring_backlash(2.0))),
             ("backlash", format!("0 to {} mm", num(BACKLASH_MAX))),
             ("tooth_chamfer", format!("{} module", num(CHAMFER_PER_MODULE))),
+            ("face_width", format!("{} mm", num(FACE_WIDTH_MAX))),
+            ("face_width", format!("{} times", num(MAX_TWIST_TURNS))),
+            ("face_width", format!("{} mm", num(THIN_FACE))),
+            ("helix", format!("0 to {}°", num(HELIX_ANGLE_MAX))),
+            ("groove_width", format!("{} mm", num(GROOVE_WIDTH_MIN))),
+            ("groove_width", format!("{} mm", num(ROW_WIDTH_MIN))),
+            ("ring_rim", format!("{} mm", num(MAX_TIP_DIAMETER))),
+            ("rack_size", format!("{} to {} teeth", RACK_TEETH_MIN, RACK_TEETH_MAX)),
+            ("rack_size", format!("{} mm more", num(RACK_OVER_TEETH))),
         ];
         for (id, words) in quoted {
             let text = (find(id).unwrap().page)().explanation.join(" ");
@@ -181,7 +201,24 @@ mod tests {
         }
     }
 
-    use super::teeth::{drawn_gears, least_undercut_free_teeth};
+    use super::teeth::least_undercut_free_teeth;
+
+    /// Every gear a page draws, by topic.
+    fn drawn_gears() -> Vec<(&'static str, GearSpec)> {
+        let mut all = teeth::drawn_gears();
+        all.extend(size::drawn_gears());
+        all
+    }
+
+    /// The Ring rim page says a rim is at least one module: `validate_ring`'s rule, which has no
+    /// constant of its own.
+    #[test]
+    fn ring_rim_rule_is_one_module() {
+        let ring = |ring_rim| GearSpec { gear_type: GearType::Ring, teeth: 60, module: 2.0, ring_rim, ..GearSpec::default() };
+        assert_eq!(ring(2.0).validate(), Ok(()));
+        assert_eq!(ring(1.99).validate().unwrap_err().field, "ring_rim");
+        assert!(page_of("ring_rim").explanation.join(" ").contains("at least one module"));
+    }
 
     #[test]
     fn least_undercut_free_teeth_follows_the_auto_rule() {
@@ -220,6 +257,26 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn size_pages_compare_what_they_say() {
+        // Face width: outlines 5, 10 and 20 mm high, drawn twice their size
+        let mut heights: Vec<f64> = lines(&page_of("face_width"))
+            .into_iter()
+            .filter(|p| p.len() == 5 && p.first() == p.last())
+            .map(|p| p.iter().map(|q| q[1]).fold(f64::NEG_INFINITY, f64::max) - p.iter().map(|q| q[1]).fold(f64::INFINITY, f64::min))
+            .collect();
+        heights.sort_by(f64::total_cmp);
+        assert_eq!(heights, [10.0, 20.0, 40.0]);
+        // Ring rim: rims of 2 and 8 mm round m2 z40 rings, drawn their size
+        let ring = |ring_rim| GearSpec { gear_type: GearType::Ring, teeth: 40, ring_rim, ..dialog_default() };
+        for rim in [2.0, 8.0] {
+            let r = gear_math::dims::ring_outer_radius(&ring(rim));
+            assert!(page_of("ring_rim").picture.iter().any(|i| matches!(i, Item::Circle { radius, .. } if (radius - r).abs() < 1e-9)), "{rim}");
+        }
+        // Rack: one rack of 8 teeth (4 points each, 5 more to close it)
+        assert_eq!(lines(&page_of("rack_size")).into_iter().filter(|p| p.len() == 4 * 8 + 5).count(), 1);
     }
 
     #[test]

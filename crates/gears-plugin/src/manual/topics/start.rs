@@ -64,6 +64,6 @@ pub fn start_here() -> Page {
             "Every field in Create, Mate and Edit names its page after \"Manual:\".".into(),
             "Cancel closes the manual and leaves your design as it was.".into(),
         ],
-        see_also: vec!["module", "teeth", "pressure_angle", "profile_shift", "backlash"],
+        see_also: vec!["module", "teeth", "pressure_angle", "profile_shift", "backlash", "face_width"],
     }
 }
