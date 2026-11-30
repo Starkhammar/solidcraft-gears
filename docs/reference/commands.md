@@ -1563,11 +1563,11 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
     again after.
   - The manual records its page in the plugin's document, `manual_page: {"sketches": [{id,
     name}]}`. It removes exactly the recorded sketches that `document.inspect` still shows under
-    the same id and name, in one `timeline.delete` by id. Without a record (a page drawn before
-    the record was kept), it removes the root's sketches named `Manual Picture`, `Manual Text` and
-    `Manual Text <n>`, but only when the root holds both `Manual Picture` and `Manual Text`. Create,
-    Mate and Edit run the same removal after their `component.list` (reconcile), at no host call
-    when there is no record and no page. With a page it costs them 2 host calls
+    the same id and name, in one `timeline.delete` by id. Without a record nothing is removed,
+    whatever it is called (a user's two sketches named `Manual Picture` and `Manual Text` stay
+    through Create, Mate, Edit and Close); Close then replies with a message naming the sketches
+    to delete by hand. Create, Mate and Edit run the same removal after their reconcile, at no
+    host call when there is no record. With a page it costs them 2 host calls
     (`document.inspect`, `timeline.delete`; Edit 3, as it then saves; plus one
     `timeline.dependents` a page sketch when a feature follows the page) and under 1e7 fuel: the
     heaviest pinned rebuild, `edit-pinion-395-in-400-wider`, passes at 1.1225e10 fuel and runs out
