@@ -14,7 +14,7 @@ Version 0.3.0. Tested on SolidCraft 0.52.0 (app and `solidcraft-cli`); the verif
 2. In SolidCraft open **Preferences > Plugins** and choose **Install plugin...**, then pick `gears.zip`.
 3. Read the confirmation screen and click **Install**. No restart is needed.
 
-The **Gears** button then appears in the **Model** ribbon tab, in the Plugins group. Its menu holds the four entries, in this order, labelled with their entry names: `create`, `mate`, `edit` and `list` (a plugin entry cannot carry a display title, so SolidCraft shows the name from the manifest). This README calls them Create Gear, Mate Gear, Edit Gear and List. All four are also in the Plugins menu.
+The **Gears** button then appears in the **Model** ribbon tab, in the Plugins group. Its menu holds the five entries, in this order, labelled with their entry names: `create`, `mate`, `edit`, `list` and `manual` (a plugin entry cannot carry a display title, so SolidCraft shows the name from the manifest). This README calls them Create Gear, Mate Gear, Edit Gear, List and the Manual. All five are also in the Plugins menu.
 
 ## Calling Gears from a script
 
@@ -250,6 +250,19 @@ Lists the gears in the design with their ids and settings, and the links between
 
 A gear saved with a value a later version no longer accepts still loads and lists. The limits apply when you apply an edit.
 
+## The manual
+
+Gears › `manual` opens a dialog with one field, the Topic. While the dialog is open (with Preview on) the chosen topic's page is drawn in the 3D view, square on and filling it: a title, a picture drawn from the plugin's own geometry (the gears it shows are ones Create Gear and Mate Gear would make, with the plugin's own rules), a short explanation and the related topics. Switching the topic redraws the page. The topics, grouped as in the list:
+
+- **Start:** Start here.
+- **Gear types:** Spur gear, Helical gear, Herringbone gear, Double helical gear, Ring gear, Rack.
+- **Teeth:** Module, Teeth, Pressure angle, Addendum and dedendum, Profile shift, Backlash, Root fillet, Tooth chamfer.
+- **Size and shape:** Face width, Helix angle and hand, Groove width, Ring rim, Rack height and length, Position and axis.
+- **Centre:** Bore; Keyway; Hub, set screw and nut trap; Body: solid, spokes, holes.
+- **Working together:** Meshing side by side, Same shaft, Crossed helical gears, Pinion in a ring gear, Pinion on a rack, Editing linked gears.
+
+Cancel closes the dialog and leaves the design as it was: the page is only a preview. Run adds nothing either and says so (`The manual is shown while its dialog is open and adds nothing to your design.`). The camera stays where the manual put it (nothing of a plugin runs on Cancel), so press Home, or a saved view, to go back. Every limit a page quotes is the one the plugin applies (`gear_math::limits`, tied by tests). From a script, `plugin.run` with entry `manual`, `preview: true` and `{"topic": "<id>"}` draws a page (the ids are the manifest's, such as `pressure_angle`).
+
 ## Parameters
 
 The Create Gear fields. Lengths are in mm, angles in degrees. "Applies when" says which field must be set for the field to count.
@@ -348,7 +361,7 @@ A design saved by Gears 0.2.0 opens in Gears 0.1.0, but do not edit it with 0.1.
 
 ## Checks
 
-`just test` runs the native tests, the plugin's test cases (`gears/tests/*.json`) on SolidCraft, `just stage1-check` (a design saved by 0.1.0 gets its placement id at its first rebuild), `just ring-hand-check` and `just fuel-check`. Every parallel pair is checked before it is built (the 2D section through one tooth pitch); in addition a sample of pairs is checked on real solids by `just mesh-check`. Each script in `gears/tests/mesh/` creates a gear, mates a partner (or edits a linked pair), turns the picked gear through one tooth pitch in 18 steps, and runs SolidCraft's `motion.interference` on the solid bodies. It must report no overlap at any step (see below for the touching ring pairs). The sample:
+`just test` runs the native tests, the plugin's test cases (`gears/tests/*.json`) on SolidCraft, `just stage1-check` (a design saved by 0.1.0 gets its placement id at its first rebuild), `just ring-hand-check`, `just fuel-check` and `just manual-check` (every manual page drawn as a preview through the real plugin, each under 200 host calls and 3 s; a plugin case cannot run a preview, so the cases only cover the manual's kept run). Every parallel pair is checked before it is built (the 2D section through one tooth pitch); in addition a sample of pairs is checked on real solids by `just mesh-check`. Each script in `gears/tests/mesh/` creates a gear, mates a partner (or edits a linked pair), turns the picked gear through one tooth pitch in 18 steps, and runs SolidCraft's `motion.interference` on the solid bodies. It must report no overlap at any step (see below for the touching ring pairs). The sample:
 
 - parallel axes: spur; spur with profile shift (a 10-tooth pinion with Auto shift and a 25-tooth partner, so the working centre distance is not the standard one); helical right hand (turned first, partner of its own width); helical left hand (turned first); herringbone and double helical as previews (two bodies each) and as kept runs (one body each, turned first);
 - ring gears: a ring around a spur pinion (also at module 5, on axis X and turned first, with a shifted pinion), a pinion in a picked ring, helical and herringbone rings, a helical ring of its own width;
@@ -363,7 +376,7 @@ The 11 controls in `gears/tests/mesh/control/` must collide: the 45° crossed pa
 
 No plugin case can tell a ring's hand: a left-hand ring is the mirror image of a right-hand one, and every value a case can assert (volume, area, centre of mass, faces, bounding box) is the same for both. The hand is pinned by `just ring-hand-check` (part of `just test`: a thin box probes the ring's top face, where a right-hand ring's material lies on the other side from a left-hand ring's) and by the ring mesh scripts with their wrong-hand control.
 
-The native tests take time in a debug build: on the development machine (8 cores) `cargo test -p gear-math` took 1 min 51 s, and 2 min 20 s while the machine was busy with other work (about 770 seconds of processor time; the comparisons of the 2D checks with their brute-force references are most of it, and the longest single test sets the wall time), and `cargo test -p gears-plugin` 9 to 20 s. In a release build (`cargo test --release -p gear-math`) the same tests take about 15 s, so `just test` runs gear-math's tests in release (and gears-plugin's in debug). `just fuel-check`, the last step of `just test`, runs the heaviest pinned cases with two thirds of the manifest's fuel and takes about three minutes more.
+The native tests take time in a debug build: on the development machine (8 cores) `cargo test -p gear-math` took 1 min 51 s, and 2 min 20 s while the machine was busy with other work (about 770 seconds of processor time; the comparisons of the 2D checks with their brute-force references are most of it, and the longest single test sets the wall time), and `cargo test -p gears-plugin` 9 to 20 s. In a release build (`cargo test --release -p gear-math`) the same tests take about 15 s, so `just test` runs gear-math's tests in release (and gears-plugin's in debug). `just fuel-check` runs the heaviest pinned cases with two thirds of the manifest's fuel and takes about three minutes more; `just manual-check`, the last step, about a minute.
 
 Run `just mesh-check` on its own, not alongside `just test` or another SolidCraft run: each study has a time budget (`budget_s`), and a study that runs out of it before its last sample is reported UNFINISHED and fails the check (it is neither a pass nor a collision).
 
@@ -374,9 +387,12 @@ You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `j
 ```
 just build         # compile and make gears/gears.wasm
 just check         # solidcraft-cli plugin check gears
-just test          # cargo test --workspace, the plugin test cases, the 0.1.0-design check, the ring hand check and the fuel check
+just test          # gear-math's tests (release) and gears-plugin's, the plugin test cases, the 0.1.0-design check, the ring hand check, the fuel check and the manual check
 just fuel-check    # the heaviest pinned cases with two thirds of the manifest's fuel (the margin a run keeps)
 just mesh-check    # turn a sample of mated pairs through a pitch on real solids (run it alone: about 40 minutes, timed studies)
 just test-designs  # remake the .sc designs the test cases start from
+just manual-check  # draw every manual page through the plugin: under 200 host calls and 3 s each
+just manual-pages  # draw the manual's pages headless to target/manual/<topic>.png (all, or the topics named)
+just icons         # draw every icon in gears/icons/ with tools/icons/icons.py (isometric, the app's palette)
 just zip           # build, then make gears.zip for Install plugin...
 ```
