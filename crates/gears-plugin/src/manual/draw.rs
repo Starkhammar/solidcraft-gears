@@ -2,10 +2,12 @@
 //! lines with arrowheads, labels and leaders. Points in page mm; turns in radians,
 //! counter-clockwise.
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
+use gear_math::dims::{cyl_dims, ring_outer_radius};
 use gear_math::mesh_check::gear_outline;
-use gear_math::spec::GearSpec;
+use gear_math::rack::rack_points;
+use gear_math::spec::{GearSpec, GearType};
 use serde_json::json;
 
 use super::page::{Align, Item, LABEL_HEIGHT, P};
@@ -88,6 +90,95 @@ pub fn teeth_row(spec: &GearSpec, centre: P, scale: f64, turn: f64, from: i32, t
     Item::Line { points, construction: false }
 }
 
+/// Points along a helical tooth trace (a straight one needs only its two ends).
+const TRACE_SAMPLES: usize = 24;
+
+/// The gear seen from the side, square to its axis, the axis upright (+y) and the lower face at
+/// `base.y`, centred on `base.x`, `scale` times its size. The outline is a rectangle tip diameter ×
+/// face width; a double helical gear's is one per row, with the groove (a root-diameter cylinder)
+/// between them, so that the groove's edges are drawn. On it, the tooth traces of the teeth that
+/// face the viewer, at the pitch radius: a tooth at angle a (from the viewer, counter-clockwise seen
+/// from above) is seen at x = pitch_r · sin(a) while cos(a) > 0, and its angle turns by row twist ·
+/// h / row width along the height h, so that a right hand rises to the right; a herringbone's upper
+/// half and a double helical gear's upper row turn back the other way, and the groove has none.
+/// Tooth 0 faces the viewer where the lower row ends: at a helical gear's upper face, a
+/// herringbone's mid-plane, a double helical gear's groove. The traces are open polylines, the
+/// outline closed.
+pub fn side_view(spec: &GearSpec, base: P, scale: f64) -> Vec<Item> {
+    let d = cyl_dims(spec);
+    let (tip, pitch) = (d.tip_r * scale, d.pitch_r * scale);
+    let (width, row) = (spec.face_width, d.row_width);
+    let rect = |y0: f64, y1: f64| Item::Line {
+        points: vec![[base[0] - tip, y0], [base[0] + tip, y0], [base[0] + tip, y1], [base[0] - tip, y1], [base[0] - tip, y0]],
+        construction: false,
+    };
+    let y = |h: f64| base[1] + h * scale;
+    let mut items = Vec::new();
+    // each row: its heights and the tooth's angle at each end, tooth 0 at 0 where the lower row ends
+    let mut rows = vec![(0.0, row, -d.row_twist_rad, 0.0)];
+    match spec.gear_type {
+        GearType::DoubleHelical => {
+            items.push(rect(y(0.0), y(row)));
+            items.push(rect(y(width - row), y(width)));
+            let root = d.root_r * scale;
+            for x in [base[0] - root, base[0] + root] {
+                items.push(Item::Line { points: vec![[x, y(row)], [x, y(width - row)]], construction: false });
+            }
+            rows.push((width - row, width, 0.0, -d.row_twist_rad));
+        }
+        GearType::Herringbone => {
+            items.push(rect(y(0.0), y(width)));
+            rows.push((row, width, 0.0, -d.row_twist_rad));
+        }
+        _ => items.push(rect(y(0.0), y(width))),
+    }
+    let tooth = TAU / spec.teeth as f64;
+    let x = |a: f64| base[0] + pitch * a.sin();
+    for &(h0, h1, a0, a1) in &rows {
+        for k in 0..spec.teeth {
+            let (b0, b1) = (a0 + k as f64 * tooth, a1 + k as f64 * tooth);
+            if b0 == b1 {
+                // a straight tooth: seen whole or not at all
+                if b0.cos() > 1e-9 {
+                    items.push(Item::Line { points: vec![[x(b0), y(h0)], [x(b0), y(h1)]], construction: false });
+                }
+                continue;
+            }
+            // the angle runs linearly from b0 at h0 to b1 at h1; the tooth faces the viewer while
+            // |a - n·2π| < π/2 for some whole n
+            let (lo, hi) = (b0.min(b1), b0.max(b1));
+            let height = |a: f64| h0 + (h1 - h0) * (a - b0) / (b1 - b0);
+            for n in ((lo - FRAC_PI_2) / TAU).ceil() as i64..=((hi + FRAC_PI_2) / TAU).floor() as i64 {
+                let centre = n as f64 * TAU;
+                let (from, to) = (lo.max(centre - FRAC_PI_2), hi.min(centre + FRAC_PI_2));
+                if to - from <= 1e-9 {
+                    continue;
+                }
+                let (ha, hb) = (height(from).min(height(to)), height(from).max(height(to)));
+                let points = (0..=TRACE_SAMPLES)
+                    .map(|i| {
+                        let h = ha + (hb - ha) * i as f64 / TRACE_SAMPLES as f64;
+                        [x(b0 + (b1 - b0) * (h - h0) / (h1 - h0)), y(h)]
+                    })
+                    .collect();
+                items.push(Item::Line { points, construction: false });
+            }
+        }
+    }
+    items
+}
+
+/// A ring gear seen along its axis: its hole (`gear` of the ring) and its rim circle.
+pub fn ring(spec: &GearSpec, centre: P, scale: f64, turn: f64) -> Vec<Item> {
+    vec![gear(spec, centre, scale, turn), circle(centre, ring_outer_radius(spec) * scale, false)]
+}
+
+/// A rack in its own frame (teeth up, reference line y = 0, from x = 0), scaled and moved by `origin`.
+pub fn rack(spec: &GearSpec, origin: P, scale: f64) -> Item {
+    let points = rack_points(spec);
+    Item::Line { points: transform(&points, scale, 0.0, origin), construction: false }
+}
+
 pub fn circle(centre: P, radius: f64, construction: bool) -> Item {
     Item::Circle { centre, radius, construction }
 }
@@ -116,7 +207,7 @@ fn label_beside(text: &str, spot: P, out: P) -> Item {
 }
 
 /// An arrowhead at `tip` pointing along the unit vector `dir`.
-fn arrowhead(tip: P, dir: P) -> Item {
+pub fn arrowhead(tip: P, dir: P) -> Item {
     let back = scaled(dir, -ARROW_LENGTH);
     let a = ARROW_ANGLE_DEG.to_radians();
     Item::Line { points: vec![add(tip, turned(back, a)), tip, add(tip, turned(back, -a))], construction: false }
@@ -212,7 +303,7 @@ pub fn leader(spot: P, at: P, text: &str, align: Align) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gear_math::spec::ShiftMode;
+    use gear_math::spec::{Hand, ShiftMode};
 
     fn spur(teeth: u32, module: f64) -> GearSpec {
         GearSpec { teeth, module, ..GearSpec::default() }
@@ -293,6 +384,93 @@ mod tests {
         let Some(Item::Text { text, at, align, .. }) = items.iter().find(|i| matches!(i, Item::Text { .. })) else { panic!() };
         assert_eq!((text.as_str(), *align), ("0.1 mm", Align::Centre));
         assert!((at[0] - 0.5).abs() < 1e-12 && at[1] < -20.0, "{at:?}");
+    }
+
+    fn of_type(gear_type: GearType) -> GearSpec {
+        GearSpec { gear_type, ..GearSpec::default() }
+    }
+
+    /// The open polylines of a side view: its tooth traces (the outline is closed).
+    fn traces(items: &[Item]) -> Vec<Vec<P>> {
+        items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Line { points, .. } if points.first() != points.last() && points.len() > 1 => Some(points.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn lowest_and_highest(points: &[P]) -> (P, P) {
+        let low = *points.iter().min_by(|a, b| a[1].total_cmp(&b[1])).unwrap();
+        let high = *points.iter().max_by(|a, b| a[1].total_cmp(&b[1])).unwrap();
+        (low, high)
+    }
+
+    #[test]
+    fn side_view_of_a_spur_gear_has_straight_traces() {
+        let items = side_view(&spur(20, 2.0), [5.0, -3.0], 2.0);
+        let traces = traces(&items);
+        assert!(traces.len() >= 5, "{}", traces.len());
+        for t in &traces {
+            assert!(t.iter().all(|p| (p[0] - t[0][0]).abs() < 1e-9), "{t:?}");
+            // on the pitch cylinder, from the lower face to the upper
+            assert!((t[0][0] - 5.0).abs() <= 2.0 * 20.0 + 1e-9);
+            let (low, high) = lowest_and_highest(t);
+            assert!((low[1] + 3.0).abs() < 1e-9 && (high[1] - 17.0).abs() < 1e-9, "{t:?}");
+        }
+        // the outline: tip diameter wide, face width high
+        assert!(items.contains(&Item::Line {
+            points: vec![[-39.0, -3.0], [49.0, -3.0], [49.0, 17.0], [-39.0, 17.0], [-39.0, -3.0]],
+            construction: false
+        }));
+    }
+
+    #[test]
+    fn side_view_of_a_right_hand_gear_rises_to_the_right() {
+        for (hand, rises) in [(Hand::Right, true), (Hand::Left, false)] {
+            let spec = GearSpec { hand, ..of_type(GearType::Helical) };
+            let traces = traces(&side_view(&spec, [0.0, 0.0], 1.0));
+            assert!(traces.len() >= 5);
+            for t in &traces {
+                let (low, high) = lowest_and_highest(t);
+                assert_eq!(high[0] > low[0], rises, "{t:?}");
+                // a trace is seen only where its tooth faces the viewer
+                assert!(t.iter().all(|p| p[0].abs() <= cyl_dims(&spec).pitch_r + 1e-9));
+            }
+        }
+    }
+
+    #[test]
+    fn side_view_of_a_double_helical_gear_leaves_the_groove_empty() {
+        let spec = GearSpec { face_width: 24.0, groove_width: 3.0, ..of_type(GearType::DoubleHelical) };
+        let items = side_view(&spec, [0.0, 0.0], 1.0);
+        let traces = traces(&items);
+        assert!(traces.iter().flatten().all(|p| !(p[1] > 10.5 + 1e-9 && p[1] < 13.5 - 1e-9)));
+        // traces in both rows, the upper row turning back
+        assert!(traces.iter().flatten().any(|p| p[1] < 10.5) && traces.iter().flatten().any(|p| p[1] > 13.5));
+        // the groove's edges are drawn
+        let ys: Vec<f64> =
+            items.iter().filter_map(|i| if let Item::Line { points, .. } = i { Some(points) } else { None }).flatten().map(|p| p[1]).collect();
+        assert!(ys.iter().any(|y| (y - 10.5).abs() < 1e-9) && ys.iter().any(|y| (y - 13.5).abs() < 1e-9));
+    }
+
+    #[test]
+    fn ring_is_a_hole_and_a_rim() {
+        let spec = GearSpec { gear_type: GearType::Ring, teeth: 40, ring_rim: 5.0, ..GearSpec::default() };
+        let items = ring(&spec, [1.0, 2.0], 1.0, 0.0);
+        assert!(items.iter().any(|i| matches!(i, Item::Line { points, .. } if points.len() > 50 && points.first() == points.last())));
+        assert!(items.contains(&circle([1.0, 2.0], ring_outer_radius(&spec), false)));
+    }
+
+    #[test]
+    fn rack_is_its_points() {
+        let spec = GearSpec { gear_type: GearType::Rack, teeth: 10, rack_height: 12.0, ..GearSpec::default() };
+        let Item::Line { points, construction: false } = rack(&spec, [3.0, 4.0], 1.5) else { panic!() };
+        assert_eq!(points.len(), 45);
+        let first = rack_points(&spec)[0];
+        assert_eq!(points[0], [3.0 + 1.5 * first[0], 4.0 + 1.5 * first[1]]);
+        assert_eq!(points.first(), points.last());
     }
 
     #[test]
