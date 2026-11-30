@@ -1,0 +1,14 @@
+{
+  "description": "owner-train-crowded.sc: the owner's train and 100 empty components that are not gears (a compact component.list of about 20,900 bytes). g3 (z38, standing at x 98) rebuilt with its own teeth and no position: the dialog hook finds g3's own placement in the list and gives where it stands for the keys left out, so the rebuild warns nothing (under the first fix the hook read no list over 16,000 bytes, SolidCraft filled in 0, 0, 0, Z and the rebuild warned placement_ignored). g3 stays at x 98.",
+  "entry": "create",
+  "params": {"gear_id": "g3", "teeth": 38},
+  "design": "owner-train-crowded.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g3", "warnings": []}},
+    "model": {"body_count": 3, "bodies": [
+      {"name": "g1 Gear"},
+      {"name": "g2 Gear"},
+      {"name": "g3 Gear", "center_of_mass": [98, 0, 5]}]},
+    "tolerance": 0.01
+  }
+}

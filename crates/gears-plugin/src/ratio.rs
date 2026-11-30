@@ -206,9 +206,8 @@ impl<'a> Net<'a> {
         if !members.iter().any(|&g| self.adj[g].iter().any(|(_, k, _)| *k != Kind::Shaft)) {
             return None;
         }
-        // a root is no link's b, an end no link's a
+        // a root is no link's b
         let is_b = |g: usize| self.adj[g].iter().any(|(_, _, is_a)| !is_a);
-        let is_a = |g: usize| self.adj[g].iter().any(|(_, _, is_a)| *is_a);
         let root = members.iter().copied().find(|&g| !is_b(g)).or(members.first().copied())?;
         let root_linear = self.wheels[root].rack;
         let mut motion: Vec<Option<Motion>> = vec![None; self.ids.len()];
@@ -226,10 +225,40 @@ impl<'a> Net<'a> {
                 }
             }
         }
+        // Ends are decided per shaft group (gears joined by shaft links, turning together): a
+        // group is an end when none of its gears drives a mesh (is a mesh link's a) and one is
+        // driven by a mesh; the end is named by that gear (the first in counting order when
+        // several are). A gear stacked on a shaft with nothing mated on it is never an end itself.
+        let mut group = vec![usize::MAX; self.ids.len()];
+        for &g in members {
+            if group[g] != usize::MAX {
+                continue;
+            }
+            let mut stack = vec![g];
+            group[g] = g;
+            while let Some(h) = stack.pop() {
+                for &(other, kind, _) in &self.adj[h] {
+                    if kind == Kind::Shaft && group[other] == usize::MAX {
+                        group[other] = g;
+                        stack.push(other);
+                    }
+                }
+            }
+        }
+        let drives = |g: usize| self.adj[g].iter().any(|(_, k, is_a)| *is_a && *k != Kind::Shaft);
+        let driven = |g: usize| self.adj[g].iter().any(|(_, k, is_a)| !is_a && *k != Kind::Shaft);
+        // per group (by its first gear): whether a gear of it drives, and its first driven gear
+        let mut group_drives = vec![false; self.ids.len()];
+        let mut first_driven = vec![usize::MAX; self.ids.len()];
+        for &g in members {
+            group_drives[group[g]] |= drives(g);
+            if driven(g) && first_driven[group[g]] == usize::MAX {
+                first_driven[group[g]] = g;
+            }
+        }
         let ends = members
             .iter()
-            // a gear on a shaft with nothing mated on it is a passenger, not an end
-            .filter(|&&g| g != root && !is_a(g) && self.adj[g].iter().any(|(_, k, _)| *k != Kind::Shaft))
+            .filter(|&&g| group[g] != group[root] && first_driven[group[g]] == g && !group_drives[group[g]])
             .filter_map(|&e| motion[e].map(|m| (self.ids[e].to_string(), m)))
             .collect();
         Some(Train { root: self.ids[root].to_string(), root_linear, ends })
@@ -508,6 +537,16 @@ mod tests {
         // g2 on g1's shaft with nothing mated on it; g1 drives g3
         let g = gears(&[("g1", wheel(20)), ("g2", wheel(30)), ("g3", wheel(40))]);
         let t = train_of(&g, &[link("g1", "g2", "shaft"), link("g1", "g3", "gear")], "g2").unwrap();
+        assert_eq!(t.ends.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), ["g3"]);
+        // the last meshed gear carrying a stacked gear: its shaft group is the end, named by the
+        // member that meshes (g2), at 40 / 20
+        let g = gears(&[("g1", wheel(20)), ("g2", wheel(40)), ("g3", wheel(15))]);
+        let t = train_of(&g, &[link("g1", "g2", "gear"), link("g2", "g3", "shaft")], "g3").unwrap();
+        assert_eq!(t.ends.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), ["g2"]);
+        assert_eq!(train_lines(&t)[0], "Whole train g1 → g2: 2 : 1, g2 turns the opposite way to g1");
+        // a stacked gear under the last of three: still one end
+        let g = gears(&[("g1", wheel(20)), ("g2", wheel(40)), ("g3", wheel(30)), ("g4", wheel(15))]);
+        let t = train_of(&g, &[link("g1", "g2", "gear"), link("g2", "g3", "gear"), link("g3", "g4", "shaft")], "g1").unwrap();
         assert_eq!(t.ends.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), ["g3"]);
     }
 

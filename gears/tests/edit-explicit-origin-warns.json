@@ -1,14 +1,14 @@
 {
-  "description": "owner-train.sc: g3 (z38, standing at x 98) rebuilt with its own teeth and an explicit pos_x 0. The dialog hook gives the position left out (pos_y, pos_z, axis) as where g3 stands, so only pos_x asks for something: it differs from x 98, the reply warns placement_ignored and g3 stays at x 98 (edit-follow-last, which sends no position, warns nothing).",
+  "description": "shaft-below-train.sc: g3 (spur m1.5 z40, standing at (43.5, 0, -10)) rebuilt with its own settings and an explicit pos_x 0. The dialog hook gives the keys left out (pos_y, pos_z, axis) as where g3 stands, so pos_z arrives as -10 and only pos_x asks for something: it differs from x 43.5, the reply warns placement_ignored and g3 stays where it is (edit-follow-last, which sends no position, warns nothing). An explicit 0, 0, 0 with axis Z cannot be told from what SolidCraft fills in when the hook gives nothing, so it never warns (the unit test rebuild_warns_only_when_the_params_move_the_gear).",
   "entry": "create",
-  "params": {"gear_id": "g3", "teeth": 38, "pos_x": 0},
-  "design": "owner-train.sc",
+  "params": {"gear_id": "g3", "module": 1.5, "teeth": 40, "bore_type": "none", "root_fillet": false, "pos_x": 0},
+  "design": "shaft-below-train.sc",
   "expect": {
     "reply": {"result": {"gear": "g3", "warnings": [{"code": "placement_ignored"}]}},
     "model": {"body_count": 3, "bodies": [
       {"name": "g1 Gear"},
       {"name": "g2 Gear"},
-      {"name": "g3 Gear", "center_of_mass": [98, 0, 5]}]},
+      {"name": "g3 Gear", "center_of_mass": [43.5, 0, -5]}]},
     "tolerance": 0.01
   }
 }

@@ -1,0 +1,13 @@
+{
+  "description": "pair-stacked.sc: g1 z20 drives g2 z40 (spur-pair.sc), and g3 z15 is stacked on g2's shaft with nothing mated on it. The train's ends are decided per shaft group: g2 and g3 turn together and drive no mesh, so their group is the end, named by g2, the gear that meshes: 2 turns of g1 per turn of g2, the opposite way. g3 alone is not an end, and the end is not lost.",
+  "entry": "list",
+  "params": {},
+  "design": "pair-stacked.sc",
+  "expect": {
+    "reply": {"result": {
+      "links": [{"a": "g1", "b": "g2", "kind": "gear"}, {"a": "g2", "b": "g3", "kind": "shaft"}],
+      "trains": [{"root": "g1", "ends": [{"gear": "g2", "ratio": 2, "direction": "opposite", "text": "g1 → g2: 2 : 1, g2 turns the opposite way to g1"}]}]
+    }},
+    "tolerance": 1e-9
+  }
+}

@@ -219,9 +219,19 @@ const PLACEMENT_IGNORED: &str =
 
 /// Whether the create params `raw` ask for a placement other than `shown` (where the gear stands,
 /// [`shown_placement`]): a key left out asks for nothing; a position within 1e-6 mm of it is the
-/// same. (A script's run of `create` gets every key it leaves out filled in by SolidCraft: with
-/// where the gear stands, by the dialog hook, `crate::dialog`; commands.md, "The dialog hook".)
+/// same. A script's run of `create` gets every key it leaves out filled in by SolidCraft: with
+/// where the gear stands, by the dialog hook (`crate::dialog`), or, in a design too large for the
+/// hook, with the schema defaults; so all four at their defaults (0, 0, 0, axis Z) at once are
+/// taken as not asked (commands.md, "The dialog hook").
 fn moves_the_gear(raw: &Value, asked: &Placement, shown: &Placement) -> bool {
+    let at_default = |key: &str| match raw.get(key) {
+        Some(v) if key == "axis" => v == "Z",
+        Some(v) => v.as_f64() == Some(0.0),
+        None => false,
+    };
+    if ["pos_x", "pos_y", "pos_z", "axis"].iter().all(|k| at_default(k)) {
+        return false;
+    }
     let given = |key: &str| raw.get(key).is_some();
     (0..3).any(|i| given(["pos_x", "pos_y", "pos_z"][i]) && (asked.origin[i] - shown.origin[i]).abs() > 1e-6)
         || (given("axis") && asked.axis != shown.axis)
@@ -1041,6 +1051,10 @@ pub(crate) mod tests {
             params["gear_id"] = json!("g1");
             assert_eq!(codes(&mut host, params), [json!("placement_ignored")], "{moved}");
         }
+        // all four at the schema defaults: what SolidCraft fills in when the hook gave no position
+        // (a design too large for it): taken as not asked
+        assert!(codes(&mut host, json!({"gear_id": "g1", "pos_x": 0, "pos_y": 0, "pos_z": 0, "axis": "Z"})).is_empty());
+        assert!(codes(&mut host, json!({"gear_id": "g1", "pos_x": 0.0, "pos_y": 0, "pos_z": 0, "axis": "Z"})).is_empty());
         let mut params = json!({"gear_id": "g1", "pos_x": 99});
         let reply = execute(&mut host, "create", &params).unwrap();
         assert!(reply["warnings"][0]["message"].as_str().unwrap().contains("cannot be moved by editing"));

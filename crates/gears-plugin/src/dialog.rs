@@ -27,9 +27,10 @@ use std::collections::BTreeMap;
 pub const STORAGE_MAX: usize = 40_000;
 
 /// The largest `component.list {compact: true}` reply the hook reads for Edit Gear's position, in
-/// bytes (about 290 a gear, about 100 fuel a byte with Edit's lines); above it the position is not
-/// given. About 55 gears.
-pub const COMPONENTS_MAX: usize = 16_000;
+/// bytes, components of every kind counted (an empty one is about 190 bytes, a gear's about 290:
+/// about 2,000 components). The hook looks for the gear's own placement in it, about 2.5 fuel a
+/// byte, and parses only that (commands.md, "The dialog hook"); above it the position is not given.
+pub const COMPONENTS_MAX: usize = 400_000;
 
 /// At most this many pair lines in Edit Gear's hint (a gear meshing with many partners), then
 /// `and N more`, so the train lines after them always fit.
@@ -230,15 +231,28 @@ impl<'a> Design<'a> {
     /// Where gear `id` stands now, as Edit's form shows it ([`shown_placement`]): the centre of
     /// its lower face moved by its placement's transform in `components` (a `component.list
     /// {compact: true}` reply), rounded the same way, and its saved axis. None when its placement
-    /// cannot be found.
+    /// cannot be found, or is found twice.
+    ///
+    /// Only the gear's own placement is read: its name is looked for in the text (a placement
+    /// object is `{"grounded", "id", "name", "parent", "transform"}`, so the `{` before its
+    /// `"name"` opens it), and only that object is parsed. Looking costs a few fuel a byte, so
+    /// the reply may hold many components of any kind ([`COMPONENTS_MAX`]).
     fn standing(&self, id: &str, components: &str) -> Option<([f64; 3], Axis)> {
         let gear = self.gears.get(id)?;
-        let list: Components = serde_json::from_str(components).ok()?;
-        let mut found = list.components.iter().flat_map(|c| c.occurrences.iter().map(move |o| (c, o))).filter(|(c, o)| match gear.occurrence_id {
-            Some(oid) => o.id == Some(oid) && o.name == gear.occurrence,
-            None => c.name == gear.component && o.name == gear.occurrence,
+        let quoted = serde_json::to_string(&*gear.occurrence).ok()?;
+        let mut found = components.match_indices(quoted.as_str()).filter_map(|(at, _)| {
+            let key = components[..at].trim_end().strip_suffix(':')?.trim_end();
+            if !key.ends_with("\"name\"") {
+                return None;
+            }
+            let start = components[..at].rfind('{')?;
+            let occurrence: Occurrence = serde_json::Deserializer::from_str(&components[start..]).into_iter().next()?.ok()?;
+            let same = occurrence.occurrences.is_none()
+                && occurrence.name == gear.occurrence
+                && gear.occurrence_id.is_none_or(|oid| occurrence.id == Some(oid));
+            same.then_some(occurrence)
         });
-        let (_, occurrence) = found.next()?;
+        let occurrence = found.next()?;
         if found.next().is_some() {
             return None;
         }
@@ -252,22 +266,8 @@ impl<'a> Design<'a> {
     }
 }
 
-/// What the hook reads of `component.list {compact: true}`: each placement's id, name and transform
-/// (left out when it is the identity).
-#[derive(Deserialize)]
-struct Components<'a> {
-    #[serde(default, borrow)]
-    components: Vec<Component<'a>>,
-}
-
-#[derive(Deserialize)]
-struct Component<'a> {
-    #[serde(default, borrow)]
-    name: Cow<'a, str>,
-    #[serde(default, borrow)]
-    occurrences: Vec<Occurrence<'a>>,
-}
-
+/// What the hook reads of a placement in `component.list {compact: true}`: its id, name and
+/// transform (left out when it is the identity).
 #[derive(Deserialize)]
 struct Occurrence<'a> {
     #[serde(default)]
@@ -276,6 +276,9 @@ struct Occurrence<'a> {
     name: Cow<'a, str>,
     #[serde(default)]
     transform: Option<[[f64; 4]; 4]>,
+    /// Set on a component, never on a placement: a component named like the placement is not it.
+    #[serde(default)]
+    occurrences: Option<serde::de::IgnoredAny>,
 }
 
 /// Whether the hook has anything to say without reading the design: Mate Gear always, Create
@@ -550,37 +553,14 @@ pub fn reply_bytes(store: &crate::store::Store) -> usize {
     .len()
 }
 
-/// About the bytes of a `component.list {compact: true}` reply for a design of `store`'s gears,
-/// each in its own placed component (as `just hook-check` places them), the root listing them.
+/// The most gears of a sample whose `storage.get` reply the hook reads (at most [`STORAGE_MAX`]).
 #[cfg(any(test, feature = "hook-echo"))]
-pub fn components_bytes(store: &crate::store::Store) -> usize {
-    let ids: Vec<u64> = (1..=store.gears.len() as u64).map(|i| 2 * i).collect();
-    let mut components = vec![json!({"bodies": 0, "children": ids, "construction": 0, "features": 0, "id": 0, "name": "design",
-                                     "occurrences": [], "parent": null, "sketches": 0})];
-    for (i, r) in store.gears.values().enumerate() {
-        let x = r.placement.origin[0];
-        let transform = json!([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, 0.0, 0.0, 1.0]]);
-        components.push(json!({"bodies": 1, "children": [], "construction": 0, "features": 2, "id": 2 * i + 1, "name": r.component,
-            "occurrences": [{"grounded": false, "id": 2 * i + 2, "name": r.occurrence, "parent": 0, "transform": transform}],
-            "parent": 0, "sketches": 2}));
-    }
-    json!({"active": 0, "active_path": [], "components": components}).to_string().len()
-}
-
-/// The most gears of a sample whose `storage.get` reply the hook reads (at most [`STORAGE_MAX`]),
-/// and with `edit`, whose placements it reads too (at most [`COMPONENTS_MAX`]).
-#[cfg(any(test, feature = "hook-echo"))]
-pub fn largest_sample(shape: Shape, small: bool, edit: bool) -> u32 {
-    let fits = |n: u32| {
-        let store = sample_store(n, shape, small);
-        reply_bytes(&store) <= STORAGE_MAX && (!edit || components_bytes(&store) <= COMPONENTS_MAX)
-    };
-    (1..1000).take_while(|&n| fits(n)).last().unwrap_or(0)
+pub fn largest_sample(shape: Shape, small: bool) -> u32 {
+    (1..1000).take_while(|&n| reply_bytes(&sample_store(n, shape, small)) <= STORAGE_MAX).last().unwrap_or(0)
 }
 
 /// `just hook-check`: `probe_seed: "chain"` or `"star"` (with `probe_small`) saves the largest
-/// such sample the hook reads (with `probe_edit`, also its placements), plus `probe_extra` gears
-/// (default 0), or `probe_n` gears, as the design's gears data
+/// such sample the hook reads, plus `probe_extra` gears (default 0), or `probe_n` gears, as the design's gears data
 /// and replies with its gears' components and placements; any other run with a `probe` key
 /// replies with it (what the hook put there) instead of building.
 #[cfg(feature = "hook-echo")]
@@ -590,13 +570,12 @@ pub fn echo(host: &mut dyn crate::host::Host, params: &Value) -> Option<Value> {
         let small = params.get("probe_small").and_then(Value::as_bool).unwrap_or(false);
         let n = match params.get("probe_n").and_then(Value::as_u64) {
             Some(n) => n as u32,
-            None => largest_sample(shape, small, params.get("probe_edit").and_then(Value::as_bool).unwrap_or(false)) + params.get("probe_extra").and_then(Value::as_u64).unwrap_or(0) as u32,
+            None => largest_sample(shape, small) + params.get("probe_extra").and_then(Value::as_u64).unwrap_or(0) as u32,
         };
         let store = sample_store(n, shape, small);
         let result = store.save(host).map_err(|e| e.message);
         let components: Vec<Value> = store.gears.values().map(|r| json!({"name": r.component, "x": r.placement.origin[0]})).collect();
-        return Some(json!({"seeded": n, "bytes": reply_bytes(&store), "components_bytes": components_bytes(&store), "error": result.err(),
-                           "components": components}));
+        return Some(json!({"seeded": n, "bytes": reply_bytes(&store), "error": result.err(), "components": components}));
     }
     params.get("probe").map(|p| json!({"probe": p}))
 }
@@ -788,7 +767,7 @@ mod tests {
         assert_eq!((&reply["pos_x"], &reply["pos_y"], &reply["pos_z"], &reply["axis"]),
                    (&json!({"default": 5.0}), &json!({"default": 98.0}), &json!({"default": 0.0}), &json!({"default": "Y"})));
         let record = record("g3", json!({"teeth": 38, "pos_x": 98, "axis": "Y"}));
-        let frame = crate::frame::Frame::new([98.0, 0.0, 0.0], Axis::Y).transformed(&serde_json::from_value(turned).unwrap());
+        let frame = crate::frame::Frame::new([98.0, 0.0, 0.0], Axis::Y).transformed(&serde_json::from_value(turned.clone()).unwrap());
         let shown = crate::entries::shown_placement(&record, Some(&frame));
         assert_eq!(shown.origin, [5.0, 98.0, 0.0]);
         // an identity placement leaves out its transform: the saved position
@@ -802,6 +781,19 @@ mod tests {
             let reply = update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&list.to_string()));
             assert!(reply.get("pos_x").is_none(), "{reply}");
         }
+        // among many components of any kind, also printed with spaces: only g3's placement is read
+        let mut components: Vec<Value> = (0..2000).map(|i| json!({"name": format!("Part {i}"), "occurrences": [{"id": 100 + i, "name": format!("Part {i}:1"),
+            "transform": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [7.0, 0.0, 0.0, 1.0]]}]})).collect();
+        components.insert(1000, json!({"name": "C g3", "occurrences": [{"grounded": false, "id": 9, "name": "C g3:1", "parent": 0, "transform": turned}]}));
+        let list = json!({"components": components});
+        for text in [list.to_string(), serde_json::to_string_pretty(&list).unwrap()] {
+            assert!(text.len() > 200_000);
+            let reply = update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&text));
+            assert_eq!((&reply["pos_x"], &reply["pos_y"]), (&json!({"default": 5.0}), &json!({"default": 98.0})));
+        }
+        // the name only as a component's, or as another key's value: not a placement
+        let list = json!({"components": [{"name": "C g3:1", "occurrences": []}, {"name": "x", "note": "C g3:1", "occurrences": []}]}).to_string();
+        assert!(update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&list)).get("pos_x").is_none());
         // a gear with no mesh still gets its position
         let s = storage(&[("g1", json!({"teeth": 20, "pos_z": -4}))], &[]);
         let list = json!({"components": [{"name": "C g1", "occurrences": [{"name": "C g1:1"}]}]}).to_string();
@@ -872,6 +864,19 @@ mod tests {
     }
 
     #[test]
+    fn edit_of_a_train_whose_last_gear_carries_a_stacked_gear() {
+        // g1 z20 drives g2 z40; g3 z15 stacked on g2's shaft with nothing mated on it
+        let s = storage(
+            &[("g1", json!({"teeth": 20})), ("g2", json!({"teeth": 40, "pos_x": 60})), ("g3", json!({"teeth": 15, "pos_x": 60, "pos_z": 10}))],
+            &[("g1", "g2", "gear"), ("g2", "g3", "shaft")],
+        );
+        for id in ["g1", "g2"] {
+            let h = hint(&edit(json!({"gear_id": id}), &s), "teeth");
+            assert!(h.contains("Whole train g1 → g2: 2 : 1, g2 turns the opposite way to g1 · g1 turns 2 times for each turn of g2"), "{id}: {h}");
+        }
+    }
+
+    #[test]
     fn mate_says_what_it_refuses() {
         let s = storage(
             &[("g1", json!({"teeth": 20})), ("g2", json!({"type": "ring", "teeth": 60})), ("g3", json!({"type": "rack", "teeth": 20}))],
@@ -921,7 +926,7 @@ mod tests {
     #[test]
     fn the_largest_designs_read_are_within_the_cap() {
         for (shape, small) in [(Shape::Chain, false), (Shape::Chain, true), (Shape::Star, true)] {
-            let n = largest_sample(shape, small, false);
+            let n = largest_sample(shape, small);
             let (at, above) = (reply_bytes(&sample_store(n, shape, small)), reply_bytes(&sample_store(n + 1, shape, small)));
             assert!(at <= STORAGE_MAX && above > STORAGE_MAX, "{shape:?} {small}: {n} gears, {at} {above}");
             let mut host = crate::host::FakeHost::default();
@@ -931,12 +936,7 @@ mod tests {
             assert!(h.starts_with("This pair: 20 : "), "{h}");
         }
         // a spur without a bore is the smallest record: the most gears under the cap
-        assert!(largest_sample(Shape::Chain, true, false) > largest_sample(Shape::Chain, false, false));
-        // Edit reads the placements too: fewer gears
-        let n = largest_sample(Shape::Star, true, true);
-        assert!(n < largest_sample(Shape::Star, true, false));
-        let (at, above) = (components_bytes(&sample_store(n, Shape::Star, true)), components_bytes(&sample_store(n + 1, Shape::Star, true)));
-        assert!(at <= COMPONENTS_MAX && above > COMPONENTS_MAX, "{n}: {at} {above}");
+        assert!(largest_sample(Shape::Chain, true) > largest_sample(Shape::Chain, false));
     }
 
     /// `40000` as `40,000`.
@@ -967,6 +967,7 @@ mod tests {
                     format!("at most {MAX_TRAIN_LINES}, then `and N more`"),
                     format!("at most {MAX_PAIR_LINES}, then `and N more`"),
                     format!("one line of at most {HINT_MAX} bytes"),
+                    format!("at most {} bytes (half the limit", thousands(STORAGE_MAX / 2)),
                 ],
             ),
             (

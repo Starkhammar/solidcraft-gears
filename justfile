@@ -136,11 +136,12 @@ ring-hand-check: build
 # a picked g3 and on g3 by ratio, Edit (create with gear_id) of g3 with its own 38 teeth and with
 # 30, a new gear (no hint). Then the fuel, on the largest designs the hook reads (under
 # dialog::STORAGE_MAX; crate::dialog::sample_store), seeded by one copy with each gear's component
-# placed by occurrence.move, the hook run by a copy with fuel 5,000,000, half of the 10,000,000 a
-# hook may use (the margin of 2): a chain of full records and one of the smallest (a spur without
-# a bore, the most gears), Mate on the last gear and Edit of it; a star of the smallest, Edit of
-# its hub (every gear its partner). One gear more than the largest gives no hint. hook-times.txt
-# keeps each run's time.
+# placed by occurrence.move and empty filler components bringing the placements near
+# dialog::COMPONENTS_MAX, the hook run by a copy with fuel 5,000,000, half of the 10,000,000 a hook
+# may use (the margin of 2): a chain of full records and one of the smallest (a spur without a
+# bore, the most gears), Mate on the last gear and Edit of it; a star of the smallest, Edit of its
+# hub (every gear its partner). One gear more than the largest gives no hint, and placements over
+# the limit no position. hook-times.txt keeps each run's time.
 hook-check:
     #!/bin/sh
     set -e
@@ -182,18 +183,27 @@ hook-check:
     : > hook-times.txt
     storage_max=$(sed -n 's/^pub const STORAGE_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
     components_max=$(sed -n 's/^pub const COMPONENTS_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
-    # $1 shape, $2 small records, $3 sized for Edit (placements under COMPONENTS_MAX), $4 extra gears,
-    # $5 the gear to edit or "last": seed, place each gear's component, then Mate on the last gear
-    # and Edit of the gear named; sets n, mate, edit and placed (whether the placements fit)
+    # $1 shape, $2 small records, $3 filler components: "near" (the placements just under
+    # COMPONENTS_MAX), "over" (just over it) or "none", $4 extra gears, $5 the gear to edit or
+    # "last": seed, place each gear's component, add the fillers, then Mate on the last gear and
+    # Edit of the gear named; sets n, mate, edit and placed (whether the placements fit)
     large() {
         name="$1-$2-$3-$4"
-        run "$seed" "$as" create "{\"probe_seed\": \"$1\", \"probe_small\": $2, \"probe_edit\": $3, \"probe_extra\": $4}" | jq -s '{commands: .}' > seed-$name.json
+        run "$seed" "$as" create "{\"probe_seed\": \"$1\", \"probe_small\": $2, \"probe_extra\": $4}" | jq -s '{commands: .}' > seed-$name.json
         solidcraft-cli run seed-$name.json --results --json-out seed-$name.out --save seed-$name.sc --quiet
         n=$(jq '.[0].result.seeded' seed-$name.out)
         jq -c '{commands: [.[0].result.components[] | {command: "component.create", params: {name: .name, parent: "root"}},
             {command: "occurrence.ground", params: {occurrence: "\(.name):1", grounded: false}},
             {command: "occurrence.move", params: {occurrence: "\(.name):1", to_matrix: [1, 0, 0, .x, 0, 1, 0, 0, 0, 0, 1, 0]}}]}' seed-$name.out > place-$name.json
         solidcraft-cli run place-$name.json --in seed-$name.sc --save placed-$name.sc --quiet
+        if [ "$3" != none ]; then
+            # empty components of about 190 bytes each, to 97 % of the limit or 1 % over it
+            have=$(solidcraft-cli exec --in placed-$name.sc component.list '{"compact": true}' | jq -c . | wc -c | tr -d ' ')
+            if [ "$3" = near ]; then want=$((components_max * 97 / 100)); else want=$((components_max * 101 / 100)); fi
+            jq -n --argjson k $(( (want - have) / 190 )) '{commands: [range($k) | {command: "component.create", params: {name: "Filler \(.)", parent: "root", activate: false}}]}' > fill-$name.json
+            solidcraft-cli run fill-$name.json --in placed-$name.sc --save filled-$name.sc --quiet
+            mv filled-$name.sc placed-$name.sc
+        fi
         bytes=$(solidcraft-cli exec --in placed-$name.sc storage.get '{"plugin": "gears"}' | jq -c . | wc -c | tr -d ' ')
         cbytes=$(solidcraft-cli exec --in placed-$name.sc component.list '{"compact": true}' | jq -c . | wc -c | tr -d ' ')
         placed=$([ "$cbytes" -le "$components_max" ] && echo yes || echo no)
@@ -208,22 +218,23 @@ hook-check:
         echo "$name: $n gears, gears data $bytes bytes, placements $cbytes bytes: $(jq -r '"mate \(.timings[0].ms) ms, edit \(.timings[1].ms) ms"' $name.out)" >> hook-times.txt
         mate=$(jq -r '.results[0].result.probe' $name.out); edit=$(jq -r '.results[1].result.probe' $name.out)
     }
-    for case in "chain false false last" "chain true false last" "chain true true last" "star true true g1"; do
+    for case in "chain false near last" "chain true near last" "star true near g1"; do
         set -- $case
         large $1 $2 $3 0 $4
         case "$mate" in "teeth: This pair: 20 : "*) ;; *) echo "hook: FAILED, Mate on $name says $mate"; exit 1;; esac
-        if [ "$placed" = yes ]; then at=" | at $x, 0.0, 0.0, Z"; else at=""; fi
-        case "$edit" in "teeth: Pair "*"$at") ;; *) echo "hook: FAILED, Edit on $name says $edit (expected to end with \"$at\")"; exit 1;; esac
-        case "$edit" in *" | at "*) [ "$placed" = yes ] || { echo "hook: FAILED, Edit on $name gave a position from $cbytes bytes"; exit 1; } ;; esac
-        if [ "$3" = true ] && [ "$placed" != yes ]; then echo "hook: FAILED, $name: the placements ($cbytes bytes) are over $components_max"; exit 1; fi
-        echo "hook: $name, $n gears, answered within fuel 5,000,000 (half the hook's)$([ "$placed" = yes ] && echo ", Edit with the position")"
+        [ "$placed" = yes ] || { echo "hook: FAILED, $name: the placements ($cbytes bytes) are over $components_max"; exit 1; }
+        [ "$cbytes" -ge $((components_max * 9 / 10)) ] || { echo "hook: FAILED, $name: the placements ($cbytes bytes) are not near $components_max"; exit 1; }
+        case "$edit" in "teeth: Pair "*" | at $x, 0.0, 0.0, Z") ;; *) echo "hook: FAILED, Edit on $name says $edit (x $x)"; exit 1;; esac
+        echo "hook: $name, $n gears and placements of $cbytes bytes, answered for Mate and Edit (with the position) within fuel 5,000,000 (half the hook's)"
     done
-    # one gear more than the largest: Mate says nothing; Edit says its lines but not the position
-    large chain true false 1 last
+    # one gear more than the largest: no hint
+    large chain true none 1 last
     if [ "$mate" != none ] || [ "$edit" != none ]; then echo "hook: FAILED, $name says $mate / $edit"; exit 1; fi
-    large star true true 1 g1
+    # placements over the limit: Edit's lines, no position
+    large star true over 0 g1
+    [ "$placed" = no ] || { echo "hook: FAILED, $name: the placements ($cbytes bytes) are not over $components_max"; exit 1; }
     case "$edit" in "teeth: Pair "*" | at "*) echo "hook: FAILED, $name gave a position: $edit"; exit 1;; "teeth: Pair "*) ;; *) echo "hook: FAILED, $name says $edit"; exit 1;; esac
-    echo "hook: one gear more gives no hint (gears data over $storage_max bytes) or no position (placements over $components_max bytes)"
+    echo "hook: one gear more gives no hint (gears data over $storage_max bytes), and placements over $components_max bytes no position"
     cat hook-times.txt
 
 # Draw every icon in gears/icons/ (tools/icons/icons.py); gear.svg comes out as committed.
@@ -397,16 +408,18 @@ test-designs: build
     mkdir -p target/test-designs
     fill() { sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "gears/tests/make/$1.json" > "target/test-designs/$1.json"; }
     # --save keeps a .bak of a file it replaces, so each design is removed first
-    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc gears/tests/spur-400-backlash-0-base.sc gears/tests/rack-pair.sc gears/tests/spur-m03-400-tall-backlash-0-base.sc gears/tests/spur-m03-400-pa30-backlash-0-base.sc gears/tests/spur-m04-400-pa25-tall-backlash-0-base.sc gears/tests/helical-m03-400-hx45-tall-backlash-0-base.sc gears/tests/helical-m03-400-pa25-tall-backlash-0-base.sc gears/tests/rack-20-with-pinion.sc gears/tests/spur-m03-400-pa25-tall-backlash-0-base.sc gears/tests/spur-m05-400-three-heavy.sc gears/tests/ring-400-pa25-pinion-395.sc gears/tests/spur-m03-z30-tight-base.sc gears/tests/owner-train.sc
+    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc gears/tests/spur-400-backlash-0-base.sc gears/tests/rack-pair.sc gears/tests/spur-m03-400-tall-backlash-0-base.sc gears/tests/spur-m03-400-pa30-backlash-0-base.sc gears/tests/spur-m04-400-pa25-tall-backlash-0-base.sc gears/tests/helical-m03-400-hx45-tall-backlash-0-base.sc gears/tests/helical-m03-400-pa25-tall-backlash-0-base.sc gears/tests/rack-20-with-pinion.sc gears/tests/spur-m03-400-pa25-tall-backlash-0-base.sc gears/tests/spur-m05-400-three-heavy.sc gears/tests/ring-400-pa25-pinion-395.sc gears/tests/spur-m03-z30-tight-base.sc gears/tests/owner-train.sc gears/tests/pair-stacked.sc gears/tests/owner-train-crowded.sc
     fill one-spur && solidcraft-cli run target/test-designs/one-spur.json --quiet --save gears/tests/one-spur.sc
     fill turned-d-spur && solidcraft-cli run target/test-designs/turned-d-spur.json --quiet --save gears/tests/turned-d-spur.sc
     fill turned-double-helical && solidcraft-cli run target/test-designs/turned-double-helical.json --quiet --save gears/tests/turned-double-helical.sc
     fill x-turned-d-spur && solidcraft-cli run target/test-designs/x-turned-d-spur.json --quiet --save gears/tests/x-turned-d-spur.sc
     fill x-turned-spur && solidcraft-cli run target/test-designs/x-turned-spur.json --quiet --save gears/tests/x-turned-spur.sc
     fill owner-train && solidcraft-cli run target/test-designs/owner-train.json --quiet --save gears/tests/owner-train.sc
+    fill owner-train-crowded && solidcraft-cli run target/test-designs/owner-train-crowded.json --in gears/tests/owner-train.sc --quiet --save gears/tests/owner-train-crowded.sc
     for d in deleted-spur renamed-body-spur same-named-spur; do fill $d && solidcraft-cli run target/test-designs/$d.json --in gears/tests/one-spur.sc --quiet --save gears/tests/$d.sc; done
     for d in spur-base helical-base herringbone-base double-helical-base spur-300-base helical-z12-none ring-base rack-base rack-x-slid ring-400-base ring-400-pa25-base spur-386-pa25-base helical-398-short-base spur-400-base spur-400-backlash-0-base spur-m03-400-tall-backlash-0-base spur-m03-400-pa30-backlash-0-base spur-m04-400-pa25-tall-backlash-0-base helical-m03-400-hx45-tall-backlash-0-base helical-m03-400-pa25-tall-backlash-0-base spur-m03-400-pa25-tall-backlash-0-base spur-m05-400-three-heavy spur-m03-z30-tight-base; do fill $d && solidcraft-cli run target/test-designs/$d.json --quiet --save gears/tests/$d.sc; done
     fill spur-pair && solidcraft-cli run target/test-designs/spur-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/spur-pair.sc
+    fill pair-stacked && solidcraft-cli run target/test-designs/pair-stacked.json --in gears/tests/spur-pair.sc --quiet --save gears/tests/pair-stacked.sc
     fill spur-pair-lost-link && solidcraft-cli run target/test-designs/spur-pair-lost-link.json --in gears/tests/spur-pair.sc --quiet --save gears/tests/spur-pair-lost-link.sc
     fill shaft-pair && solidcraft-cli run target/test-designs/shaft-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/shaft-pair.sc
     fill crossed-pair && solidcraft-cli run target/test-designs/crossed-pair.json --in gears/tests/helical-base.sc --quiet --save gears/tests/crossed-pair.sc

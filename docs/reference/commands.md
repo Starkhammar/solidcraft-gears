@@ -1592,8 +1592,13 @@ and then with Gears itself (`just hook-check`).
   warns. With the hook's defaults those 8 cases pass again unchanged, and a new case
   (`edit-explicit-origin-warns`) pins the warning. In the app the Edit form opens with that same
   position, so a default the hook gives there is the value already in the field. A design too large
-  for the hook (`dialog::STORAGE_MAX`, `dialog::COMPONENTS_MAX`) gets no default: a scripted edit
-  that leaves the position out then warns although it asked for nothing.
+  for the hook (`dialog::STORAGE_MAX`, `dialog::COMPONENTS_MAX`) gets no default, and SolidCraft
+  fills in 0, 0, 0 and Z: a rebuild takes all four at those defaults at once as not asked
+  (`moves_the_gear`), so such an edit does not warn falsely; an explicit 0, 0, 0, Z for a gear
+  standing elsewhere does not warn either. Seen first in review: `owner-train.sc` plus 100 empty
+  components gave a compact `component.list` of 20,922 bytes, over the earlier 16,000-byte cap on
+  the whole reply, and `create {gear_id: "g3", teeth: 38}` warned (case `edit-crowded-design`,
+  70 components did not).
 - **Hidden fields.** A hint on a field hidden by its `x-solidcraft-visible-when` is taken (the
   reply is not refused); a `default` on one is not applied (the key stays out).
 - **What a hook may do.** It ran as a read entry: `storage.get {}` answered with the plugin's
@@ -1626,10 +1631,19 @@ and then with Gears itself (`just hook-check`).
   - Edit of the hub of a star of 54 such gears (28,173 bytes, placements 44,650 bytes as
     `solidcraft-cli exec` prints them, 15,884 as the compact text the hook gets) needs 3,390,000;
     of a star of 80 gears 5,530,000.
-  So the hook reads at most 40,000 bytes of gears data (`dialog::STORAGE_MAX`, about 65 to 75
-  gears) and 16,000 bytes of placements (`dialog::COMPONENTS_MAX`, about 55 gears), and `just
-  hook-check` runs the largest of each under 5,000,000 fuel (a margin of 2); one gear more gives
-  no hint, or no position. The compact `component.list` is about 290 bytes a gear.
+  For the position the hook does not parse the whole `component.list`: it looks for the gear's
+  placement name in the text (preceded by the key `"name"`, in an object without `occurrences`,
+  so not a component of that name) and parses only that object. Edit of g3 on `owner-train.sc`
+  needs 410,000 fuel; with 2,000 empty components added (381,146 bytes of compact
+  `component.list`, about 190 bytes each, a gear's component about 290) 1,340,000: about 2.5 fuel
+  a byte. So the hook reads at most 40,000 bytes of gears data (`dialog::STORAGE_MAX`, about 65
+  to 75 gears) and 400,000 bytes of placements (`dialog::COMPONENTS_MAX`, about 2,000
+  components of any kind), and `just hook-check` runs the largest gears data, with filler
+  components bringing the placements near their limit, under 5,000,000 fuel (a margin of 2);
+  one gear more gives no hint, and placements over the limit no position. At those limits
+  (76 gears of the smallest records, placements 395,966 bytes) Edit of a star's hub needs
+  4,450,000 fuel, Edit of a chain's last gear 4,300,000, Mate 2,970,000; at 600,000 bytes of
+  placements Edit of the hub ran out of 5,000,000.
 - **Time.** In a script the hook adds about 50 to 75 ms to a `create` or `mate` run (a kept
   rebuild of g3 on `owner-train.sc`: 564 and 574 ms with the hook, 514 and 511 ms with the same
   package without `dialog_hook`; a `mate`, 1156 against 1083 ms). At the largest designs it reads
