@@ -1,5 +1,5 @@
 {
-  "description": "rack-pair.sc: the rack g2 (z10) rebuilt with 5 teeth would be 5 p = 31.415927 long, and its pinion g1 stands 31.415927 along it, at its very end: the contact would leave the teeth, so the edit is refused on teeth before anything is built, naming the pinion, its place along the rack and the length the rack would have.",
+  "description": "rack-pair.sc: the rack g2 (z10) rebuilt with 5 teeth would be 5 p = 31.415927 long, and its pinion g1 stands 31.415927 along it, at its very end. An edit never moves the pinion, and a 5-tooth rack cannot keep this pinion (spur m2 z20) in mesh through one pitch of travel at every phase wherever it stands (rack_too_short, the rule the rack pair check judges a rack's length by: at the worst phase it needs 6 teeth), so the edit is refused on teeth before anything is built, naming the pinion and the least tooth count instead of a place it cannot be moved to.",
   "entry": "create",
   "params": {
     "gear_id": "g2",
@@ -11,6 +11,6 @@
   "design": "rack-pair.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "gear g1 would stand past the end of the rack (31.42 mm along it; the rack would be 31.42 mm long)"
+    "message": "a rack of 5 teeth (31.42 mm long) is too short to keep gear g1 in mesh through one tooth of travel wherever it stands: use a rack of at least 6 teeth"
   }
 }

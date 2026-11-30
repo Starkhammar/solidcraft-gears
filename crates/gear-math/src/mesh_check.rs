@@ -472,7 +472,9 @@ fn external_gap(
         let (a, looked_a) = side1.placed_pieces_counted(base1 + e, [0.0, 0.0], position_angle, &near_partner);
         let (b, looked_b) = side2.placed_pieces_counted(base2 - e * z1 / z2, centre, position_angle + PI, &near_picked);
         let (gap, crossed, compared) = pieces_gap_counted(&a, &b, Some((side1.material, side2.material)));
-        work.spend(looked_a + looked_b + a.len() + b.len() + compared);
+        // The external check also counts the sorts of its pieces, so that its work follows its time
+        // whatever the gears (EXTERNAL_CHECK_WORK's calibration).
+        work.spend(looked_a + looked_b + a.len() + b.len() + compared + sort_work(a.len()) + sort_work(b.len()));
         (gap, crossed)
     })
 }
@@ -529,6 +531,105 @@ impl Work {
 
     fn spend(&self, amount: usize) {
         self.spent.set(self.spent.get().saturating_add(amount as u64));
+    }
+}
+
+/// The work every pair check of one plugin run may spend together, counted in half units of the
+/// external check's work: an external unit weighs [`EXTERNAL_UNIT`], an internal one
+/// [`INTERNAL_UNIT`], a rack one [`RACK_UNIT`]. It is the limit of one external check
+/// ([`crate::mesh::EXTERNAL_CHECK_WORK`], 104 million) and of one internal check
+/// ([`crate::internal::CHECK_WORK`], 52 million) at their weights, so a run that makes one check
+/// (`mate`) is bounded exactly as that check is, and a run that makes several (an edit re-checks
+/// every link of the edited gear) spends no more fuel on them than one check at its limit may.
+///
+/// The weights follow the fuel a unit costs through the plugin (`plugin test` with the fuel
+/// lowered until the run runs out; docs/reference/commands.md, "The fuel of a run"): an external
+/// unit 78 fuel at the calibration pair, 87 at the pair of case `edit-too-many-large-partners`
+/// and, by a unit's time, up to 1.40 times the calibration pair's at others; an internal unit
+/// 219 at the limit case and 240 at the m1 z395 pair; a rack unit 374. So a run's checks cost
+/// about what one check at its limit may, whatever their kinds: 104 million external units at
+/// the dearest 1.14e10, 52 million internal units 1.16e10 as measured at the limit (1.25e10 at
+/// 240 a unit), 29.7 million rack units 1.11e10. The rebuild that follows an accepted edit adds
+/// under 3e7. The dearest run measured needs 1.156e10, a margin of 1.73 under the plugin's
+/// 2e10; `just fuel-check` runs the pinned worst cases with two thirds of the fuel, the margin
+/// of 1.5 a run must keep.
+pub const RUN_WORK: u64 = 208_000_000;
+
+/// What a unit of the external check's work weighs in a run's budget ([`RUN_WORK`]).
+pub const EXTERNAL_UNIT: u64 = 2;
+
+/// What a unit of the internal check's work weighs in a run's budget ([`RUN_WORK`]): twice an
+/// external unit (2.8 times its fuel at the calibration pairs, 2 times an external unit at the
+/// dearest by time).
+pub const INTERNAL_UNIT: u64 = 4;
+
+/// What a unit of the rack check's work weighs in a run's budget ([`RUN_WORK`]): 3.5 times an
+/// external unit. A rack unit costs the most fuel of the three (the check places the rack's
+/// points anew on every position).
+pub const RACK_UNIT: u64 = 7;
+
+/// The work budget of one plugin run, shared by every pair check the run makes (the `_within`
+/// forms of the checks: `check_external_within`, `check_internal_within`, `check_rack_within`).
+/// Each check may spend its own limit or what is left of the run's, whichever is less; a check
+/// that gives up because the run's budget, not its own limit, was the less leaves the budget
+/// [`exhausted`](RunWork::exhausted), and every later check of the run gives up at once. A check
+/// that gives up refuses its pair for cost; it never accepts.
+#[derive(Debug)]
+pub struct RunWork {
+    spent: Cell<u64>,
+    limit: u64,
+    out: Cell<bool>,
+}
+
+impl Default for RunWork {
+    fn default() -> RunWork {
+        RunWork::new()
+    }
+}
+
+impl RunWork {
+    /// The budget of a plugin run: [`RUN_WORK`].
+    pub fn new() -> RunWork {
+        RunWork::limited(RUN_WORK)
+    }
+
+    /// A budget of `limit`, counted as [`RUN_WORK`] is (half external units).
+    pub fn limited(limit: u64) -> RunWork {
+        RunWork { spent: Cell::new(0), limit, out: Cell::new(false) }
+    }
+
+    /// The work the run's checks have spent, each kind's units at its weight (as [`RUN_WORK`]).
+    pub fn spent(&self) -> u64 {
+        self.spent.get()
+    }
+
+    /// Whether a check of this run gave up for want of the run's budget (not at its own limit).
+    pub fn exhausted(&self) -> bool {
+        self.out.get()
+    }
+
+    /// The work one check may spend, in its own units, each weighing `weight` here:
+    /// `check_limit`, or what is left of the run's budget when that is less (nothing once the
+    /// budget is exhausted).
+    pub(crate) fn for_check(&self, check_limit: u64, weight: u64) -> Work {
+        if self.out.get() {
+            return Work { spent: Cell::new(1), limit: 0 };
+        }
+        let left = self.limit.saturating_sub(self.spent.get()) / weight;
+        Work::limited(check_limit.min(left))
+    }
+
+    /// Books what a check spent of `work` (from [`RunWork::for_check`] with the same
+    /// `check_limit` and `weight`); when it gave up short of its own limit, the run's budget is
+    /// what ran out. An exhausted budget books nothing more (its checks give up at once).
+    pub(crate) fn settle(&self, work: &Work, check_limit: u64, weight: u64) {
+        if self.out.get() {
+            return;
+        }
+        self.spent.set(self.spent.get().saturating_add(work.spent().saturating_mul(weight)));
+        if work.exhausted() && work.limit < check_limit {
+            self.out.set(true);
+        }
     }
 }
 
@@ -611,6 +712,11 @@ fn internal_gap(
         work.spend(looked_a + looked_b + a.len() + b.len() + compared);
         (gap, crossed)
     })
+}
+
+/// The work of sorting `n` pieces: n log2 n comparisons, about.
+fn sort_work(n: usize) -> usize {
+    n * (usize::BITS - n.leading_zeros()) as usize
 }
 
 /// The finest step of the refinement: this many positions per pitch.

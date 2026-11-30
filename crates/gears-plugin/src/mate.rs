@@ -89,6 +89,9 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         Size::Teeth(z) => z,
         Size::Ratio(r) => teeth_for_ratio(spec.teeth, r).map_err(EntryError::Invalid)?,
     };
+    // Each plan makes one pair check at most (the partner functions of gear-math), and nothing
+    // else in a mate run makes one: the check's own limit is the whole run's work budget
+    // (`gear_math::mesh_check::RunWork`), so a mate spends no more fuel on checks than an edit may.
     let plan = match (params.relation, &spec.gear_type, &params.gear_type) {
         (Relation::Crossed, _, _) => plan_crossed(&picked, &params, teeth)?,
         (_, GearType::Ring, _) => plan_pinion_in_ring(&picked, &params, teeth)?,
@@ -371,7 +374,7 @@ fn plan_rack(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned
 /// `rack_space_x(k*) - (L/2 + offset)` from its pitch point; the shifts that hold form one range
 /// round shift 0 (`check_rack` holds the pinion at any shift within half a pitch), whose ends are
 /// found by bisection from there.
-fn rack_offset_range(rack: &GearSpec, pinion: &GearSpec) -> (f64, f64) {
+pub(crate) fn rack_offset_range(rack: &GearSpec, pinion: &GearSpec) -> (f64, f64) {
     let middle = rack_space_x(rack, rack.teeth / 2) - rack_length(rack) / 2.0;
     let holds = |offset: f64| rack_holds_pinion_both_ways(pinion, rack, middle - offset);
     let far = rack_length(rack) + rack_pitch(rack);
@@ -710,7 +713,6 @@ pub(crate) fn overlap_warnings(store: &Store, list: &Value, new_id: &str, spec: 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     use crate::entries::execute;
     use crate::frame::{placement_matrix, Axis, Frame};
     use crate::host::FakeHost;
@@ -741,6 +743,36 @@ mod tests {
         match result {
             Err(EntryError::Invalid(e)) => e,
             other => panic!("expected invalid input, got {other:?}"),
+        }
+    }
+
+    /// The checks judge a pair at rotation 0 and position angle 0 whatever the placement, so the
+    /// verdict of a pair at the edge of the external check's work limit does not depend on where
+    /// `mate` puts the partner: at the angle 0, and at 123 degrees with the picked gear turned 7
+    /// degrees. (Its work does vary with the position angle: one pair needs 146.6 million at 0
+    /// and 167.0 at 0.3 rad.) One pair 0.2% under the limit, accepted; one over it, refused for
+    /// cost.
+    #[test]
+    fn a_pair_at_the_work_limit_gets_one_verdict_wherever_it_is_placed() {
+        let near = json!({"type": "helical", "module": 0.3, "teeth": 400, "pressure_angle": 20, "helix_angle": 45, "hand": "right",
+            "addendum": 1.5, "dedendum": 2, "profile_shift_mode": "none", "backlash": 0, "bore_type": "none"});
+        let over = json!({"type": "spur", "module": 0.4, "teeth": 400, "pressure_angle": 25, "addendum": 1.5, "dedendum": 1.6,
+            "profile_shift_mode": "manual", "profile_shift": 0.5, "backlash": 0, "bore_type": "none"});
+        for (g1, accepted) in [(near, true), (over, false)] {
+            let mut verdicts = Vec::new();
+            for (angle, turn) in [(0.0, 0.0), (123.0, 7.0f64)] {
+                let mut host = with_g1(g1.clone());
+                let (s, c) = turn.to_radians().sin_cos();
+                host.parts[0].transform = Some([[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+                let result = execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 400, "bore_type": "none", "angle": angle}));
+                let verdict = result.map(|_| "accepted".to_string()).map_err(|e| invalid(Err(e)).reason);
+                assert_eq!(verdict.is_ok(), accepted, "{g1} at {angle} turned {turn}: {verdict:?}");
+                verdicts.push(verdict);
+            }
+            assert!(verdicts.windows(2).all(|w| w[0] == w[1]), "{verdicts:?}");
+            if !accepted {
+                assert!(verdicts[0].as_ref().unwrap_err().contains("takes longer to check than a plugin run may"), "{verdicts:?}");
+            }
         }
     }
 
@@ -784,6 +816,29 @@ mod tests {
         assert_eq!(reply["partner"]["teeth"], 40);
         assert_eq!(reply["dims"]["pitch_diameter"], 80.0);
         assert_eq!(reply["warnings"], json!([]));
+    }
+
+    /// A partner whose root fillet does not fit its tooth space is built without it and the mate
+    /// reply warns `fillet_left_out`, as `create` does: spur m0.3 z30 at 30 degrees, addendum 1,
+    /// dedendum 1.84, backlash 0 (the gear of case `create-fillet-left-out`), picked without a
+    /// fillet; its 30-tooth partner (Auto shift 0 at 30 teeth: the same tooth) asks for one.
+    #[test]
+    fn a_partner_whose_fillet_does_not_fit_is_warned() {
+        let tight = json!({"module": 0.3, "teeth": 30, "pressure_angle": 30, "addendum": 1, "dedendum": 1.84,
+            "profile_shift_mode": "none", "backlash": 0, "bore_type": "none"});
+        let mut picked = tight.clone();
+        picked["root_fillet"] = json!(false);
+        let mut host = with_g1(picked);
+        let reply = execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 30, "root_fillet": true})).unwrap();
+        let codes: Vec<&str> = reply["warnings"].as_array().unwrap().iter().map(|w| w["code"].as_str().unwrap()).collect();
+        assert!(codes.contains(&"fillet_left_out"), "{reply}");
+        assert_eq!(reply["partner"]["root_fillet"], true);
+        // its outline is the one without a fillet: 6 segments a tooth, no fillet splines
+        let fitted = find(&host, "sketch.spline.fit_tolerance").len();
+        let mut plain = with_g1(tight);
+        execute(&mut plain, "create", &json!({"module": 0.3, "teeth": 30, "pressure_angle": 30, "addendum": 1, "dedendum": 1.84,
+            "profile_shift_mode": "none", "backlash": 0, "bore_type": "none", "root_fillet": false, "pos_x": 50})).unwrap();
+        assert_eq!(fitted, find(&plain, "sketch.spline.fit_tolerance").len());
     }
 
     #[test]

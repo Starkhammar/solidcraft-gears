@@ -7,12 +7,48 @@ build:
 check:
     solidcraft-cli plugin check gears
 
+# gear-math's tests run optimised: about 15 s in release against two to three minutes in debug
+# (the 2D checks against their brute-force references). gears-plugin's take seconds in debug.
 test: build
-    cargo test --workspace
+    cargo test --release -p gear-math
+    cargo test -p gears-plugin
     solidcraft-cli plugin test gears --require-cases
     just stage1-check
     just ring-hand-check
+    just fuel-check
     just manual-check
+
+# The fuel margin, pinned. Every pair check counts its work and gives up at a limit, and a run's
+# checks share one budget (gear-math `mesh_check::RunWork`), so that the heaviest run needs at
+# most two thirds of the manifest's fuel: a margin of 1.5 (docs/reference/commands.md, "The fuel
+# of a run"). Here the pinned worst-cost cases run in a copy of the package whose fuel is the
+# manifest's times 2 / 3; a case that runs out of it fails, so a change that makes a check or a
+# run dearer in fuel is noticed. The cases: the internal check refused at its limit and its
+# heaviest accepted pinned pair, a refusal's search for the smallest ring, the external check
+# refused at its limit, the costliest rack check found, an edit refused when the run's budget
+# is spent (the dearest external units measured), and a face width edit of the pinion of the
+# heaviest accepted ring pair (the ring check again, then the pinion rebuilt). `edit-script` is there only because
+# `plugin test` runs an entry without a case with its defaults, which `edit` refuses. The other
+# pinned cost cases (`mate-helical-m03-400-hx45-backlash-0`, `mate-ring-391-on-386-pa25`,
+# `mate-rack-helical-m03-400-backlash-0`, `mate-rack-m03-400-tall-backlash-0`,
+# `mate-m03-400-backlash-0-too-long-to-check`) pass at this fuel too, but take seven more
+# minutes of building and are left to the full suite.
+fuel-check: build
+    #!/bin/sh
+    set -e
+    pkg=target/fuel-check/gears
+    rm -rf target/fuel-check
+    mkdir -p $pkg/tests
+    cp -R gears/gears.wasm gears/icons $pkg/
+    fuel=$(jq '.runtime.limits.fuel * 2 / 3 | floor' gears/plugin.json)
+    jq --argjson fuel "$fuel" '.runtime.limits.fuel = $fuel' gears/plugin.json > $pkg/plugin.json
+    for case in mate-ring-too-close-to-check mate-pinion-395-in-400-pa25 mate-ring-387-gives-up-naming mate-m04-400-too-long-to-check mate-rack-m03-400-pa25-backlash-0 edit-too-many-large-partners edit-pinion-395-in-400-wider edit-script; do
+        cp gears/tests/$case.json $pkg/tests/
+        design=$(jq -r '.design // empty' gears/tests/$case.json)
+        if [ -n "$design" ]; then cp gears/tests/$design $pkg/tests/; fi
+    done
+    echo "fuel-check: the pinned worst-cost cases with fuel $fuel (the manifest's $(jq '.runtime.limits.fuel' gears/plugin.json) times 2 / 3)"
+    solidcraft-cli plugin test $pkg
 
 # A record saved by Gears 0.1.0 (no occurrence_id) gets its placement's id at its first rebuild:
 # gears/tests/stage1/rebuild-backfills-id.json rebuilds g1 of the stage 1 fixture stage1-spur.sc
@@ -140,14 +176,14 @@ test-designs: build
     mkdir -p target/test-designs
     fill() { sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "gears/tests/make/$1.json" > "target/test-designs/$1.json"; }
     # --save keeps a .bak of a file it replaces, so each design is removed first
-    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc gears/tests/spur-400-backlash-0-base.sc gears/tests/rack-pair.sc gears/tests/spur-m03-400-tall-backlash-0-base.sc gears/tests/spur-m03-400-pa30-backlash-0-base.sc gears/tests/rack-20-with-pinion.sc
+    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc gears/tests/spur-400-backlash-0-base.sc gears/tests/rack-pair.sc gears/tests/spur-m03-400-tall-backlash-0-base.sc gears/tests/spur-m03-400-pa30-backlash-0-base.sc gears/tests/spur-m04-400-pa25-tall-backlash-0-base.sc gears/tests/helical-m03-400-hx45-tall-backlash-0-base.sc gears/tests/helical-m03-400-pa25-tall-backlash-0-base.sc gears/tests/rack-20-with-pinion.sc gears/tests/spur-m03-400-pa25-tall-backlash-0-base.sc gears/tests/spur-m05-400-three-heavy.sc gears/tests/ring-400-pa25-pinion-395.sc gears/tests/spur-m03-z30-tight-base.sc
     fill one-spur && solidcraft-cli run target/test-designs/one-spur.json --quiet --save gears/tests/one-spur.sc
     fill turned-d-spur && solidcraft-cli run target/test-designs/turned-d-spur.json --quiet --save gears/tests/turned-d-spur.sc
     fill turned-double-helical && solidcraft-cli run target/test-designs/turned-double-helical.json --quiet --save gears/tests/turned-double-helical.sc
     fill x-turned-d-spur && solidcraft-cli run target/test-designs/x-turned-d-spur.json --quiet --save gears/tests/x-turned-d-spur.sc
     fill x-turned-spur && solidcraft-cli run target/test-designs/x-turned-spur.json --quiet --save gears/tests/x-turned-spur.sc
     for d in deleted-spur renamed-body-spur same-named-spur; do fill $d && solidcraft-cli run target/test-designs/$d.json --in gears/tests/one-spur.sc --quiet --save gears/tests/$d.sc; done
-    for d in spur-base helical-base herringbone-base double-helical-base spur-300-base helical-z12-none ring-base rack-base rack-x-slid ring-400-base ring-400-pa25-base spur-386-pa25-base helical-398-short-base spur-400-base spur-400-backlash-0-base spur-m03-400-tall-backlash-0-base spur-m03-400-pa30-backlash-0-base; do fill $d && solidcraft-cli run target/test-designs/$d.json --quiet --save gears/tests/$d.sc; done
+    for d in spur-base helical-base herringbone-base double-helical-base spur-300-base helical-z12-none ring-base rack-base rack-x-slid ring-400-base ring-400-pa25-base spur-386-pa25-base helical-398-short-base spur-400-base spur-400-backlash-0-base spur-m03-400-tall-backlash-0-base spur-m03-400-pa30-backlash-0-base spur-m04-400-pa25-tall-backlash-0-base helical-m03-400-hx45-tall-backlash-0-base helical-m03-400-pa25-tall-backlash-0-base spur-m03-400-pa25-tall-backlash-0-base spur-m05-400-three-heavy spur-m03-z30-tight-base; do fill $d && solidcraft-cli run target/test-designs/$d.json --quiet --save gears/tests/$d.sc; done
     fill spur-pair && solidcraft-cli run target/test-designs/spur-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/spur-pair.sc
     fill spur-pair-lost-link && solidcraft-cli run target/test-designs/spur-pair-lost-link.json --in gears/tests/spur-pair.sc --quiet --save gears/tests/spur-pair-lost-link.sc
     fill shaft-pair && solidcraft-cli run target/test-designs/shaft-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/shaft-pair.sc
@@ -157,6 +193,7 @@ test-designs: build
     fill rack-moved && solidcraft-cli run target/test-designs/rack-moved.json --in gears/tests/rack-base.sc --quiet --save gears/tests/rack-moved.sc
     fill ring-pair && solidcraft-cli run target/test-designs/ring-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/ring-pair.sc
     fill rack-pair && solidcraft-cli run target/test-designs/rack-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/rack-pair.sc
+    fill ring-400-pa25-pinion-395 && solidcraft-cli run target/test-designs/ring-400-pa25-pinion-395.json --in gears/tests/ring-400-pa25-base.sc --quiet --save gears/tests/ring-400-pa25-pinion-395.sc
     fill rack-20-with-pinion && solidcraft-cli run target/test-designs/rack-20-with-pinion.json --quiet --save gears/tests/rack-20-with-pinion.sc
     fill train-deleted-shaft-gear && solidcraft-cli run target/test-designs/train-deleted-shaft-gear.json --in gears/tests/shaft-below-train.sc --quiet --save gears/tests/train-deleted-shaft-gear.sc
 

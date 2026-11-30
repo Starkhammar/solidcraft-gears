@@ -1,0 +1,3 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "spur", "module": 0.4, "teeth": 400, "pressure_angle": 25, "addendum": 1.5, "dedendum": 1.6, "profile_shift_mode": "manual", "profile_shift": 0.5, "backlash": 0, "bore_type": "none"}}}
+]}

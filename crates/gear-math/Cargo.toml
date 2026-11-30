@@ -1,7 +1,8 @@
 [package]
 name = "gear-math"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
+license = "MIT"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

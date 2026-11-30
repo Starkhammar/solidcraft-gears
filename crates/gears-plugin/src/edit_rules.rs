@@ -8,10 +8,12 @@ use crate::bounds::shapes_overlap;
 use crate::mate::hub_height;
 use crate::store::{kinds, Store, Untracked};
 use gear_math::dims::cyl_dims;
-use gear_math::internal::check_internal;
-use gear_math::mesh::check_external;
-use gear_math::rack::{rack_length, rack_space_x};
-use gear_math::rack_pair::{check_rack, rack_holds_pinion_both_ways};
+use crate::mate::rack_offset_range;
+use gear_math::internal::{check_internal_within, internal_geometry};
+use gear_math::mesh::{check_external_within, parallel_geometry, PairRefusal};
+use gear_math::mesh_check::{RunWork, RUN_WORK};
+use gear_math::rack::{rack_length, rack_shear, rack_space_x};
+use gear_math::rack_pair::{check_rack_within, rack_geometry, rack_holds_pinion_both_ways, rack_too_short, RackCause};
 use gear_math::spec::{GearSpec, GearType, ShiftMode, SpecError};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -49,14 +51,15 @@ fn joined(ids: &[String]) -> String {
 /// must keep: the tooth shape both gears of a mesh share, and a ring's or rack's form. A rack's
 /// tooth count is its length, which it may change (its spaces stay at k p from its start, and the
 /// rack and pinion coupling holds the pinion's radius, not the rack's teeth): [`check_edit`]
-/// keeps each pinion over it instead.
-fn locked_change(old: &GearSpec, new: &GearSpec) -> Option<&'static str> {
+/// keeps each pinion over it instead. That holds only when `rack_teeth_free`: a rack under a
+/// coupling no stored link explains keeps its teeth (no pinion is known to keep over it).
+fn locked_change(old: &GearSpec, new: &GearSpec, rack_teeth_free: bool) -> Option<&'static str> {
     let shift = |s: &GearSpec| cyl_dims(s).x;
     [
         ("type", old.gear_type != new.gear_type),
         ("form", old.form != new.form),
         ("module", old.module != new.module),
-        ("teeth", old.teeth != new.teeth && old.gear_type != GearType::Rack),
+        ("teeth", old.teeth != new.teeth && !(old.gear_type == GearType::Rack && rack_teeth_free)),
         ("pressure_angle", old.pressure_angle_deg != new.pressure_angle_deg),
         ("helix_angle", old.helix_angle_deg != new.helix_angle_deg),
         ("hand", old.hand != new.hand),
@@ -84,15 +87,23 @@ fn overlap(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// link explains (`store.untracked`), keeps its tooth shape ([`locked_change`]), and a meshing
 /// herringbone or double helical gear (a herringbone ring too) its face width (its apex or rows
 /// stay matched to the mate's); a change of its tooth profile (root fillet, tooth chamfer) must
-/// still pass the pair check with each parallel mate. A pinion and its ring or rack are re-judged
-/// by the check the mate used (`check_internal`, `check_rack`, the pinion first) when the edit
-/// changes a value that check reads (root fillet, tooth chamfer, face width, a rack's tooth
-/// count); a refusal, a check too costly to finish included, names that field. A rack whose tooth
-/// count or width changes must still hold each pinion where it now stands along it
+/// still pass the pair check with each parallel mate. Every meshing pair on a parallel axis is
+/// re-judged by the check the mate used (`check_external`, `check_internal`, `check_rack`, the
+/// pinion first) when the edit changes a value that check reads (root fillet, tooth chamfer, face
+/// width, a rack's tooth count), an external pair in the order it was mated in (a link's `a` is
+/// the gear that was picked: the check's work differs a little with the order, and a pair the mate
+/// accepted just under its limit must not be refused for cost on an edit). A refusal names that
+/// field, and a check that gives up at its work limit (its typed cost) is refused as one that
+/// cannot be made, not as a misfit. Every re-check of the run spends one budget
+/// ([`RunWork`], these are the only checks an edit makes): a gear whose partners together need
+/// more than a run may spend is refused the same way, saying so, never accepted. A rack's tooth
+/// count is free only when every lock on it is a stored link; a rack whose tooth count changes, or
+/// whose slanting teeth change width, must still hold each pinion where it now stands along it
 /// ([`rack_holds_pinion_both_ways`]). Nothing is moved or re-linked: what an edit may change
 /// leaves the pair's phase as it was (teeth are built up from the lower face, a rack's spaces
 /// from its start). A face width change must leave at least 1 mm of axial overlap
-/// with a parallel mate (a ring or rack too) and the contact with a crossed mate at least 1 mm inside the teeth. A gear
+/// with a parallel mate (a ring or rack too), and a helical pair's contact ratio, its overlap
+/// ratio counted over only the length the two share, at least 1; and the contact with a crossed mate at least 1 mm inside the teeth. A gear
 /// may not grow into another gear on its shaft (the gears naming its axis joint, whatever the
 /// links say; neighbours are not moved); a changed gap to the next gear up is warned. Any other
 /// gear whose bounds the edited gear's now overlap ([`shapes_overlap`]), and did not before, is warned
@@ -144,10 +155,12 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
     };
     let because = |field: &'static str| match (mates.is_empty(), untracked) {
         (true, Some(u)) => untracked_keeps(u, field),
+        // A rack's teeth are locked only by a coupling Gears does not track.
+        (false, Some(u)) if field == "teeth" && old.gear_type == GearType::Rack => untracked_keeps(u, field),
         _ => keeps(field),
     };
     if !mates.is_empty() || untracked.is_some() {
-        if let Some(field) = locked_change(old, new) {
+        if let Some(field) = locked_change(old, new, untracked.is_none()) {
             // The shift's value is shown only for a manual shift.
             let shown = if field == "profile_shift" && !matches!(new.shift, ShiftMode::Manual(_)) { "profile_shift_mode" } else { field };
             return refuse(shown, because(field));
@@ -163,9 +176,9 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
     if let Some(gone) = neighbours.filter(|g| store.gears.contains_key(g)).find(|g| !frames.contains_key(g)) {
         return refuse("gear_id", format!("the placement of gear {gone}, linked to gear {id}, cannot be found"));
     }
-    let profile_changed = old.print.root_fillet != new.print.root_fillet || old.print.tooth_chamfer != new.print.tooth_chamfer;
     let width_changed = old.face_width != new.face_width;
-    // The first changed value a ring or rack pair's check reads: a refusal of the check names it.
+    // The first changed value a pair's check reads (the overlap ratio reads the width): a
+    // refusal of the check names it.
     let rechecked = [
         ("root_fillet", old.print.root_fillet != new.print.root_fillet),
         ("tooth_chamfer", old.print.tooth_chamfer != new.print.tooth_chamfer),
@@ -176,54 +189,91 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
     .find(|(_, changed)| *changed)
     .map(|(key, _)| key);
     let towards = |m: &Frame| dot(std::array::from_fn(|i| m.origin[i] - f.origin[i]), f.z);
+    // The work every re-check of this run may spend together, and what each partner's spent.
+    let run = RunWork::new();
+    let mut spent: Vec<(String, u64)> = Vec::new();
     for link in &store.links {
         let other = if link.a == id { &link.b } else if link.b == id { &link.a } else { continue };
         let (Some(m), Some(mate)) = (frames.get(other), store.gears.get(other)) else { continue };
-        let broken = |field: &'static str, e: SpecError| refuse(field, format!("with this change gear {id} no longer meshes with gear {other}: {}", e.reason));
+        let before = run.spent();
+        // A pair judged unfit no longer meshes; a pair whose check gave up at its work limit, or
+        // at the run's, could not be judged, and the edit is refused for that, not for a misfit.
+        let judged = |field: &'static str, too_long: bool, e: SpecError| {
+            let reason = if too_long {
+                cost_reason(id, other, field, run.exhausted(), &spent, &mates)
+            } else {
+                format!("with this change gear {id} no longer meshes with gear {other}: {}", e.reason)
+            };
+            SpecError { field, reason }
+        };
+        // The axial length the two share as they now stand (the edit keeps this gear's lower
+        // face). Mate puts the narrower face mid-plane to mid-plane inside the wider, so as
+        // mated they share the narrower face; a width edit can leave them less.
+        let s = towards(m);
+        let shared = overlap((0.0, new.face_width), (s, s + mate.spec.face_width));
+        // A face narrowed until a helical pair's overlap no longer makes up the contact ratio:
+        // the teeth and shift that could raise it are locked while the gears mesh. The pair's
+        // overlap ratio is that of its narrower face (row); only the shared length of it
+        // counts. A herringbone or double helical pair's widths are locked while they mesh, so
+        // its factor stays 1 as mated.
+        let narrower = new.face_width.min(mate.spec.face_width);
+        let in_contact = (shared / narrower).clamp(0.0, 1.0);
+        let narrowed = |contact_ratio: f64, overlap_ratio: f64| -> Result<(), SpecError> {
+            let total = contact_ratio + overlap_ratio * in_contact;
+            if width_changed && (total < 1.0 || total.is_nan()) {
+                let reason = format!(
+                    "with this change gear {id} and gear {other} would mesh with a contact ratio of {total:.2}, under 1: \
+                     the face is too narrow for the teeth to overlap enough at this helix angle (the teeth and shift cannot change while they mesh), so keep it wider"
+                );
+                return Err(SpecError { field: "face_width", reason });
+            }
+            Ok(())
+        };
+        let pair = |field: &'static str, checked: Result<(), PairRefusal>| checked.map_err(|r| judged(field, r.too_long, r.error));
         match link.kind.as_str() {
             kinds::GEAR | kinds::INTERNAL | kinds::RACK => {
-                match (link.kind.as_str(), rechecked) {
-                    (kinds::GEAR, _) if profile_changed => {
-                        if let Err(e) = check_external(new, &mate.spec) {
-                            let field = if old.print.root_fillet != new.print.root_fillet { "root_fillet" } else { "tooth_chamfer" };
-                            return broken(field, e);
-                        }
-                    }
-                    (kinds::INTERNAL, Some(field)) => {
-                        let (pinion, ring) = if new.gear_type == GearType::Ring { (&mate.spec, new) } else { (new, &mate.spec) };
-                        if let Err(e) = check_internal(pinion, ring) {
-                            return broken(field, e);
-                        }
-                    }
-                    (kinds::RACK, Some(field)) => {
-                        let edits_rack = new.gear_type == GearType::Rack;
-                        let (pinion, rack) = if edits_rack { (&mate.spec, new) } else { (new, &mate.spec) };
-                        // The pinion's foot on the rack's reference line, where both now stand
-                        // (the slider's travel included): the rack's own x from its origin.
-                        if edits_rack && (old.teeth != new.teeth || width_changed) {
-                            let foot = dot(std::array::from_fn(|i| m.origin[i] - f.origin[i]), f.x);
-                            let shift = rack_space_x(rack, rack.teeth / 2) - foot;
-                            if !rack_holds_pinion_both_ways(pinion, rack, shift) {
-                                let reason = format!(
-                                    "gear {other} would stand past the end of the rack ({foot:.2} mm along it; the rack would be {:.2} mm long): \
-                                     its contact must stay on the teeth through one tooth of travel either way",
-                                    rack_length(rack)
-                                );
-                                return refuse(field, reason);
-                            }
-                        }
-                        if let Err(e) = check_rack(pinion, rack) {
-                            return broken(field, e);
-                        }
-                    }
-                    _ => {}
-                }
-                let s = towards(m);
-                let shared = overlap((0.0, new.face_width), (s, s + mate.spec.face_width));
                 if width_changed && shared < 1.0 {
                     let reason = format!("gear {id} would overlap gear {other} by only {shared:.2} mm along the axis (at least 1 mm)");
                     return refuse("face_width", reason);
                 }
+                match (link.kind.as_str(), rechecked) {
+                    (_, None) => {}
+                    (kinds::GEAR, Some(field)) => {
+                        // As the mate checked it: the picked gear (the link's `a`) first.
+                        let (picked, partner) = if link.a == id { (new, &mate.spec) } else { (&mate.spec, new) };
+                        let g = parallel_geometry(picked, partner);
+                        narrowed(g.contact_ratio, g.overlap_ratio)?;
+                        pair(field, check_external_within(picked, partner, &run).map(|_| ()))?;
+                    }
+                    (kinds::INTERNAL, Some(field)) => {
+                        let (pinion, ring) = if new.gear_type == GearType::Ring { (&mate.spec, new) } else { (new, &mate.spec) };
+                        let g = internal_geometry(pinion, ring);
+                        narrowed(g.contact_ratio, g.overlap_ratio)?;
+                        pair(field, check_internal_within(pinion, ring, &run).map(|_| ()))?;
+                    }
+                    (_, Some(field)) => {
+                        let edits_rack = new.gear_type == GearType::Rack;
+                        let (pinion, rack) = if edits_rack { (&mate.spec, new) } else { (new, &mate.spec) };
+                        // A rack's hold on its pinion changes with its length, and with its
+                        // width only when its teeth slant.
+                        let slant_changed = width_changed && (rack_shear(old) != 0.0 || rack_shear(new) != 0.0);
+                        if edits_rack && (old.teeth != new.teeth || slant_changed) {
+                            // The pinion's foot on the rack's reference line, where both now
+                            // stand (the slider's travel included): the rack's own x from its origin.
+                            let foot = dot(std::array::from_fn(|i| m.origin[i] - f.origin[i]), f.x);
+                            let shift = rack_space_x(rack, rack.teeth / 2) - foot;
+                            if !rack_holds_pinion_both_ways(pinion, rack, shift) {
+                                return refuse(field, off_the_rack(other, foot, pinion, rack));
+                            }
+                        }
+                        let g = rack_geometry(pinion, rack);
+                        narrowed(g.contact_ratio, g.overlap_ratio)?;
+                        if let Err(r) = check_rack_within(pinion, rack, &run) {
+                            return Err(judged(field, r.cause == RackCause::Cost, r.error));
+                        }
+                    }
+                }
+                spent.push((other.clone(), run.spent() - before));
             }
             kinds::CROSSED if width_changed => {
                 // The foot of the common perpendicular on this gear's axis.
@@ -269,6 +319,73 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
         }
     }
     Ok(warnings)
+}
+
+/// Why an edit of gear `id` that changes `field` cannot be checked: its re-check with gear
+/// `other` gave up for cost, after the re-checks of the partners in `spent` (each with the work
+/// it spent of the run's budget, in order). When the run's budget ran out (`exhausted`) after
+/// earlier re-checks spent a hundredth of it or more, the partners are too many together. Named
+/// are those that cost a hundredth or more and `other`; when none of the earlier ones did by
+/// itself, every earlier one that spent any work (together they made up the cost). Otherwise the
+/// pair with `other` had (nearly) the whole budget, its own check's limit, and is too large by
+/// itself.
+///
+/// The way out, besides leaving the value: backlash makes the checks quick, but it is locked
+/// while the gear meshes and a partner copies the picked gear's, so every gear meshing with `id`
+/// (`mates`) must go first, by its component (deleting only its body leaves SolidCraft's link,
+/// which locks the teeth as an untracked link); then `id` takes some backlash with Edit Gear and
+/// is mated again (`a_gear_refused_for_cost_takes_the_way_out_its_refusal_names`).
+fn cost_reason(id: &str, other: &str, field: &str, exhausted: bool, spent: &[(String, u64)], mates: &[String]) -> String {
+    let as_was = format!("leave the {} as {}", field.replace('_', " "), if field == "teeth" { "they were" } else { "it was" });
+    let earlier: u64 = spent.iter().map(|(_, w)| w).sum();
+    if exhausted && earlier >= RUN_WORK / 100 {
+        let mut costly: Vec<String> = spent.iter().filter(|(_, w)| *w >= RUN_WORK / 100).map(|(g, _)| g.clone()).collect();
+        if costly.is_empty() {
+            costly = spent.iter().filter(|(_, w)| *w > 0).map(|(g, _)| g.clone()).collect();
+        }
+        costly.push(other.to_string());
+        let gears = |ids: &[String]| format!("{} {}", if ids.len() == 1 { "gear" } else { "gears" }, joined(ids));
+        format!(
+            "this change cannot be checked: gear {id}'s partners {} together take longer to re-check than one plugin run may, \
+             so nothing was changed (each pair as it stands was accepted when it was mated): {as_was}, or delete the components of \
+             {} (every gear meshing with gear {id}: its backlash cannot change while it meshes), give gear {id} some backlash with \
+             Edit Gear (the default 0.1 mm makes the checks quick) and mate again",
+            joined(&costly),
+            gears(mates)
+        )
+    } else {
+        format!(
+            "this change cannot be checked: gear {id} and gear {other} are too large a pair to re-check within a plugin run, \
+             so nothing was changed (the pair as it stands was accepted when it was mated); {as_was}"
+        )
+    }
+}
+
+/// Why pinion `other`, its foot `foot` mm along `rack`, would no longer stand over it: which end
+/// is too near, and where along a rack of that length it must stand ([`rack_offset_range`]), or
+/// that it can stand nowhere on it. An edit never moves the pinion, so when the pair check would
+/// refuse the rack wherever the pinion stood ([`rack_too_short`]) the refusal names the least
+/// tooth count instead of a place.
+fn off_the_rack(other: &str, foot: f64, pinion: &GearSpec, rack: &GearSpec) -> String {
+    let (teeth, length) = (rack.teeth, rack_length(rack));
+    if let Some(remedy) = rack_too_short(pinion, rack) {
+        return format!(
+            "a rack of {teeth} teeth ({length:.2} mm long) is too short to keep gear {other} in mesh through one tooth of travel wherever it stands: {remedy}"
+        );
+    }
+    let why = "so that its contact stays on the teeth through one tooth of travel either way";
+    // The middle space under the pitch point (shift 0) is where a rack holds a pinion if it holds
+    // it anywhere ([`rack_offset_range`]).
+    if !rack_holds_pinion_both_ways(pinion, rack, 0.0) {
+        return format!("gear {other} can stand nowhere on a rack of {teeth} teeth ({length:.2} mm long), {why}");
+    }
+    let (low, high) = rack_offset_range(rack, pinion);
+    let (from, to) = (length / 2.0 + low, length / 2.0 + high);
+    let end = if foot < (from + to) / 2.0 { "start" } else { "end" };
+    format!(
+        "gear {other} would stand {foot:.2} mm along the rack, too near its {end}: on a rack of {teeth} teeth ({length:.2} mm long) \
+         it must stand {from:.2} to {to:.2} mm along it, {why}"
+    )
 }
 
 #[cfg(test)]
@@ -665,9 +782,9 @@ mod tests {
     }
 
     /// A ring pair whose re-check needs more work than a run may spend is refused on the edited
-    /// field, never accepted: the saved specs made m1 z398 helical in z400 at 25 degrees with
-    /// short teeth by hand (the check gives up past its work limit, gear-math's
-    /// `a_pair_too_long_to_check_is_refused`), then g1 rebuilt wider.
+    /// field, never accepted, and said to be uncheckable rather than unfit: the saved specs made
+    /// m1 z398 helical in z400 at 25 degrees with short teeth by hand (the check gives up past
+    /// its work limit, gear-math's `a_pair_too_long_to_check_is_refused`), then g1 rebuilt wider.
     #[test]
     fn a_ring_pair_too_long_to_check_is_refused_on_the_edited_field() {
         let mut host = pair(json!({"type": "helical", "hand": "right"}), json!({"type": "ring", "teeth": 60, "ring_rim": 5}));
@@ -680,14 +797,167 @@ mod tests {
         let g1 = with(&short, json!({"type": "helical", "hand": "right", "teeth": 398, "profile_shift_mode": "none"}));
         let e = refused(edit(&mut host, "g1", with(&g1, json!({"face_width": 12}))));
         assert_eq!(e.field, "face_width", "{}", e.reason);
-        assert!(e.reason.contains("no longer meshes with gear g2") && e.reason.contains("takes longer to check than a plugin run may"), "{}", e.reason);
+        assert_eq!(
+            e.reason,
+            "this change cannot be checked: gear g1 and gear g2 are too large a pair to re-check within a plugin run, \
+             so nothing was changed (the pair as it stands was accepted when it was mated); leave the face width as it was"
+        );
         assert!(built_nothing(&host));
+    }
+
+    /// An external pair too large to re-check, by the same rule (its check's typed cost): spur m0.4
+    /// z400 at 25 degrees, addendum 1.5, dedendum 1.6, shift 0.5, backlash 0, with its twin
+    /// (gear-math's `worst_cost_inputs_of_the_three_checks`, plugin case
+    /// `mate-m04-400-too-long-to-check`), saved by hand over a mated pair, then g1 rebuilt wider.
+    #[test]
+    fn an_external_pair_too_long_to_check_is_refused_on_the_edited_field() {
+        let mut host = pair(json!({"bore_type": "none"}), json!({}));
+        let heavy = json!({"module": 0.4, "teeth": 400, "pressure_angle": 25, "addendum": 1.5, "dedendum": 1.6,
+            "profile_shift_mode": "manual", "profile_shift": 0.5, "backlash": 0});
+        for id in ["g1", "g2"] {
+            host.document["gears"][id]["spec"].as_object_mut().unwrap().extend(heavy.as_object().unwrap().clone());
+        }
+        let e = refused(edit(&mut host, "g1", with(&heavy, json!({"bore_type": "none", "face_width": 12}))));
+        assert_eq!(e.field, "face_width", "{}", e.reason);
+        assert!(e.reason.starts_with("this change cannot be checked: gear g1 and gear g2 are too large a pair"), "{}", e.reason);
+        assert!(built_nothing(&host));
+    }
+
+    /// Helical m0.3 z400 at 20 degrees, helix 45, addendum 1.5, dedendum 2, no shift, no backlash:
+    /// with its 400-tooth partner the heaviest external pair found that is accepted (103.8 million
+    /// of the check's 104; 89 million with one gear's root fillet off; gear-math's
+    /// `worst_cost_inputs_of_the_three_checks`, plugin case `mate-helical-m03-400-hx45-backlash-0`).
+    fn heavy() -> Value {
+        json!({"module": 0.3, "teeth": 400, "pressure_angle": 20, "helix_angle": 45, "addendum": 1.5, "dedendum": 2,
+            "profile_shift_mode": "none", "backlash": 0})
+    }
+
+    /// g1 with `partners` partners round it (g2, g3, ...), made as ordinary helical gears and
+    /// then given the [`heavy`] values in the saved data by hand (specs are read unvalidated).
+    fn heavy_gear_with(partners: usize) -> FakeHost {
+        let mut host = pair(json!({"type": "helical", "hand": "right", "bore_type": "none"}), json!({}));
+        for i in 1..partners {
+            let angle = 360.0 * i as f64 / partners as f64;
+            execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 40, "angle": angle})).unwrap();
+        }
+        for i in 1..=partners + 1 {
+            host.document["gears"][format!("g{i}")]["spec"].as_object_mut().unwrap().extend(heavy().as_object().unwrap().clone());
+        }
+        host.calls.clear();
+        host
+    }
+
+    /// One work budget for a whole run (gear-math's `RunWork`): an edit re-checks every link of
+    /// the edited gear, and three partners that each take most of a check's limit would together
+    /// cost more fuel than a plugin run has. The second re-check runs out of the run's budget and
+    /// the edit is refused on the edited field, for cost, with nothing changed, naming the two
+    /// partners re-checked (g4's check never ran) and the way out; the same gear with one such
+    /// partner is re-checked and rebuilt.
+    #[test]
+    fn a_gear_with_too_many_large_partners_is_refused_for_cost() {
+        let g1 = with(&heavy(), json!({"type": "helical", "hand": "right", "bore_type": "none"}));
+        let mut host = heavy_gear_with(3);
+        let before = host.document.clone();
+        let e = refused(edit(&mut host, "g1", with(&g1, json!({"root_fillet": false}))));
+        assert_eq!(e.field, "root_fillet", "{}", e.reason);
+        assert_eq!(
+            e.reason,
+            "this change cannot be checked: gear g1's partners g2 and g3 together take longer to re-check than one plugin run may, \
+             so nothing was changed (each pair as it stands was accepted when it was mated): leave the root fillet as it was, or \
+             delete the components of gears g2, g3 and g4 (every gear meshing with gear g1: its backlash cannot change while it \
+             meshes), give gear g1 some backlash with Edit Gear (the default 0.1 mm makes the checks quick) and mate again"
+        );
+        assert!(built_nothing(&host));
+        assert_eq!(host.document, before);
+        // a change no check reads is free
+        edit(&mut host, "g1", with(&g1, json!({"bore_type": "round", "bore_diameter": 5}))).unwrap();
+
+        let mut host = heavy_gear_with(1);
+        let reply = edit(&mut host, "g1", with(&g1, json!({"root_fillet": false}))).unwrap();
+        assert_eq!(reply["gear"], "g1");
+        assert!(!built_nothing(&host));
+    }
+
+    /// A rack re-checks each of its pinions in the same run, on the same budget: spur m0.3 z400
+    /// at 25 degrees, addendum 1.5, dedendum 1.6, shift -0.6, no backlash is the costliest rack
+    /// check found (27.4 million of the check's 52; plugin case `mate-rack-m03-400-pa25-backlash-0`).
+    /// One such pinion is re-checked; with two the second runs out of the run's budget.
+    #[test]
+    fn a_rack_with_too_many_large_pinions_is_refused_for_cost() {
+        let heavy = json!({"module": 0.3, "pressure_angle": 25, "addendum": 1.5, "dedendum": 1.6, "backlash": 0});
+        let pinion = with(&heavy, json!({"teeth": 400, "profile_shift_mode": "manual", "profile_shift": -0.6}));
+        for (pinions, accepted) in [(1, true), (2, false)] {
+            // g1 the rack, its pinions g2.. along it
+            let mut host = FakeHost::default();
+            execute(&mut host, "create", &json!({"type": "rack", "form": "straight", "teeth": 40, "rack_height": 12})).unwrap();
+            for i in 0..pinions {
+                let mate = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20, "rack_offset": -40.0 + 80.0 * i as f64});
+                execute(&mut host, "mate", &mate).unwrap();
+            }
+            host.document["gears"]["g1"]["spec"].as_object_mut().unwrap().extend(heavy.as_object().unwrap().clone());
+            for i in 0..pinions {
+                host.document["gears"][format!("g{}", i + 2)]["spec"].as_object_mut().unwrap().extend(pinion.as_object().unwrap().clone());
+            }
+            host.calls.clear();
+            let rack = with(&heavy, json!({"type": "rack", "form": "straight", "teeth": 40, "rack_height": 12, "face_width": 12}));
+            let result = edit(&mut host, "g1", rack);
+            if accepted {
+                result.unwrap();
+                continue;
+            }
+            let e = refused(result);
+            assert_eq!(e.field, "face_width", "{}", e.reason);
+            assert_eq!(
+                e.reason,
+                "this change cannot be checked: gear g1's partners g2 and g3 together take longer to re-check than one plugin run may, \
+                 so nothing was changed (each pair as it stands was accepted when it was mated): leave the face width as it was, or \
+                 delete the components of gears g2 and g3 (every gear meshing with gear g1: its backlash cannot change while it \
+                 meshes), give gear g1 some backlash with Edit Gear (the default 0.1 mm makes the checks quick) and mate again"
+            );
+            assert!(built_nothing(&host));
+        }
+    }
+
+    /// An external pair is re-checked in the order it was mated in, the picked gear (the link's
+    /// `a`) first, whichever gear is edited: the check's work differs a little with the order.
+    /// Spur m0.5 at 25 degrees, addendum 1.5, dedendum 1.6, no backlash, z302 with z400 (shift
+    /// -0.6) needs 103.58 million with the z302 gear first, under the check's 104 million, and
+    /// more than the limit with the z400 gear first. Saved by hand as g1 (picked) and g2: g2
+    /// rebuilt wider is re-checked as the mate checked it and accepted; with the link saved the
+    /// other way round, the same edit is refused for cost.
+    #[test]
+    fn an_external_pair_is_re_checked_in_the_order_it_was_mated_in() {
+        let teeth = |z: u32, shift: Value| {
+            with(&json!({"module": 0.5, "teeth": z, "pressure_angle": 25, "addendum": 1.5, "dedendum": 1.6, "backlash": 0}), shift)
+        };
+        let z302 = teeth(302, json!({"profile_shift_mode": "none"}));
+        let z400 = teeth(400, json!({"profile_shift_mode": "manual", "profile_shift": -0.6}));
+        let design = |picked: &str| {
+            let mut host = pair(json!({"bore_type": "none"}), json!({"bore_type": "none"}));
+            host.document["gears"]["g1"]["spec"].as_object_mut().unwrap().extend(z302.as_object().unwrap().clone());
+            host.document["gears"]["g2"]["spec"].as_object_mut().unwrap().extend(z400.as_object().unwrap().clone());
+            let other = if picked == "g1" { "g2" } else { "g1" };
+            host.document["links"] = json!([{"a": picked, "b": other, "kind": "gear"}]);
+            host
+        };
+        let wider = with(&z400, json!({"bore_type": "none", "face_width": 12}));
+        let mut host = design("g1");
+        let reply = edit(&mut host, "g2", wider.clone()).unwrap();
+        assert_eq!(reply["gear"], "g2");
+        let mut host = design("g2");
+        let e = refused(edit(&mut host, "g2", wider));
+        assert_eq!(e.field, "face_width", "{}", e.reason);
+        assert!(e.reason.starts_with("this change cannot be checked: gear g2 and gear g1 are too large a pair"), "{}", e.reason);
     }
 
     /// Spur g1 and a rack g2 of 10 teeth beside it (along +y from (20, -31.415927), the pinion's
     /// foot 5 p = 31.415927 along it, its middle space under it). The rack may change its tooth
     /// count while its pinion stays over it, its contact on the teeth through one pitch of travel
-    /// either way: with 12 teeth (75.40 mm) it does; with 5 (31.42 mm) the foot is the rack's end.
+    /// either way: with 12 teeth (75.40 mm) it does. With 5 (31.42 mm) the foot is the rack's end,
+    /// and no place along it would do: an edit never moves the pinion, and the pair check refuses
+    /// a rack of 5 teeth for this pinion wherever it stands (at the worst phase it needs 6), so the
+    /// refusal names the least tooth count, as the pair check does. With 6 (37.70 mm) the pinion
+    /// could stand over it, and the refusal says where (the foot is still past its end).
     #[test]
     fn a_rack_may_grow_but_not_leave_its_pinion() {
         let mut host = pair(json!({"root_fillet": false}), json!({"type": "rack", "teeth": 10, "rack_height": 12}));
@@ -697,9 +967,12 @@ mod tests {
         assert_eq!(e.field, "teeth", "{}", e.reason);
         assert_eq!(
             e.reason,
-            "gear g1 would stand past the end of the rack (31.42 mm along it; the rack would be 31.42 mm long): \
-             its contact must stay on the teeth through one tooth of travel either way"
+            "a rack of 5 teeth (31.42 mm long) is too short to keep gear g1 in mesh through one tooth of travel wherever it stands: \
+             use a rack of at least 6 teeth"
         );
+        let e = refused(edit(&mut host, "g2", with(&rack_g2(), json!({"teeth": 6}))));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1 would stand 31.42 mm along the rack, too near its end: on a rack of 6 teeth (37.70 mm long) it must stand "), "{}", e.reason);
         assert!(built_nothing(&host));
         edit(&mut host, "g2", with(&rack_g2(), json!({"rack_height": 15}))).unwrap();
         let e = refused(edit(&mut host, "g2", with(&rack_g2(), json!({"module": 2.5}))));
@@ -715,8 +988,10 @@ mod tests {
     /// Where the pinion stands along the rack is read where both now stand: a rack slid 25 mm
     /// (+y, its frame's x) leaves the pinion 31.415927 - 25 = 6.415927 along it, too near the start
     /// for one pitch of travel (the contact reaches 2 / tan 20 = 5.49 either way of the pitch
-    /// point), whatever its length; slid 30 mm the other way (foot 61.415927), 11 teeth (69.12 mm)
-    /// leave 1.42 mm past the contact's reach after a pitch of travel, 12 hold it.
+    /// point, so a foot needs 5.49 + p = 11.78 from either end), whatever its length; slid 30 mm
+    /// the other way (foot 61.415927), 11 teeth (69.12 mm) leave the end 7.70 mm ahead of the foot,
+    /// 1.42 mm ahead of the pitch point after a pitch of travel, 4.08 mm short of the contact's
+    /// reach; 12 hold it.
     #[test]
     fn a_rack_edit_reads_where_the_pinion_now_stands() {
         let slid = |dy: f64| {
@@ -727,10 +1002,14 @@ mod tests {
         };
         let mut host = slid(25.0);
         let e = refused(edit(&mut host, "g2", with(&rack_g2(), json!({"teeth": 14}))));
-        assert!(e.reason.contains("(6.42 mm along it; the rack would be 87.96 mm long)"), "{}", e.reason);
+        assert!(
+            e.reason.starts_with("gear g1 would stand 6.42 mm along the rack, too near its start: on a rack of 14 teeth (87.96 mm long) it must stand 11.78 to 76.18 mm along it"),
+            "{}",
+            e.reason
+        );
         let mut host = slid(-30.0);
         let e = refused(edit(&mut host, "g2", with(&rack_g2(), json!({"teeth": 11}))));
-        assert!(e.reason.contains("(61.42 mm along it; the rack would be 69.12 mm long)"), "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1 would stand 61.42 mm along the rack, too near its end: on a rack of 11 teeth (69.12 mm long)"), "{}", e.reason);
         edit(&mut host, "g2", with(&rack_g2(), json!({"teeth": 12}))).unwrap();
     }
 
@@ -747,10 +1026,113 @@ mod tests {
             assert!(built_nothing(&host));
             edit(&mut host, "g1", json!({"face_width": 4.5, "root_fillet": false})).unwrap();
         }
-        // the ring or rack edited: g1 z 0..10, the ring 2 wide from z 4.. would be 4..4.5
-        let mut host = pair(json!({"root_fillet": false}), json!({"type": "ring", "teeth": 60, "ring_rim": 5}));
-        let e = refused(edit(&mut host, "g2", with(&ring_g2(), json!({"face_width": 0.5}))));
+        // the ring or rack edited: g1 4 wide (z 0..4), its mate 10 wide placed mid-plane to
+        // mid-plane (z -3..7) and rebuilt 3.5 wide from its lower face (z -3..0.5)
+        for (mate, params) in [(json!({"type": "ring", "teeth": 60, "ring_rim": 5}), ring_g2()), (json!({"type": "rack", "teeth": 10, "rack_height": 12}), rack_g2())] {
+            let mut host = pair(json!({"root_fillet": false, "face_width": 4}), with(&mate, json!({"own_face_width": true, "face_width": 10})));
+            let e = refused(edit(&mut host, "g2", with(&params, json!({"face_width": 3.5}))));
+            assert_eq!(
+                (e.field, e.reason.as_str()),
+                ("face_width", "gear g2 would overlap gear g1 by only 0.50 mm along the axis (at least 1 mm)"),
+                "{mate}"
+            );
+            assert!(built_nothing(&host));
+            edit(&mut host, "g2", with(&params, json!({"face_width": 4.5}))).unwrap();
+        }
+    }
+
+    /// A rack under a rack and pinion coupling Gears does not track (its link lost from the saved
+    /// data, its pinion still there) keeps its teeth: no pinion is known to keep over it.
+    #[test]
+    fn a_rack_under_an_untracked_coupling_keeps_its_teeth() {
+        let mut host = pair(json!({"root_fillet": false}), json!({"type": "rack", "teeth": 10, "rack_height": 12}));
+        host.document["links"] = json!([]);
+        let e = refused(edit(&mut host, "g2", with(&rack_g2(), json!({"teeth": 4}))));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert!(
+            e.reason.starts_with("gear g2's slider joint g2 Slide has a rack and pinion link to g1 Axis (gear g1) that Gears does not track, so its teeth cannot change"),
+            "{}",
+            e.reason
+        );
+        assert!(built_nothing(&host));
+        // its height is free
+        edit(&mut host, "g2", with(&rack_g2(), json!({"rack_height": 15}))).unwrap();
+        // with the link stored the tooth count may change, and is checked
+        let mut host = pair(json!({"root_fillet": false}), json!({"type": "rack", "teeth": 10, "rack_height": 12}));
+        edit(&mut host, "g2", with(&rack_g2(), json!({"teeth": 12}))).unwrap();
+        assert_eq!(refused(edit(&mut host, "g2", with(&rack_g2(), json!({"teeth": 4})))).field, "teeth");
+    }
+
+    /// A straight rack's width does not change where it holds its pinion: a rack driven off its
+    /// pinion (foot 6.42, under the 11.78 it needs) may still be rebuilt wider; a helical one
+    /// (its teeth slanting by w tan 20 over its width) is held to its pinion.
+    #[test]
+    fn only_a_slanting_rack_s_width_is_held_to_its_pinion() {
+        let slid = |pinion: Value, mate: Value| {
+            let mut host = pair(pinion, mate);
+            host.parts[1].transform.as_mut().unwrap()[3][1] += 25.0;
+            host
+        };
+        let mut host = slid(json!({"root_fillet": false}), json!({"type": "rack", "teeth": 10, "rack_height": 12}));
+        edit(&mut host, "g2", with(&rack_g2(), json!({"face_width": 12}))).unwrap();
+        let mut host = slid(json!({"type": "helical", "hand": "right"}), json!({"type": "rack", "teeth": 10, "rack_height": 12}));
+        let helical = json!({"type": "rack", "form": "helical", "helix_angle": 20, "hand": "left", "teeth": 10, "rack_height": 12});
+        let e = refused(edit(&mut host, "g2", with(&helical, json!({"face_width": 12}))));
         assert_eq!(e.field, "face_width", "{}", e.reason);
+        assert!(e.reason.contains("too near its start"), "{}", e.reason);
+    }
+
+    /// A rack z20 (125.66 mm) with two pinions, g2 at rack_offset -40 (foot 22.83) and g3 at +20
+    /// (foot 82.83): with 16 teeth (100.53 mm) both stand 11.78 mm or more from either end; with
+    /// 14 (87.96 mm) g3 is 5.13 mm from the end and the edit is refused naming g3, not g2.
+    #[test]
+    fn a_rack_edit_that_would_lose_one_of_two_pinions_names_it() {
+        let mut host = FakeHost::default();
+        let rack = json!({"type": "rack", "form": "straight", "teeth": 20, "rack_height": 12});
+        execute(&mut host, "create", &rack).unwrap();
+        for offset in [-40, 20] {
+            execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20, "rack_offset": offset})).unwrap();
+        }
+        edit(&mut host, "g1", with(&rack, json!({"teeth": 16}))).unwrap();
+        host.calls.clear();
+        let e = refused(edit(&mut host, "g1", with(&rack, json!({"teeth": 14}))));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert!(e.reason.starts_with("gear g3 would stand 82.83 mm along the rack, too near its end"), "{}", e.reason);
+        assert!(built_nothing(&host));
+    }
+
+    /// A pinion g1 with a ring g2, an external mate g3 (4 wide) and g4 on its shaft below: a wider g1 is
+    /// re-checked with every mesh (each mate's saved spec made unfit by hand in turn names that
+    /// mate), and the shaft neighbour below is not in its way.
+    #[test]
+    fn an_edit_re_checks_every_link_of_a_gear() {
+        let make = || {
+            let mut host = pair(json!({"root_fillet": false}), json!({"type": "ring", "teeth": 60, "ring_rim": 5}));
+            execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 30, "angle": 180, "own_face_width": true, "face_width": 4})).unwrap();
+            execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "same_shaft", "side": "below", "gap": 0, "teeth": 18, "face_width": 10})).unwrap();
+            host.calls.clear();
+            host
+        };
+        let wider = json!({"root_fillet": false, "face_width": 12});
+        let mut host = make();
+        edit(&mut host, "g1", wider.clone()).unwrap();
+        for (mate, addendum, dedendum) in [("g2", 1.5, 1.6), ("g3", 1.5, 2.0)] {
+            let mut host = make();
+            host.document["gears"][mate]["spec"]["addendum"] = json!(addendum);
+            host.document["gears"][mate]["spec"]["dedendum"] = json!(dedendum);
+            let e = refused(edit(&mut host, "g1", wider.clone()));
+            assert_eq!(e.field, "face_width", "{mate}: {}", e.reason);
+            assert!(e.reason.starts_with(&format!("with this change gear g1 no longer meshes with gear {mate}: ")), "{mate}: {}", e.reason);
+            assert!(built_nothing(&host));
+        }
+        // a refused width names the mate it concerns: g3, 4 wide mid-plane to mid-plane (z 3..7),
+        // is left with 0.5 mm of overlap, the ring (z 0..10) with 3.5
+        let mut host = make();
+        let e = refused(edit(&mut host, "g1", json!({"root_fillet": false, "face_width": 3.5})));
+        assert_eq!(
+            (e.field, e.reason.as_str()),
+            ("face_width", "gear g1 would overlap gear g3 by only 0.50 mm along the axis (at least 1 mm)")
+        );
     }
 
     /// A herringbone ring keeps its face width while it meshes, as a herringbone wheel does.
@@ -773,6 +1155,202 @@ mod tests {
         execute(&mut host, "mate", &json!({"gear_id": "g2", "relation": "meshes", "size_by": "teeth", "teeth": 20, "angle": 0})).unwrap();
         let reply = edit(&mut host, "g1", json!({"face_width": 12, "root_fillet": false})).unwrap();
         assert_eq!(reply["warnings"], json!([]));
+    }
+
+    /// The refusal of a re-check given up for cost (fix round 5's minors): when the run's budget
+    /// ran out after earlier re-checks had spent a hundredth of it or more, the partners are too
+    /// many together, and only those that cost that much are named (not a crossed or a small
+    /// mate), with this one and the way out; a pair that had (nearly) all the budget, its own
+    /// check's limit, is too large a pair by itself, even when a cheap re-check came first.
+    #[test]
+    fn a_cost_refusal_names_the_costly_partners_and_the_way_out() {
+        use super::{cost_reason, RUN_WORK};
+        let spent = |list: &[(&str, u64)]| list.iter().map(|(g, w)| (g.to_string(), *w)).collect::<Vec<_>>();
+        let mates: Vec<String> = ["g2", "g3", "g4", "g5", "g6"].iter().map(|g| g.to_string()).collect();
+        let reason = cost_reason("g1", "g5", "root_fillet", true, &spent(&[("g2", 0), ("g3", 150_000_000), ("g4", 1_000_000)]), &mates);
+        assert_eq!(
+            reason,
+            "this change cannot be checked: gear g1's partners g3 and g5 together take longer to re-check than one plugin run may, \
+             so nothing was changed (each pair as it stands was accepted when it was mated): leave the root fillet as it was, or \
+             delete the components of gears g2, g3, g4, g5 and g6 (every gear meshing with gear g1: its backlash cannot change while it \
+             meshes), give gear g1 some backlash with Edit Gear (the default 0.1 mm makes the checks quick) and mate again"
+        );
+        // earlier re-checks that each spent under a hundredth but together more: those that spent
+        // any work are named, with this one
+        let small = RUN_WORK * 3 / 1000;
+        let reason = cost_reason("g1", "g7", "face_width", true, &spent(&[("g2", small), ("g3", 0), ("g4", small), ("g5", small), ("g6", small)]), &mates);
+        assert!(reason.contains("gear g1's partners g2, g4, g5, g6 and g7 together take longer"), "{reason}");
+        // one mate to delete is "gear", not "gears"
+        let reason = cost_reason("g1", "g3", "face_width", true, &spent(&[("g2", RUN_WORK / 2)]), &["g3".to_string()]);
+        assert!(reason.contains("delete the components of gear g3 (every gear"), "{reason}");
+        // earlier re-checks that spent under a hundredth in all: this pair had nearly all of the budget
+        let reason = cost_reason("g1", "g5", "teeth", true, &spent(&[("g2", RUN_WORK / 100 - 1)]), &mates);
+        assert_eq!(
+            reason,
+            "this change cannot be checked: gear g1 and gear g5 are too large a pair to re-check within a plugin run, \
+             so nothing was changed (the pair as it stands was accepted when it was mated); leave the teeth as they were"
+        );
+        // stopped at its own limit
+        assert!(cost_reason("g1", "g2", "face_width", false, &[], &mates).ends_with("leave the face width as it was"));
+    }
+
+    /// Deletes gear `id`'s component as SolidCraft's component.delete does (commands.md, "A gear
+    /// deleted by hand in a compound train"): the component, the joints of its placement and
+    /// every link through them.
+    fn delete_component(host: &mut FakeHost, id: &str) {
+        let component = host.document["gears"][id]["component"].as_str().unwrap().to_string();
+        let index = host.parts.iter().position(|p| p.name == component).unwrap();
+        let occurrence = json!(host.parts[index].occurrence_id);
+        host.parts.remove(index);
+        let gone: Vec<u64> = host.joints.iter().filter(|j| j.a == occurrence || j.b == occurrence).map(|j| j.id).collect();
+        assert!(!gone.is_empty(), "{id} has no joint");
+        host.joints.retain(|j| !gone.contains(&j.id));
+        host.motion_links.retain(|l| !gone.contains(&l.a) && !gone.contains(&l.b));
+    }
+
+    /// The way out the "too many large partners" refusal names, walked: g1 with three heavy
+    /// partners ([`heavy_gear_with`]) is refused for cost; with only the partners' bodies deleted
+    /// SolidCraft's links stay and still lock g1's backlash; with their components deleted g1 takes
+    /// backlash 0.1 with Edit Gear, a new partner copies it (the mate checks quickly), and the edit
+    /// first refused is accepted. A ring or a rack takes the same path: its pinion's component
+    /// deleted, it takes another backlash, and a pinion mated to it again copies that.
+    #[test]
+    fn a_gear_refused_for_cost_takes_the_way_out_its_refusal_names() {
+        let g1 = with(&heavy(), json!({"type": "helical", "hand": "right", "bore_type": "none"}));
+        let mut host = heavy_gear_with(3);
+        let e = refused(edit(&mut host, "g1", with(&g1, json!({"root_fillet": false}))));
+        assert!(e.reason.contains("delete the components of gears g2, g3 and g4"), "{}", e.reason);
+        // the bodies alone: the gear links stay and lock the backlash
+        let mut bodies_only = heavy_gear_with(3);
+        for i in 1..=3 {
+            bodies_only.parts[i].bodies.clear();
+        }
+        let e = refused(edit(&mut bodies_only, "g1", with(&g1, json!({"backlash": 0.1}))));
+        assert_eq!(e.field, "backlash", "{}", e.reason);
+        assert!(e.reason.contains("that Gears does not track"), "{}", e.reason);
+        // the components: the backlash is free
+        for id in ["g2", "g3", "g4"] {
+            delete_component(&mut host, id);
+        }
+        let with_backlash = with(&g1, json!({"backlash": 0.1}));
+        edit(&mut host, "g1", with_backlash.clone()).unwrap();
+        for angle in [0, 120, 240] {
+            let reply = execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 400, "angle": angle, "bore_type": "none"})).unwrap();
+            assert_eq!(reply["partner"]["backlash"], 0.1, "{reply}");
+        }
+        let reply = edit(&mut host, "g1", with(&with_backlash, json!({"root_fillet": false}))).unwrap();
+        assert_eq!(reply["gear"], "g1");
+
+        // a ring around a pinion, and a pinion on a rack: the same path
+        for (g1, mate, partner) in [
+            (json!({"root_fillet": false}), json!({"type": "ring", "teeth": 60, "ring_rim": 5}), json!({"type": "ring", "teeth": 60, "ring_rim": 5})),
+            (json!({"type": "rack", "form": "straight", "teeth": 20, "rack_height": 12}), json!({"teeth": 20}), json!({"teeth": 20})),
+        ] {
+            let mut host = FakeHost::default();
+            execute(&mut host, "create", &g1).unwrap();
+            execute(&mut host, "mate", &with(&json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth"}), mate)).unwrap();
+            assert_eq!(refused(edit(&mut host, "g1", with(&g1, json!({"backlash": 0.2})))).field, "backlash");
+            delete_component(&mut host, "g2");
+            edit(&mut host, "g1", with(&g1, json!({"backlash": 0.2}))).unwrap();
+            let reply = execute(&mut host, "mate", &with(&json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth"}), partner)).unwrap();
+            assert_eq!(reply["partner"]["backlash"], 0.2, "{g1}: {reply}");
+        }
+    }
+
+    /// A helical pair narrowed until the overlap of its teeth no longer makes its contact ratio up
+    /// to 1 is refused on face_width, saying so for the edit (the teeth and shift that could raise
+    /// it are locked while the gears mesh): helical z20 + z40 at 30 degrees, helix 45, addendum
+    /// 0.5, dedendum 0.75, no shift: transverse ratio 0.451, overlap ratio 1.125 at width 10,
+    /// 0.450 at width 4 (0.90 in all).
+    #[test]
+    fn a_narrowed_helical_pair_s_contact_ratio_is_refused_for_the_edit() {
+        let short = json!({"type": "helical", "hand": "right", "pressure_angle": 30, "helix_angle": 45, "addendum": 0.5, "dedendum": 0.75,
+            "profile_shift_mode": "none", "bore_type": "none"});
+        let mut host = pair(short.clone(), json!({}));
+        let e = refused(edit(&mut host, "g1", with(&short, json!({"face_width": 4}))));
+        assert_eq!(e.field, "face_width", "{}", e.reason);
+        assert_eq!(
+            e.reason,
+            "with this change gear g1 and gear g2 would mesh with a contact ratio of 0.90, under 1: the face is too narrow for the teeth \
+             to overlap enough at this helix angle (the teeth and shift cannot change while they mesh), so keep it wider"
+        );
+        assert!(built_nothing(&host));
+        edit(&mut host, "g1", with(&short, json!({"face_width": 6}))).unwrap();
+    }
+
+    /// The overlap ratio counts only the axial length the two gears share, not the narrower face
+    /// width: an edit keeps a gear's lower face, so narrowing the wider gear of a pair whose
+    /// narrower one stands mid-plane to mid-plane leaves less shared than the narrower face.
+    /// Helical m2 z20 at 20 degrees, helix 20, addendum 0.5, 10 wide, with a partner of its own
+    /// width 4 (z 3..7): rebuilt 4.5 wide (z 0..4.5) the two share 1.5 mm, more than the 1 mm
+    /// rule, and the overlap ratio is 1.5 sin 20 / (2 pi) = 0.082, not the 0.218 of 4 mm. The
+    /// same for a ring (z60) and a rack around and beside that pinion, and with the ring or rack
+    /// the one rebuilt (the pinion 4 wide, z 0..4; its mate 10 wide, z -3..7, rebuilt 4.5 wide,
+    /// z -3..1.5). Each pair as mated is accepted, and each rebuilt 7 wide (4 mm shared again) is too.
+    #[test]
+    fn a_narrowed_pair_s_overlap_ratio_counts_only_the_length_they_share() {
+        let pinion = json!({"type": "helical", "hand": "right", "module": 2, "teeth": 20, "helix_angle": 20, "addendum": 0.5,
+            "bore_type": "none"});
+        let own = json!({"own_face_width": true, "face_width": 4});
+        let cases = [
+            (json!({"teeth": 40}), Value::Null, "0.89"),
+            (json!({"type": "ring", "teeth": 60, "ring_rim": 5}), json!({"type": "ring", "form": "helical", "teeth": 60, "ring_rim": 5}), "0.94"),
+            (json!({"type": "rack", "teeth": 10, "rack_height": 12}), json!({"type": "rack", "form": "helical", "teeth": 10, "rack_height": 12}), "0.92"),
+        ];
+        for (mate, _, total) in &cases {
+            let mut host = pair(with(&pinion, json!({"face_width": 10})), with(mate, own.clone()));
+            let e = refused(edit(&mut host, "g1", with(&pinion, json!({"face_width": 4.5}))));
+            assert_eq!(e.field, "face_width", "{mate}: {}", e.reason);
+            assert_eq!(
+                e.reason,
+                format!(
+                    "with this change gear g1 and gear g2 would mesh with a contact ratio of {total}, under 1: the face is too narrow for the teeth \
+                     to overlap enough at this helix angle (the teeth and shift cannot change while they mesh), so keep it wider"
+                ),
+                "{mate}"
+            );
+            assert!(built_nothing(&host));
+            edit(&mut host, "g1", with(&pinion, json!({"face_width": 7}))).unwrap();
+        }
+        for (mate, params, total) in cases.iter().skip(1) {
+            let mut host = pair(with(&pinion, json!({"face_width": 4})), with(mate, json!({"own_face_width": true, "face_width": 10})));
+            let hand = host.document["gears"]["g2"]["spec"]["hand"].clone();
+            let params = with(params, json!({"helix_angle": 20, "hand": hand, "addendum": 0.5, "module": 2}));
+            let e = refused(edit(&mut host, "g2", with(&params, json!({"face_width": 4.5}))));
+            assert_eq!(e.field, "face_width", "{mate}: {}", e.reason);
+            assert!(e.reason.starts_with(&format!("with this change gear g2 and gear g1 would mesh with a contact ratio of {total}, under 1")), "{mate}: {}", e.reason);
+            assert!(built_nothing(&host));
+            edit(&mut host, "g2", with(&params, json!({"face_width": 7}))).unwrap();
+        }
+    }
+
+    /// A rack with a stored link to one pinion and a coupling Gears does not track to another
+    /// (that pinion deleted by hand): its tooth count is locked by the untracked coupling, and
+    /// the refusal says so (not that it meshes with the stored mate); what the stored mate allows
+    /// otherwise, it may.
+    #[test]
+    fn a_rack_with_a_stored_link_and_an_untracked_coupling_keeps_its_teeth() {
+        let mut host = FakeHost::default();
+        let rack = json!({"type": "rack", "form": "straight", "teeth": 20, "rack_height": 12});
+        execute(&mut host, "create", &rack).unwrap();
+        for offset in [-40, 20] {
+            execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20, "rack_offset": offset})).unwrap();
+        }
+        // g3 deleted by hand: its coupling to g1 Slide stays
+        host.parts[2].bodies.clear();
+        host.calls.clear();
+        let e = refused(edit(&mut host, "g1", with(&rack, json!({"teeth": 22}))));
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert_eq!(
+            e.reason,
+            "gear g1's slider joint g1 Slide has a rack and pinion link to g3 Axis (gear g3) that Gears does not track, so its teeth \
+             cannot change: delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again"
+        );
+        assert!(built_nothing(&host));
+        // a field the stored mate locks still names the mate
+        let e = refused(edit(&mut host, "g1", with(&rack, json!({"module": 2.5}))));
+        assert!(e.reason.starts_with("gear g1 meshes with g2, so its module cannot change"), "{}", e.reason);
+        edit(&mut host, "g1", with(&rack, json!({"rack_height": 15}))).unwrap();
     }
 
     #[test]

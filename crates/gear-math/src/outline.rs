@@ -25,6 +25,47 @@ const AREA_SUBDIVISIONS: usize = 50;
 /// within this of the base circle) and whose tooth spaces close above the root circle; a root
 /// fillet shorter than this, just inside that boundary, is left out ([`fillet_fits`]).
 pub const MIN_SPLINE_CHORD: f64 = 0.001;
+/// The shortest arc chord the outline of a valid gear has, mm. On real builds SolidCraft refuses
+/// to extrude an outline holding an arc of a chord of 1e-5 to 2e-5 mm ("SMLib's result is not a
+/// closed solid", "no closed profiles") and builds one of 2.5e-5 mm and more (below about 7e-6 mm
+/// the arc's ends are joined and it builds again); twice the largest failure
+/// (docs/reference/commands.md, "The shortest arc").
+pub const MIN_ARC_CHORD: f64 = 4e-5;
+/// The smallest sweep of an arc of the outline of a valid gear, radians. SolidCraft refuses to
+/// extrude an outline holding an arc of a sweep of 1e-6 to 4.5e-6 rad at radii of 34 to 795 mm
+/// ("a NURBS form that is not its analytic surface"), and built every one of 6e-6 rad tried, at
+/// radii of 13 to 973 mm (commands.md, "The shortest arc"). The root arc of a pinned test design
+/// (spur m0.3 z400 at 14.5 degrees, 1.5 / 2, backlash 0) sweeps 6.8e-6 rad.
+pub const MIN_ARC_SWEEP: f64 = 6e-6;
+
+/// Whether SolidCraft builds an arc of `radius` that sweeps `sweep` radians as part of an
+/// outline: its chord at least [`MIN_ARC_CHORD`] and its sweep at least [`MIN_ARC_SWEEP`].
+pub fn arc_drawable(radius: f64, sweep: f64) -> bool {
+    sweep >= MIN_ARC_SWEEP && 2.0 * radius * (sweep / 2.0).sin() >= MIN_ARC_CHORD
+}
+
+/// Which arc of an outline SolidCraft would not build ([`arc_drawable`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShortArc {
+    /// The arc on the tip circle (the teeth come close to a point).
+    Tip,
+    /// The arc on the root circle (the tooth spaces come close to closing).
+    Root,
+}
+
+/// The first arc about the gear's centre in `segs` (one tooth of `d`, as [`tooth_segments`] gives
+/// it) that SolidCraft would not build, and which circle it lies on.
+pub fn short_arc(d: &CylDims, segs: &[Seg]) -> Option<ShortArc> {
+    segs.iter().find_map(|seg| match seg {
+        Seg::Arc { centre, from, to } if *centre == [0.0, 0.0] => {
+            let (r, sweep) = (from[0].hypot(from[1]), (to[1].atan2(to[0]) - from[1].atan2(from[0])).rem_euclid(2.0 * std::f64::consts::PI));
+            let on = if (r - d.tip_r).abs() < (r - d.root_r).abs() { ShortArc::Tip } else { ShortArc::Root };
+            (!arc_drawable(r, sweep)).then_some(on)
+        }
+        _ => None,
+    })
+}
+
 /// Fillet radius as a multiple of the normal module (the rack tip radius).
 /// Uses the normal module in the transverse plane, without helix correction, by choice.
 const FILLET_RADIUS_PER_MODULE: f64 = 0.38;
@@ -114,7 +155,11 @@ fn fitted_fillet(d: &CylDims, flank: &Flank, teeth: u32) -> (Fillet, bool) {
     let fits = |f: &Fillet| f.root_point[1].atan2(f.root_point[0]) >= middle;
     let full = fillet_circle(d, flank, FILLET_RADIUS_PER_MODULE * d.m_n);
     if fits(&full) {
-        return (full, false);
+        // The root arc left between two full fillets; one too short to build is left out and
+        // the fillets taken to meet (their ends then move together by less than its chord).
+        let sweep = 2.0 * std::f64::consts::PI / teeth as f64 + 2.0 * full.root_point[1].atan2(full.root_point[0]);
+        let meets = sweep >= 1e-9 && !arc_drawable(d.root_r, sweep);
+        return (full, meets);
     }
     let (mut lo, mut hi) = (0.0, full.radius);
     for _ in 0..100 {
@@ -629,6 +674,170 @@ mod tests {
             }
         }
         assert!(near > 100, "{near}");
+    }
+
+    /// The arcs of the outline a gear is built from, each as (radius, sweep in radians): a wheel's
+    /// as it asks for its fillet, a ring's from its virtual gear (as `build_teeth` draws it).
+    fn arcs(s: &GearSpec) -> Vec<(f64, f64)> {
+        let segs = match s.gear_type {
+            GearType::Ring => tooth_segments(&cyl_dims(&crate::dims::ring_virtual(s)), s.teeth, false),
+            _ => tooth_segments(&cyl_dims(s), s.teeth, s.print.root_fillet),
+        };
+        segs.into_iter()
+            .filter_map(|seg| match seg {
+                Seg::Arc { centre: [0.0, 0.0], from, to } => {
+                    Some((from[0].hypot(from[1]), (to[1].atan2(to[0]) - from[1].atan2(from[0])).rem_euclid(2.0 * PI)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether every arc of `s`'s outline is one SolidCraft builds ([`arc_drawable`]).
+    fn arcs_build(s: &GearSpec) -> bool {
+        arcs(s).into_iter().all(|(r, sweep)| arc_drawable(r, sweep))
+    }
+
+    /// Every arc of a gear `validate` accepts can be built. SolidCraft refuses to extrude an
+    /// outline with an arc of a chord of 1e-5 to 2e-5 mm ("not a closed solid", "no closed
+    /// profiles") or of a sweep of 1e-6 to 4.5e-6 rad ("a NURBS form that is not its analytic
+    /// surface"; real builds, docs/reference/commands.md, "The shortest arc"). Such arcs appear
+    /// at boundaries where a piece of the outline shrinks to a point, each checked here from
+    /// 1e-9 to 1e-2 module inside it:
+    ///
+    /// - a wheel's root arc where its tooth spaces close above the root circle (the dedendum,
+    ///   bisected), without a fillet and with one (which may be left out there);
+    /// - a filleted wheel's root arc where the full fillet stops fitting the space (the
+    ///   dedendum at which the outline loses its root arc, bisected);
+    /// - a wheel's tip arc where its teeth come to a point (the manual profile shift, bisected);
+    /// - a ring's root arc (its virtual gear's tip) where its spaces come to a point at the root
+    ///   (the dedendum, bisected).
+    #[test]
+    fn every_arc_of_a_valid_gear_can_be_built() {
+        use crate::spec::{Bore, ShiftMode};
+        let gear = |m: f64, z: u32, pa: f64, ha: f64, hf: f64, shift: ShiftMode, backlash: f64, fillet: bool| {
+            let mut s = GearSpec { module: m, teeth: z, pressure_angle_deg: pa, addendum: ha, dedendum: hf, shift, ..GearSpec::default() };
+            s.centre.bore = Bore::None;
+            s.print.backlash = backlash;
+            s.print.root_fillet = fillet;
+            s
+        };
+        // The value of `at` just on the side of the boundary where `inside` holds, within 1e-15.
+        let boundary = |at: &dyn Fn(f64) -> bool, mut inside: f64, mut outside: f64| {
+            for _ in 0..70 {
+                let mid = (inside + outside) / 2.0;
+                if at(mid) {
+                    inside = mid;
+                } else {
+                    outside = mid;
+                }
+            }
+            (inside, (outside - inside).signum())
+        };
+        let below = [1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2];
+        let mut full_fillet_edges = 0;
+        let mut checked = 0;
+        let mut check = |s: GearSpec, what: &str| {
+            if s.validate().is_ok() {
+                checked += 1;
+                assert!(arcs_build(&s), "{what}: m{} z{} pa{} {}/{} {:?} b{}: {:?}", s.module, s.teeth, s.pressure_angle_deg, s.addendum, s.dedendum, s.shift, s.print.backlash, arcs(&s));
+            }
+        };
+        let closes = |s: &GearSpec| matches!(s.validate(), Err(e) if e.reason.starts_with("the tooth spaces close"));
+        for &m in &[0.3, 1.0, 5.0, 20.0] {
+            for &z in &[30u32, 31, 50, 100, 400] {
+                for &pa in &[14.5, 20.0, 22.5, 25.0, 27.5, 30.0] {
+                    for &backlash in &[0.0, 0.1] {
+                        for &fillet in &[false, true] {
+                            let at = |hf: f64| gear(m, z, pa, 1.0, hf, ShiftMode::None, backlash, fillet);
+                            // where the spaces close (the half tooth at the flank's start reaches half the pitch)
+                            let open = |hf: f64| !closes(&gear(m, z, pa, 1.0, hf, ShiftMode::None, backlash, false));
+                            if !open(1.1) {
+                                continue;
+                            }
+                            let top = if open(2.0) { 2.0 } else { boundary(&open, 1.1, 2.0).0 };
+                            if !open(2.0) {
+                                let (edge, dir) = boundary(&open, 1.1, 2.0);
+                                for b in below {
+                                    check(at(edge - dir * b), "closing");
+                                }
+                            }
+                            if fillet {
+                                // where the full fillet stops fitting: the last segment is no longer an arc
+                                let has_root_arc = |hf: f64| matches!(tooth_segments(&cyl_dims(&at(hf)), z, true).last(), Some(Seg::Arc { .. }));
+                                if has_root_arc(1.1) && !has_root_arc(top) {
+                                    let (edge, dir) = boundary(&has_root_arc, 1.1, top);
+                                    full_fillet_edges += 1;
+                                    for b in below {
+                                        // spaces that are open without the fillet are not refused as closing with it
+                                        assert!(!closes(&at(edge - dir * b)), "m{m} z{z} pa{pa} b{backlash}: refused at {}", edge - dir * b);
+                                        check(at(edge - dir * b), "full fillet");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for &m in &[0.3, 1.0, 5.0, 20.0] {
+            for &z in &[4u32, 5, 6, 8, 10, 12] {
+                for &pa in &[14.5, 20.0, 30.0] {
+                    let at = |x: f64| gear(m, z, pa, 1.0, 1.25, ShiftMode::Manual(x), 0.0, false);
+                    let blunt = |x: f64| crate::dims::cyl_dims(&at(x)).tip_land > 0.0;
+                    if !blunt(-0.6) || blunt(1.0) {
+                        continue;
+                    }
+                    let (edge, dir) = boundary(&blunt, -0.6, 1.0);
+                    for b in below {
+                        check(at(edge - dir * b), "tip");
+                    }
+                }
+            }
+        }
+        for &m in &[0.3, 1.0, 5.0, 20.0] {
+            for &z in &[10u32, 20, 30, 60, 100, 300] {
+                for &pa in &[14.5, 20.0, 30.0] {
+                    let at = |hf: f64| GearSpec { gear_type: GearType::Ring, ring_rim: 5.0 * m, ..gear(m, z, pa, 1.0, hf, ShiftMode::None, 0.0, false) };
+                    let open = |hf: f64| crate::dims::cyl_dims(&crate::dims::ring_virtual(&at(hf))).tip_land > 0.0;
+                    if open(2.0) || !open(1.1) {
+                        continue;
+                    }
+                    let (edge, dir) = boundary(&open, 1.1, 2.0);
+                    for b in below {
+                        check(at(edge - dir * b), "ring root");
+                    }
+                }
+            }
+        }
+        assert!(full_fillet_edges > 50, "{full_fillet_edges}");
+        assert!(checked > 500, "{checked}");
+    }
+
+    /// Between two full fillets a root arc too short to build is left out and the fillets meet:
+    /// spur m5 z30 at 25 degrees, dedendum 1.336821155645309, backlash 0, fillet on, had a root
+    /// arc of 2e-6 rad and failed to extrude in SolidCraft ("a NURBS form that is not its
+    /// analytic surface"); without the arc it builds (87505.906 mm³ at width 5, 152 faces). With
+    /// dedendum 1.3366 the arc (1.0e-5 rad) is kept.
+    #[test]
+    fn a_root_arc_too_short_between_full_fillets_is_left_out() {
+        use crate::spec::{Bore, ShiftMode};
+        let gear = |hf: f64| {
+            let mut s = GearSpec { module: 5.0, teeth: 30, pressure_angle_deg: 25.0, dedendum: hf, shift: ShiftMode::None, ..GearSpec::default() };
+            s.centre.bore = Bore::None;
+            s.print.backlash = 0.0;
+            s
+        };
+        let tight = gear(1.336821155645309);
+        assert_eq!(tight.validate(), Ok(()));
+        let d = cyl_dims(&tight);
+        assert!(fillet_fits(&d, 30));
+        let sg = tooth_segments(&d, 30, true);
+        assert!(matches!(sg.last(), Some(Seg::Spline { .. })), "{:?}", sg.last());
+        assert!(arcs_build(&tight), "{:?}", arcs(&tight));
+        let roomy = gear(1.3366);
+        assert!(matches!(tooth_segments(&cyl_dims(&roomy), 30, true).last(), Some(Seg::Arc { .. })));
+        assert!(arcs_build(&roomy), "{:?}", arcs(&roomy));
     }
 
     /// The reviewer's gears just inside the boundary (backlash 0): their fitted fillet's chord is under

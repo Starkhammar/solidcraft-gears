@@ -829,6 +829,14 @@ pub(crate) mod tests {
             assert!(p.get(key).is_none(), "{key} in {p}");
         }
         assert_eq!((&p["form"], &p["hand"], &p["ring_rim"]), (&json!("helical"), &json!("left"), &json!(6.0)));
+        // a straight ring, as a spur gear, has no helix keys
+        let straight_ring = GearSpec { ring_rim: 7.0, ..ring_or_rack(GearType::Ring, 60, Form::Straight) };
+        assert_eq!(straight_ring.validate(), Ok(()));
+        let p = to_params(&straight_ring, &placement, None);
+        assert!(p.get("helix_angle").is_none() && p.get("hand").is_none() && p.get("rack_height").is_none(), "{p}");
+        assert_eq!((&p["form"], &p["ring_rim"]), (&json!("straight"), &json!(7.0)));
+        let back = parse(p).unwrap();
+        assert_eq!((back.spec, back.placement), (straight_ring, placement.clone()));
         let straight = to_params(&ring_or_rack(GearType::Rack, 10, Form::Straight), &placement, None);
         assert!(straight.get("helix_angle").is_none() && straight.get("hand").is_none() && straight.get("ring_rim").is_none());
         assert_eq!(straight["rack_height"], 12.0);
@@ -876,6 +884,75 @@ pub(crate) mod tests {
         let default = shown_for(json!({}));
         assert!(default.iter().any(|k| k == "bore_diameter") && default.iter().any(|k| k == "keyway"), "{default:?}");
         assert!(!default.iter().any(|k| k == "form"), "{default:?}");
+    }
+
+    /// A herringbone rack is refused on `form` (SolidCraft's own dialog refuses it first, unnamed:
+    /// commands.md, "A conditional choice"; a stored or scripted value reaching the plugin is
+    /// refused here, on the field the dialog shows).
+    #[test]
+    fn a_herringbone_rack_is_refused_on_form() {
+        let e = parse(json!({"type": "rack", "form": "herringbone"})).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("form", "a rack is straight or helical"));
+        assert!(parse(json!({"type": "ring", "form": "herringbone"})).is_ok());
+    }
+
+    /// Every create field the dialog shows for `gear_type`, every other field at its default,
+    /// sorted: the fields without a condition and the conditional ones [`shown`].
+    fn visible_for(manifest: &Value, gear_type: &str, set: &Value) -> Vec<String> {
+        let props = manifest["runtime"]["entries"][0]["input_schema"]["properties"].as_object().unwrap();
+        let mut given: serde_json::Map<String, Value> = props.iter().filter_map(|(k, p)| Some((k.clone(), p.get("default")?.clone()))).collect();
+        given.insert("type".into(), json!(gear_type));
+        given.extend(set.as_object().unwrap().clone());
+        let mut keys = shown(props, &given);
+        keys.extend(props.iter().filter(|(_, p)| p.get("x-solidcraft-visible-when").is_none()).map(|(k, _)| k.clone()));
+        keys.sort();
+        keys
+    }
+
+    /// What the dialog shows for the four wheel types is unchanged by rings and racks: the
+    /// fields shown for each type (every other field at its default; with the shift, keyway, hub,
+    /// set screw and spokes switched on; with a D bore) are those the 0.2.0 manifest (commit
+    /// 9891495) shows by the same rule, written out here (compared with that manifest once, when
+    /// this test was written).
+    #[test]
+    fn the_wheel_types_show_the_fields_they_showed() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
+        let base = [
+            "addendum", "axis", "backlash", "body_style", "bore_diameter", "bore_oversize", "bore_type", "dedendum", "face_width", "hub",
+            "keyway", "module", "pos_x", "pos_y", "pos_z", "pressure_angle", "profile_shift_mode", "root_fillet", "teeth", "type",
+        ];
+        let on = json!({"profile_shift_mode": "manual", "keyway": true, "hub": true, "set_screw": "M3", "body_style": "spokes"});
+        let switched_on = [
+            "body_count", "hub_diameter", "hub_height", "keyway_depth", "keyway_width", "nut_trap", "profile_shift", "rim_thickness",
+            "set_screw", "web_thickness",
+        ];
+        let sorted = |keys: Vec<&str>| {
+            let mut keys: Vec<String> = keys.into_iter().map(String::from).collect();
+            keys.sort();
+            keys
+        };
+        for (t, own) in [
+            ("spur", &["tooth_chamfer"][..]),
+            ("helical", &["hand", "helix_angle"][..]),
+            ("herringbone", &["hand", "helix_angle"][..]),
+            ("double_helical", &["groove_width", "hand", "helix_angle"][..]),
+        ] {
+            let plain: Vec<&str> = base.iter().chain(own).copied().collect();
+            assert_eq!(visible_for(&manifest, t, &json!({})), sorted(plain.clone()), "{t}");
+            assert_eq!(visible_for(&manifest, t, &on), sorted(plain.iter().chain(&switched_on).copied().collect()), "{t} with its options on");
+            let d: Vec<&str> = plain.iter().filter(|k| **k != "keyway").chain(&["d_flat_depth"]).copied().collect();
+            assert_eq!(visible_for(&manifest, t, &json!({"bore_type": "d"})), sorted(d), "{t} with a D bore");
+        }
+    }
+
+    /// The oversize a ring or rack keeps (it shows no bore field) is the dialog's and the spec's
+    /// default, so its stored params give its spec back.
+    #[test]
+    fn the_hidden_bore_oversize_is_the_default() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
+        let props = &manifest["runtime"]["entries"][0]["input_schema"]["properties"];
+        assert_eq!(BORE_OVERSIZE_DEFAULT, GearSpec::default().print.bore_oversize);
+        assert_eq!(props["bore_oversize"]["default"].as_f64(), Some(BORE_OVERSIZE_DEFAULT));
     }
 
     #[test]
