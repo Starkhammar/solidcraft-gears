@@ -17,7 +17,7 @@ use crate::build::centre::build_centre;
 use crate::build::teeth::Built;
 use crate::frame::{Axis, Frame};
 use crate::host::{Host, HostError};
-use crate::manual::draw::{arc, arrowhead, circle, dialog, dialog_default, dimension, gear, label, narrow_dimension};
+use crate::manual::draw::{all_read, arc, arrowhead, circle, dialog, dialog_default, dimension, gear, label, narrow_dimension};
 use crate::manual::draw::{cleared, hatch, radial_dimension, relabelled, transform};
 use crate::manual::page::{item_extent, num, Align, Item, Page, Rect, P, LABEL_HEIGHT};
 
@@ -119,14 +119,18 @@ fn turned_about_origin(e: &Entity, turn: f64) -> Entity {
     }
 }
 
-/// Paths that meet end to end joined into one polyline each (one host call per outline).
-fn chained(mut paths: Vec<Vec<P>>) -> Vec<Vec<P>> {
+/// Paths that meet end to end joined into one polyline each (one host call per outline); a path
+/// without points is an error.
+fn chained(mut paths: Vec<Vec<P>>) -> Result<Vec<Vec<P>>, String> {
+    if paths.iter().any(Vec::is_empty) {
+        return Err("the builder drew a line without points".into());
+    }
     let meet = |a: P, b: P| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6;
     let mut out = Vec::new();
     while !paths.is_empty() {
         let mut outline = paths.remove(0);
-        loop {
-            let end = *outline.last().expect("a path has points");
+        // no path is empty (checked above), so every outline has a last point
+        while let Some(&end) = outline.last() {
             if outline.len() > 2 && meet(end, outline[0]) {
                 break;
             }
@@ -139,14 +143,14 @@ fn chained(mut paths: Vec<Vec<P>>) -> Vec<Vec<P>> {
         }
         out.push(outline);
     }
-    out
+    Ok(out)
 }
 
-fn drawn(entities: &[Entity]) -> Vec<Item> {
+fn drawn(entities: &[Entity]) -> Result<Vec<Item>, String> {
     let paths = entities.iter().filter_map(|e| if let Entity::Path(p) = e { Some(p.clone()) } else { None }).collect();
-    let mut items: Vec<Item> = chained(paths).into_iter().map(line).collect();
+    let mut items: Vec<Item> = chained(paths)?.into_iter().map(line).collect();
     items.extend(entities.iter().filter_map(|e| if let Entity::Round(c, r) = e { Some(circle(*c, *r, false)) } else { None }));
-    items
+    Ok(items)
 }
 
 /// What `build_centre` makes of `spec` (kept, not previewed, so with its set screw, nut trap and
@@ -179,6 +183,10 @@ fn checked(spec: &GearSpec, shapes: Shapes) -> Result<Shapes, String> {
 /// The sketches `build_centre` makes, by the end of their names, and the cylinders it adds.
 const SKETCHES: [&str; 3] = [" Bore", " Pockets", " Nut Trap Profile"];
 const CYLINDERS: [&str; 2] = [" Hub", " Set Screw"];
+/// The most sides of a polygon and the most copies of a pattern the reader draws (the builder
+/// makes a hexagon and at most `BODY_COUNT_MAX` pockets): past them a call is an error, so that no
+/// number in a call can make the reader draw without end.
+const MOST_SIDES: f64 = 64.0;
 
 /// The shapes of `build_centre`'s calls. Every call is drawn or known to need no drawing
 /// (`solid.extrude` cuts what a sketch drew); any other is an error, so that a shape the builder
@@ -194,14 +202,16 @@ fn read(calls: &[(String, Value)]) -> Result<Shapes, String> {
                     return Err(format!("the builder made a sketch these pages do not know: {name:?}"));
                 }
                 sketch = name.to_string();
+                // a new sketch: the ids of the last one's entities name nothing in it
                 entities.clear();
+                ids.clear();
                 None
             }
             "sketch.finish" => {
                 if sketch.ends_with(SKETCHES[0]) {
-                    shapes.bore = drawn(&entities);
+                    shapes.bore = drawn(&entities)?;
                 } else if sketch.ends_with(SKETCHES[1]) {
-                    shapes.pockets = drawn(&entities);
+                    shapes.pockets = drawn(&entities)?;
                 } else {
                     let [Entity::Path(points)] = entities.as_slice() else { return Err("the nut trap is not one outline".into()) };
                     let (lo, hi) = points.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| {
@@ -216,18 +226,23 @@ fn read(calls: &[(String, Value)]) -> Result<Shapes, String> {
                 Some(Entity::Path(arc_points(point(&params["center"])?, point(&params["start"])?, point(&params["end"])?)))
             }
             "sketch.circle.center" => Some(Entity::Round(point(&params["center"])?, number(&params["diameter"])? / 2.0)),
-            "sketch.polygon.circumscribed" => Some(Entity::Path(polygon_points(
-                point(&params["center"])?,
-                number(&params["diameter"])?,
-                number(&params["sides"])? as u32,
-                number(&params["angle"])?,
-            ))),
+            "sketch.polygon.circumscribed" => {
+                let sides = number(&params["sides"])?;
+                if !(3.0..=MOST_SIDES).contains(&sides) {
+                    return Err(format!("the builder drew a polygon of {sides} sides, which these pages do not draw"));
+                }
+                Some(Entity::Path(polygon_points(point(&params["center"])?, number(&params["diameter"])?, sides as u32, number(&params["angle"])?)))
+            }
             "sketch.pattern.circular" => {
-                let count = number(&params["count"])? as u32;
+                let count = number(&params["count"])?;
+                if !(1.0..=f64::from(BODY_COUNT_MAX)).contains(&count) {
+                    return Err(format!("the builder made a pattern of {count}, which these pages do not draw"));
+                }
+                let count = count as u32;
                 let mut originals = Vec::new();
                 for id in params["entities"].as_array().ok_or("a pattern without entities")? {
-                    let k = id.as_str().and_then(|id| ids.get(id)).ok_or_else(|| format!("a pattern of {id}, which no call made"))?;
-                    originals.push(entities[*k].clone());
+                    let entity = id.as_str().and_then(|id| ids.get(id)).and_then(|k| entities.get(*k));
+                    originals.push(entity.ok_or_else(|| format!("a pattern of {id}, which this sketch did not make"))?.clone());
                 }
                 for k in 1..count {
                     for e in &originals {
@@ -270,22 +285,22 @@ fn placed(item: &Item, scale: f64, turn: f64, centre: P) -> Item {
     }
 }
 
-fn bore_gears() -> [GearSpec; 3] {
-    [json!({}), json!({"bore_type": "d", "d_flat_depth": 0.5}), json!({"bore_type": "hex"})].map(dialog)
+fn bore_gears() -> Result<[GearSpec; 3], String> {
+    all_read([json!({}), json!({"bore_type": "d", "d_flat_depth": 0.5}), json!({"bore_type": "hex"})].map(dialog))
 }
 
-fn keyway_gears() -> [GearSpec; 2] {
-    [json!({}), json!({"keyway": true})].map(dialog)
+fn keyway_gears() -> Result<[GearSpec; 2], String> {
+    all_read([json!({}), json!({"keyway": true})].map(dialog))
 }
 
 /// The brief's hub of 12 mm is refused with a nut trap: its wall round the 5 mm bore is 3.5 mm,
 /// and an M3 nut needs 2.4 + 2 mm. 14 mm is the next whole size that passes.
-fn hub_gear() -> GearSpec {
+fn hub_gear() -> Result<GearSpec, String> {
     dialog(json!({"hub": true, "hub_diameter": 14, "hub_height": 6, "set_screw": "M3", "nut_trap": true}))
 }
 
-fn body_gears() -> [GearSpec; 3] {
-    ["solid", "spokes", "holes"].map(|style| dialog(json!({"teeth": 40, "body_style": style, "body_count": 5, "rim_thickness": 3})))
+fn body_gears() -> Result<[GearSpec; 3], String> {
+    all_read(["solid", "spokes", "holes"].map(|style| dialog(json!({"teeth": 40, "body_style": style, "body_count": 5, "rim_thickness": 3}))))
 }
 
 /// Every gear the centre pages draw, by topic (a test checks them against the rules).
@@ -293,10 +308,10 @@ fn body_gears() -> [GearSpec; 3] {
 pub(super) fn drawn_gears() -> Vec<(&'static str, GearSpec)> {
     let mut all = Vec::new();
     let mut add = |id: &'static str, specs: &[GearSpec]| all.extend(specs.iter().map(|s| (id, s.clone())));
-    add("bore", &bore_gears());
-    add("keyway", &keyway_gears());
-    add("hub", &[hub_gear()]);
-    add("body", &body_gears());
+    add("bore", &bore_gears().unwrap());
+    add("keyway", &keyway_gears().unwrap());
+    add("hub", &[hub_gear().unwrap()]);
+    add("body", &body_gears().unwrap());
     all
 }
 
@@ -310,9 +325,9 @@ pub fn bore() -> Result<Page, String> {
     const XS: [f64; 3] = [-125.0, -35.0, 55.0];
     const INSET: f64 = 10.0;
     let mut picture = Vec::new();
-    let tip = cyl_dims(&dialog_default()).tip_r * SCALE;
-    let oversize = dialog_default().print.bore_oversize;
-    for (spec, x) in bore_gears().into_iter().zip(XS) {
+    let tip = cyl_dims(&dialog_default()?).tip_r * SCALE;
+    let oversize = dialog_default()?.print.bore_oversize;
+    for (spec, x) in bore_gears()?.into_iter().zip(XS) {
         let c = [x, Y];
         let turn = if matches!(spec.centre.bore, Bore::D { .. }) { FRAC_PI_2 } else { 0.0 };
         picture.push(gear(&spec, c, SCALE, turn));
@@ -338,7 +353,7 @@ pub fn bore() -> Result<Page, String> {
     }
     // the round bore enlarged: as typed (orange, dimensioned across its middle) and as cut
     // (dimensioned below, its extension lines tangent to it)
-    let round = &bore_gears()[0];
+    let round = &bore_gears()?[0];
     let Bore::Round { d } = round.centre.bore else { return Err("the first bore page gear is not round".into()) };
     let i = [140.0, Y + 4.0];
     let (typed, cut) = (d / 2.0 * INSET, bore_cut_diameter(&round.centre.bore, round.print.bore_oversize) / 2.0 * INSET);
@@ -378,7 +393,7 @@ pub fn keyway() -> Result<Page, String> {
     const GEAR_R: f64 = 7.0;
     let turn = -FRAC_PI_2;
     let mut picture = Vec::new();
-    for (spec, x) in keyway_gears().into_iter().zip(TWO) {
+    for (spec, x) in keyway_gears()?.into_iter().zip(TWO) {
         let c = [x, Y];
         let r = bore_cut_diameter(&spec.centre.bore, spec.print.bore_oversize) / 2.0;
         picture.push(circle(c, GEAR_R * SCALE, true));
@@ -472,7 +487,7 @@ pub fn hub() -> Result<Page, String> {
     const BASE: f64 = -14.0;
     const HATCH: f64 = 4.0;
     const PLAN: f64 = 1.2;
-    let spec = hub_gear();
+    let spec = hub_gear()?;
     let built = shapes(&spec)?;
     let (hub_d, hub_h) = built.hub.ok_or("the hub page's gear has no hub")?;
     let w = spec.face_width;
@@ -560,7 +575,7 @@ pub fn body() -> Result<Page, String> {
     const Y: f64 = 22.0;
     const XS: [f64; 3] = [-116.0, 0.0, 116.0];
     let mut picture = Vec::new();
-    for (spec, x) in body_gears().into_iter().zip(XS) {
+    for (spec, x) in body_gears()?.into_iter().zip(XS) {
         let d = cyl_dims(&spec);
         let c = [x, Y];
         let built = shapes(&spec)?;
@@ -585,7 +600,7 @@ pub fn body() -> Result<Page, String> {
         }
         picture.push(label(&name, [x, Y - d.tip_r * SCALE - 3.0], Align::Centre));
     }
-    let tip = cyl_dims(&body_gears()[0]).tip_r * SCALE;
+    let tip = cyl_dims(&body_gears()?[0]).tip_r * SCALE;
     picture.push(label("Spur m2 z40 seen along its axis, 1.2 times its size", [0.0, Y - tip - 11.0], Align::Centre));
     Ok(Page {
         picture,
@@ -610,23 +625,23 @@ mod tests {
     #[test]
     fn the_shapes_are_the_builders() {
         // a hex bore: six corners at the corner radius the size rules use, a side facing +x
-        let hex = shapes(&bore_gears()[2]).unwrap();
+        let hex = shapes(&bore_gears().unwrap()[2]).unwrap();
         let Item::Line { points, .. } = &hex.bore[0] else { panic!() };
         assert_eq!(points.len(), 7);
         let corner = gear_math::centre::hex_corner_radius(5.0, 0.2);
         assert!(points.iter().all(|p| (p[0].hypot(p[1]) - corner).abs() < 1e-9));
         assert!(points.iter().filter(|p| p[0] > 1.0).all(|p| (p[0] - 2.6).abs() < 1e-9));
         // a keyway bore and five spoke pockets are one closed outline each
-        let keyway = shapes(&keyway_gears()[1]).unwrap();
+        let keyway = shapes(&keyway_gears().unwrap()[1]).unwrap();
         assert_eq!(keyway.bore.len(), 1);
-        let spokes = shapes(&body_gears()[1]).unwrap();
+        let spokes = shapes(&body_gears().unwrap()[1]).unwrap();
         assert_eq!(spokes.pockets.len(), 5);
         for p in &spokes.pockets {
             let Item::Line { points, .. } = p else { panic!() };
             assert!((points[0][0] - points[points.len() - 1][0]).hypot(points[0][1] - points[points.len() - 1][1]) < 1e-6);
         }
         // the hub's set screw and nut trap as built
-        let hub = shapes(&hub_gear()).unwrap();
+        let hub = shapes(&hub_gear().unwrap()).unwrap();
         assert_eq!(hub.hub, Some((14.0, 6.0)));
         assert_eq!(hub.screw, Some((2.8, 13.0)));
         let slot = gear_math::centre::nut_slot(&gear_math::centre::screw(&SetScrew::M3).unwrap(), 2.6, 7.0);
@@ -651,16 +666,16 @@ mod tests {
         }
         // and every bore type, whatever page draws it
         for bore in ["round", "d", "hex"] {
-            assert_eq!(shapes(&dialog(json!({"bore_type": bore}))).unwrap().bore.len(), 1, "{bore}");
+            assert_eq!(shapes(&dialog(json!({"bore_type": bore})).unwrap()).unwrap().bore.len(), 1, "{bore}");
         }
-        assert!(section(&hub_gear(), &shapes(&hub_gear()).unwrap()).is_ok());
+        assert!(section(&hub_gear().unwrap(), &shapes(&hub_gear().unwrap()).unwrap()).is_ok());
     }
 
     #[test]
     fn a_call_the_pages_cannot_draw_is_an_error() {
         let calls = |extra: (&str, Value)| {
             let mut host = Recorder::default();
-            let spec = hub_gear();
+            let spec = hub_gear().unwrap();
             let mut built = Built { body: "Gear".into(), extra_bodies: Vec::new(), features: Vec::new(), sketches: Vec::new() };
             build_centre(&mut host, "m", &spec, &cyl_dims(&spec), &Frame::new([0.0; 3], Axis::Z), &mut built, false).unwrap();
             host.calls.insert(1, (extra.0.to_string(), extra.1));
@@ -679,9 +694,27 @@ mod tests {
         for spec in drawn_gears().into_iter().map(|(_, s)| s).filter(|s| s.centre.bore != Bore::None) {
             assert!(checked(&spec, Shapes::default()).is_err(), "{spec:?}");
         }
-        assert!(checked(&body_gears()[0], Shapes { bore: shapes(&body_gears()[0]).unwrap().bore, ..Shapes::default() }).is_ok());
+        assert!(checked(&body_gears().unwrap()[0], Shapes { bore: shapes(&body_gears().unwrap()[0]).unwrap().bore, ..Shapes::default() }).is_ok());
         // and a hub the section cannot draw is an error, not a panic
         let bad = Shapes { hub: Some((14.0, 6.0)), ..Shapes::default() };
-        assert!(section(&hub_gear(), &bad).is_err());
+        assert!(section(&hub_gear().unwrap(), &bad).is_err());
+        // calls no builder makes today are errors too, never a panic or a reading without end: a
+        // line without points, a pattern of an entity of the sketch before, a pattern or a
+        // polygon of a count past what the builder draws
+        let sketch = |name: &str| ("sketch.create".to_string(), json!({"name": name}));
+        let finish = || ("sketch.finish".to_string(), json!({}));
+        let circle = ("sketch.circle.center".to_string(), json!({"center": [10, 0], "diameter": 2}));
+        let pattern = |entity: &str, count: f64| ("sketch.pattern.circular".to_string(), json!({"entities": [entity], "count": count}));
+        let polygon = |sides: f64| ("sketch.polygon.circumscribed".to_string(), json!({"center": [0, 0], "diameter": 5, "sides": sides, "angle": 0}));
+        for bad in [
+            vec![sketch("m Bore"), ("sketch.line".to_string(), json!({"points": []})), finish()],
+            vec![sketch("m Bore"), circle.clone(), finish(), sketch("m Pockets"), pattern("e2", 5.0), finish()],
+            vec![sketch("m Pockets"), circle.clone(), pattern("e2", 1e9), finish()],
+            vec![sketch("m Pockets"), circle.clone(), pattern("e2", f64::NAN), finish()],
+            vec![sketch("m Bore"), polygon(1e9), finish()],
+        ] {
+            assert!(read(&bad).is_err(), "{bad:?}");
+        }
+        assert!(read(&[sketch("m Pockets"), circle, pattern("e2", 5.0), finish()]).is_ok());
     }
 }

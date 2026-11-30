@@ -8,7 +8,7 @@ use gear_math::rack::{rack_length, rack_pitch};
 use gear_math::spec::{GearSpec, Hand, MAX_TIP_DIAMETER, MAX_TWIST_TURNS};
 use serde_json::json;
 
-use crate::manual::draw::{angle_dimension, arrowhead, dialog, dialog_default, dimension, gap_dimension, gear, label, leader};
+use crate::manual::draw::{all_read, angle_dimension, arrowhead, dialog, dialog_default, dimension, gap_dimension, gear, label, leader};
 use crate::manual::draw::{arc, moved, relabelled, teeth_row};
 use crate::manual::draw::{radial_dimension, rack, ring, side_view, ARROW_LENGTH};
 use crate::manual::page::{item_extent, num, Align, Item, Page, P, LABEL_HEIGHT};
@@ -17,26 +17,27 @@ fn line(points: Vec<P>, construction: bool) -> Item {
     Item::Line { points, construction }
 }
 
-fn face_width_gears() -> [GearSpec; 3] {
-    [5.0, 10.0, 20.0].map(|face_width| GearSpec { face_width, ..dialog_default() })
+fn face_width_gears() -> Result<[GearSpec; 3], String> {
+    let base = dialog_default()?;
+    Ok([5.0, 10.0, 20.0].map(|face_width| GearSpec { face_width, ..base.clone() }))
 }
 
-fn helix_gears() -> [GearSpec; 3] {
-    [(20, "right"), (20, "left"), (40, "right")].map(|(helix, hand)| {
+fn helix_gears() -> Result<[GearSpec; 3], String> {
+    all_read([(20, "right"), (20, "left"), (40, "right")].map(|(helix, hand)| {
         dialog(json!({"type": "helical", "module": 3, "teeth": 20, "face_width": 30, "helix_angle": helix, "hand": hand}))
-    })
+    }))
 }
 
-fn groove_width_gears() -> [GearSpec; 2] {
-    [3, 10].map(|groove| dialog(json!({"type": "double_helical", "module": 3, "teeth": 20, "face_width": 24, "groove_width": groove})))
+fn groove_width_gears() -> Result<[GearSpec; 2], String> {
+    all_read([3, 10].map(|groove| dialog(json!({"type": "double_helical", "module": 3, "teeth": 20, "face_width": 24, "groove_width": groove}))))
 }
 
 /// The least rim (one module) and a thicker one.
-fn ring_rim_gears() -> [GearSpec; 2] {
-    [2, 8].map(|rim| dialog(json!({"type": "ring", "module": 2, "teeth": 40, "ring_rim": rim})))
+fn ring_rim_gears() -> Result<[GearSpec; 2], String> {
+    all_read([2, 8].map(|rim| dialog(json!({"type": "ring", "module": 2, "teeth": 40, "ring_rim": rim}))))
 }
 
-fn rack_size_gear() -> GearSpec {
+fn rack_size_gear() -> Result<GearSpec, String> {
     dialog(json!({"type": "rack", "module": 3, "teeth": 8, "rack_height": 18}))
 }
 
@@ -45,22 +46,22 @@ fn rack_size_gear() -> GearSpec {
 pub(super) fn drawn_gears() -> Vec<(&'static str, GearSpec)> {
     let mut all = Vec::new();
     let mut add = |id: &'static str, specs: &[GearSpec]| all.extend(specs.iter().map(|s| (id, s.clone())));
-    add("face_width", &face_width_gears());
-    add("helix", &helix_gears());
-    add("groove_width", &groove_width_gears());
-    add("ring_rim", &ring_rim_gears());
-    add("rack_size", &[rack_size_gear()]);
-    add("position", &[dialog_default()]);
+    add("face_width", &face_width_gears().unwrap());
+    add("helix", &helix_gears().unwrap());
+    add("groove_width", &groove_width_gears().unwrap());
+    add("ring_rim", &ring_rim_gears().unwrap());
+    add("rack_size", &[rack_size_gear().unwrap()]);
+    add("position", &[dialog_default().unwrap()]);
     all
 }
 
 /// Face width: the default gear seen from the side twice its size, 5, 10 and 20 mm wide, each
 /// width dimensioned at its right, its value above the dimension's upper end.
-pub fn face_width() -> Page {
+pub fn face_width() -> Result<Page, String> {
     const SCALE: f64 = 2.0;
     const BASE: f64 = -2.0;
     let mut views = Vec::new();
-    for (spec, x) in face_width_gears().into_iter().zip([-110.0, 0.0, 110.0]) {
+    for (spec, x) in face_width_gears()?.into_iter().zip([-110.0, 0.0, 110.0]) {
         let tip = cyl_dims(&spec).tip_r * SCALE;
         let top = BASE + spec.face_width * SCALE;
         views.extend(side_view(&spec, [x, BASE], SCALE));
@@ -72,11 +73,11 @@ pub fn face_width() -> Page {
     let mut picture: Vec<Item> = views.into_iter().map(|i| moved(i, [-(lo + hi) / 2.0, 0.0])).collect();
     picture.push(label("Spur m2 z20 seen from the side, its axis upright, twice its size", [0.0, BASE - 7.0], Align::Centre));
     picture.push(label("The lines on it: teeth", [0.0, BASE - 14.0], Align::Centre));
-    Page {
+    Ok(Page {
         picture,
         explanation: vec![
             "How thick the gear is along its axis. Wider teeth carry more load and wear more slowly.".into(),
-            format!("Gears that mesh usually have the same face width. The default is {} mm.", num(dialog_default().face_width)),
+            format!("Gears that mesh usually have the same face width. The default is {} mm.", num(dialog_default()?.face_width)),
             format!(
                 "At most {} mm; across it a helical gear's teeth may turn at most {} times.",
                 num(FACE_WIDTH_MAX),
@@ -85,19 +86,19 @@ pub fn face_width() -> Page {
             format!("A width under {} mm is warned of: it is thinner than a print line.", num(THIN_FACE)),
         ],
         see_also: vec!["helix", "tooth_chamfer"],
-    }
+    })
 }
 
 /// Helix angle and hand: helical m3 z20, 30 mm wide, seen from the side 1.25 times its size, with
 /// 20° right, 20° left and 40° right. Each angle is dimensioned at the upper face between the axis
 /// (a construction line) and the trace of tooth 0, which faces the viewer there, carried on past
 /// the face.
-pub fn helix() -> Page {
+pub fn helix() -> Result<Page, String> {
     const SCALE: f64 = 1.25;
     const BASE: f64 = -6.0;
     const ARC: f64 = 20.0;
     let mut picture = Vec::new();
-    for (k, (spec, x)) in helix_gears().into_iter().zip([-118.0, -8.0, 112.0]).enumerate() {
+    for (k, (spec, x)) in helix_gears()?.into_iter().zip([-118.0, -8.0, 112.0]).enumerate() {
         let beta = spec.helix_angle_deg;
         let top = BASE + spec.face_width * SCALE;
         picture.extend(side_view(&spec, [x, BASE], SCALE));
@@ -124,7 +125,7 @@ pub fn helix() -> Page {
         [0.0, BASE - 18.0],
         Align::Centre,
     ));
-    Page {
+    Ok(Page {
         picture,
         explanation: vec![
             "How far the teeth slant from the axis. A right hand rises to the right, like a screw thread.".into(),
@@ -133,21 +134,21 @@ pub fn helix() -> Page {
             format!(
                 "A larger angle runs smoother but pushes harder along the shaft. 0 to {}°, default {}°.",
                 num(HELIX_ANGLE_MAX),
-                num(dialog(json!({"type": "helical"})).helix_angle_deg)
+                num(dialog(json!({"type": "helical"}))?.helix_angle_deg)
             ),
         ],
         see_also: vec!["helical", "crossed"],
-    }
+    })
 }
 
 /// Groove width: double helical m3 z20, 24 mm wide, seen from the side 1.5 times its size, with
 /// grooves of 3 and 10 mm; the lower row and the groove dimensioned one above the other on the
 /// outer side. A groove too narrow for arrows inside is marked with a ring and a leader.
-pub fn groove_width() -> Page {
+pub fn groove_width() -> Result<Page, String> {
     const SCALE: f64 = 1.5;
     const BASE: f64 = -2.0;
     let mut picture = Vec::new();
-    for (spec, x) in groove_width_gears().into_iter().zip([-75.0, 75.0]) {
+    for (spec, x) in groove_width_gears()?.into_iter().zip([-75.0, 75.0]) {
         let d = cyl_dims(&spec);
         let tip = d.tip_r * SCALE;
         let (lo, hi) = (BASE + d.row_width * SCALE, BASE + (spec.face_width - d.row_width) * SCALE);
@@ -171,7 +172,7 @@ pub fn groove_width() -> Page {
         }
     }
     picture.push(label("Double helical m3 z20, face width 24 mm, seen from the side", [0.0, BASE - 7.0], Align::Centre));
-    Page {
+    Ok(Page {
         picture,
         explanation: vec![
             "A double helical gear has two rows of teeth of opposite hand with a groove between them.".into(),
@@ -180,23 +181,23 @@ pub fn groove_width() -> Page {
                 "The groove is at least {} mm wide, each row at least {} mm. The default groove is {} mm.",
                 num(GROOVE_WIDTH_MIN),
                 num(ROW_WIDTH_MIN),
-                num(dialog(json!({"type": "double_helical"})).groove_width)
+                num(dialog(json!({"type": "double_helical"}))?.groove_width)
             ),
         ],
         see_also: vec!["face_width", "helix", "double_helical"],
-    }
+    })
 }
 
 /// Ring rim: ring gears m2 z40 seen along their axis, with a rim of one module (2 mm, the least)
 /// and of 8 mm. The thick rim is dimensioned from the roots outwards through a tooth space at 0°;
 /// the thin one, too narrow to read at this size, in an inset between the rings: three of its
 /// tooth spaces at the top, 3.5 times larger, the rim dimensioned through the middle one.
-pub fn ring_rim() -> Page {
+pub fn ring_rim() -> Result<Page, String> {
     const SCALE: f64 = 1.0;
     const Y: f64 = 16.0;
     const INSET: f64 = 3.5;
     let mut picture = Vec::new();
-    for ((spec, name), x) in ring_rim_gears().into_iter().zip(["The least: one module", "A thicker, stiffer rim"]).zip([-85.0, 85.0]) {
+    for ((spec, name), x) in ring_rim_gears()?.into_iter().zip(["The least: one module", "A thicker, stiffer rim"]).zip([-85.0, 85.0]) {
         let d = cyl_dims(&spec);
         let c = [x, Y];
         let (root, outside) = (d.root_r * SCALE, ring_outer_radius(&spec) * SCALE);
@@ -222,24 +223,24 @@ pub fn ring_rim() -> Page {
         picture.push(label(name, [x, Y + outside + 4.0 + LABEL_HEIGHT], Align::Centre));
     }
     picture.push(label("Ring gears m2 z40 seen along their axis", [0.0, Y - 58.0], Align::Centre));
-    Page {
+    Ok(Page {
         picture,
         explanation: vec![
             format!(
                 "The solid ring outside a ring gear's tooth roots. Thicker is stiffer; the default is {} mm.",
-                num(dialog(json!({"type": "ring"})).ring_rim)
+                num(dialog(json!({"type": "ring"}))?.ring_rim)
             ),
             format!("The rim must be at least one module thick, and the ring at most {} mm across.", num(MAX_TIP_DIAMETER)),
         ],
         see_also: vec!["ring"],
-    }
+    })
 }
 
 /// Rack height and length: a rack m3 z8, 18 mm high, twice its size (1.2 left it small), with its length, its
 /// height and one pitch dimensioned and its reference line drawn as construction.
-pub fn rack_size() -> Page {
+pub fn rack_size() -> Result<Page, String> {
     const SCALE: f64 = 2.0;
-    let spec = rack_size_gear();
+    let spec = rack_size_gear()?;
     let length = rack_length(&spec) * SCALE;
     let origin = [-length / 2.0, 30.0];
     let (tip, back) = (origin[1] + spec.addendum * spec.module * SCALE, origin[1] + (spec.addendum * spec.module - spec.rack_height) * SCALE);
@@ -256,7 +257,7 @@ pub fn rack_size() -> Page {
     let one = dimension(corner(3.0), corner(4.0), 6.0, &format!("pitch {} mm", num(rack_pitch(&spec))));
     picture.extend(relabelled(one, [(corner(3.0)[0] + corner(4.0)[0]) / 2.0, tip + 11.0 + LABEL_HEIGHT], Align::Centre));
     picture.push(label(&format!("Rack m3 z{} seen across its face width, twice its size", spec.teeth), [0.0, back - 20.0], Align::Centre));
-    Page {
+    Ok(Page {
         picture,
         explanation: vec![
             "Each tooth adds one pitch, about 3.14 times the module, to the rack's length.".into(),
@@ -273,14 +274,14 @@ pub fn rack_size() -> Page {
             "where the gear's pitch circle rolls.".into(),
         ],
         see_also: vec!["rack"],
-    }
+    })
 }
 
 /// Position and axis. Left, seen from above: the X and Y axes (construction) through [-90, -20],
 /// the default gear with its centre 40 and 25 mm from them, its centre lines (construction) and
 /// the two distances. Right, seen from the front: the gear on each axis, its axis a construction line.
-pub fn position() -> Page {
-    let spec = dialog_default();
+pub fn position() -> Result<Page, String> {
+    let spec = dialog_default()?;
     let tip = cyl_dims(&spec).tip_r;
     let o = [-90.0, -12.0];
     let c = [o[0] + 40.0, o[1] + 25.0];
@@ -323,7 +324,7 @@ pub fn position() -> Page {
     let (lo, hi) = picture.iter().map(item_extent).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), r| (lo.min(r.min[0]), hi.max(r.max[0])));
     let mut picture: Vec<Item> = picture.into_iter().map(|i| moved(i, [-(lo + hi) / 2.0, 0.0])).collect();
     picture.push(label("Orange: the X and Y axes, and each gear's centre and axis", [0.0, o[1] - 17.0], Align::Centre));
-    Page {
+    Ok(Page {
         picture,
         explanation: vec![
             "Position X, Y and Z put the centre of the gear's lower face; Z is its height.".into(),
@@ -332,7 +333,7 @@ pub fn position() -> Page {
             "Mate places a partner by itself.".into(),
         ],
         see_also: vec!["meshing"],
-    }
+    })
 }
 
 /// A side view's item turned a quarter clockwise about its lower face's centre (the origin), then

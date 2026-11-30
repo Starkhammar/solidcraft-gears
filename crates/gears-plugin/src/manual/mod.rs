@@ -26,7 +26,7 @@ fn refuse(reason: String) -> EntryError {
 /// (n counts plugin.preview too).
 pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let topic = match params.get("topic") {
-        None | Some(Value::Null) => topics::find(DEFAULT_TOPIC).expect("the default topic is listed"),
+        None | Some(Value::Null) => topics::find(DEFAULT_TOPIC).ok_or_else(|| refuse(format!("the default topic {DEFAULT_TOPIC} is not in the manual")))?,
         Some(Value::String(id)) => topics::find(id).ok_or_else(|| refuse(format!("topic {id} is not in the manual")))?,
         Some(other) => return Err(refuse(format!("topic must be a topic's name, not {other}"))),
     };

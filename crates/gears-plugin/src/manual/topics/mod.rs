@@ -44,27 +44,27 @@ pub struct Topic {
 
 /// Every topic, in the dropdown's order: by group, then as the design lists them.
 pub const TOPICS: &[Topic] = &[
-    Topic { id: "start_here", title: "Start here", group: Group::Start, page: || Ok(start::start_here()) },
+    Topic { id: "start_here", title: "Start here", group: Group::Start, page: start::start_here },
     Topic { id: "spur", title: "Spur gear", group: Group::GearTypes, page: types::spur },
     Topic { id: "helical", title: "Helical gear", group: Group::GearTypes, page: types::helical },
     Topic { id: "herringbone", title: "Herringbone gear", group: Group::GearTypes, page: types::herringbone },
     Topic { id: "double_helical", title: "Double helical gear", group: Group::GearTypes, page: types::double_helical },
     Topic { id: "ring", title: "Ring gear", group: Group::GearTypes, page: types::ring_gear },
     Topic { id: "rack", title: "Rack", group: Group::GearTypes, page: types::rack_gear },
-    Topic { id: "module", title: "Module", group: Group::Teeth, page: || Ok(teeth::module()) },
-    Topic { id: "teeth", title: "Teeth", group: Group::Teeth, page: || Ok(teeth::teeth()) },
-    Topic { id: "pressure_angle", title: "Pressure angle", group: Group::Teeth, page: || Ok(teeth::pressure_angle()) },
-    Topic { id: "addendum_dedendum", title: "Addendum and dedendum", group: Group::Teeth, page: || Ok(teeth::addendum_dedendum()) },
-    Topic { id: "profile_shift", title: "Profile shift", group: Group::Teeth, page: || Ok(teeth::profile_shift()) },
-    Topic { id: "backlash", title: "Backlash", group: Group::Teeth, page: || Ok(teeth::backlash()) },
-    Topic { id: "root_fillet", title: "Root fillet", group: Group::Teeth, page: || Ok(teeth::root_fillet()) },
-    Topic { id: "tooth_chamfer", title: "Tooth chamfer", group: Group::Teeth, page: || Ok(teeth::tooth_chamfer()) },
-    Topic { id: "face_width", title: "Face width", group: Group::SizeAndShape, page: || Ok(size::face_width()) },
-    Topic { id: "helix", title: "Helix angle and hand", group: Group::SizeAndShape, page: || Ok(size::helix()) },
-    Topic { id: "groove_width", title: "Groove width", group: Group::SizeAndShape, page: || Ok(size::groove_width()) },
-    Topic { id: "ring_rim", title: "Ring rim", group: Group::SizeAndShape, page: || Ok(size::ring_rim()) },
-    Topic { id: "rack_size", title: "Rack height and length", group: Group::SizeAndShape, page: || Ok(size::rack_size()) },
-    Topic { id: "position", title: "Position and axis", group: Group::SizeAndShape, page: || Ok(size::position()) },
+    Topic { id: "module", title: "Module", group: Group::Teeth, page: teeth::module },
+    Topic { id: "teeth", title: "Teeth", group: Group::Teeth, page: teeth::teeth },
+    Topic { id: "pressure_angle", title: "Pressure angle", group: Group::Teeth, page: teeth::pressure_angle },
+    Topic { id: "addendum_dedendum", title: "Addendum and dedendum", group: Group::Teeth, page: teeth::addendum_dedendum },
+    Topic { id: "profile_shift", title: "Profile shift", group: Group::Teeth, page: teeth::profile_shift },
+    Topic { id: "backlash", title: "Backlash", group: Group::Teeth, page: teeth::backlash },
+    Topic { id: "root_fillet", title: "Root fillet", group: Group::Teeth, page: teeth::root_fillet },
+    Topic { id: "tooth_chamfer", title: "Tooth chamfer", group: Group::Teeth, page: teeth::tooth_chamfer },
+    Topic { id: "face_width", title: "Face width", group: Group::SizeAndShape, page: size::face_width },
+    Topic { id: "helix", title: "Helix angle and hand", group: Group::SizeAndShape, page: size::helix },
+    Topic { id: "groove_width", title: "Groove width", group: Group::SizeAndShape, page: size::groove_width },
+    Topic { id: "ring_rim", title: "Ring rim", group: Group::SizeAndShape, page: size::ring_rim },
+    Topic { id: "rack_size", title: "Rack height and length", group: Group::SizeAndShape, page: size::rack_size },
+    Topic { id: "position", title: "Position and axis", group: Group::SizeAndShape, page: size::position },
     Topic { id: "bore", title: "Bore", group: Group::Centre, page: centre::bore },
     Topic { id: "keyway", title: "Keyway", group: Group::Centre, page: centre::keyway },
     Topic { id: "hub", title: "Hub, set screw and nut trap", group: Group::Centre, page: centre::hub },
@@ -203,12 +203,12 @@ mod tests {
             ("module", format!("{} to {} mm", num(MODULE_MIN), num(MODULE_MAX))),
             ("module", num(SMALL_MODULE)),
             ("teeth", format!("{} to {}", TEETH_MIN, TEETH_MAX)),
-            ("teeth", least_undercut_free_teeth().to_string()),
+            ("teeth", least_undercut_free_teeth().unwrap().to_string()),
             ("addendum_dedendum", num(ADDENDUM_MAX)),
             ("addendum_dedendum", format!("addendum + {}", num(DEDENDUM_OVER_ADDENDUM))),
             ("addendum_dedendum", num(DEDENDUM_MAX)),
             ("profile_shift", format!("{} to {}", num(SHIFT_MIN), num(SHIFT_MAX))),
-            ("profile_shift", least_undercut_free_teeth().to_string()),
+            ("profile_shift", least_undercut_free_teeth().unwrap().to_string()),
             ("backlash", format!("{:.3} mm", stated_least_ring_backlash(2.0))),
             ("backlash", format!("0 to {} mm", num(BACKLASH_MAX))),
             ("tooth_chamfer", format!("{} module", num(CHAMFER_PER_MODULE))),
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn body_rim_rule_is_one_module() {
         let spoked = |rim_thickness| {
-            let mut s = GearSpec { teeth: 40, ..dialog_default() };
+            let mut s = GearSpec { teeth: 40, ..dialog_default().unwrap() };
             s.centre.body = BodyStyle::Spokes { count: 5 };
             s.centre.rim_thickness = rim_thickness;
             s
@@ -285,7 +285,7 @@ mod tests {
         assert!(circles("bore").iter().any(|r| (r - 2.0 * 5.2 / 2.0).abs() < 1e-9), "{:?}", circles("bore"));
         // Body: five holes in m2 z40, rim 3, drawn 1.2 times their size, sized as the builder
         // sizes them (from the bore as the size rules count it: a round bore without its oversize)
-        let spec = GearSpec { teeth: 40, ..dialog_default() };
+        let spec = GearSpec { teeth: 40, ..dialog_default().unwrap() };
         let bore = gear_math::centre::bore_size(&spec.centre.bore, spec.print.bore_oversize);
         let (r_in, r_out) = pocket_radii(bore, 0.0, cyl_dims(&spec).root_r, 3.0);
         let hole = 1.2 * hole_diameter(r_in, r_out, 5) / 2.0;
@@ -305,9 +305,9 @@ mod tests {
     #[test]
     fn least_undercut_free_teeth_follows_the_auto_rule() {
         // The brief said 17; the rule (x = 1 - z sin²20° / 2) still shifts z17 by 0.0057.
-        assert_eq!(least_undercut_free_teeth(), 18);
+        assert_eq!(least_undercut_free_teeth(), Ok(18));
         assert!(undercut_free_shift(1.0, 17, 20f64.to_radians(), 0.0) > 0.0);
-        let auto = |teeth| cyl_dims(&GearSpec { teeth, ..dialog_default() }).x;
+        let auto = |teeth| cyl_dims(&GearSpec { teeth, ..dialog_default().unwrap() }).x;
         assert!(auto(17) > 0.0 && auto(18) == 0.0);
     }
 
@@ -352,7 +352,7 @@ mod tests {
         heights.sort_by(f64::total_cmp);
         assert_eq!(heights, [10.0, 20.0, 40.0]);
         // Ring rim: rims of 2 and 8 mm round m2 z40 rings, drawn their size
-        let ring = |ring_rim| GearSpec { gear_type: GearType::Ring, teeth: 40, ring_rim, ..dialog_default() };
+        let ring = |ring_rim| GearSpec { gear_type: GearType::Ring, teeth: 40, ring_rim, ..dialog_default().unwrap() };
         for rim in [2.0, 8.0] {
             let r = gear_math::dims::ring_outer_radius(&ring(rim));
             assert!(page_of("ring_rim").picture.iter().any(|i| matches!(i, Item::Circle { radius, .. } if (radius - r).abs() < 1e-9)), "{rim}");
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(gears.len(), 3);
         gears.sort_by(|a, b| a[0][0].total_cmp(&b[0][0]));
         for (points, m) in gears.iter().zip([2.0, 3.0, 4.0]) {
-            let tip = 1.5 * cyl_dims(&GearSpec { teeth: 12, module: m, ..dialog_default() }).tip_r;
+            let tip = 1.5 * cyl_dims(&GearSpec { teeth: 12, module: m, ..dialog_default().unwrap() }).tip_r;
             // z12 is symmetric about both axes through its centre
             let (lo, hi) = points.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| {
                 ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])

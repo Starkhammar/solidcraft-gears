@@ -26,13 +26,20 @@ const GAP_TAIL: f64 = 4.0;
 const GAP_MARK: f64 = 3.5;
 
 /// The gear the Create dialog makes with its defaults (spur m2 z20, Auto shift, root fillet, 5 mm bore).
-pub fn dialog_default() -> GearSpec {
-    crate::params::read_create(&json!({})).expect("the dialog's defaults are readable").spec
+pub fn dialog_default() -> Result<GearSpec, String> {
+    dialog(json!({}))
 }
 
-/// The gear the Create dialog makes with `params` and its defaults for the rest.
-pub fn dialog(params: serde_json::Value) -> GearSpec {
-    crate::params::read_create(&params).expect("the page's gear is readable").spec
+/// The gear the Create dialog makes with `params` and its defaults for the rest, or why it cannot
+/// be read: a page reached from a preview returns the error rather than panic.
+pub fn dialog(params: serde_json::Value) -> Result<GearSpec, String> {
+    read_gear(params)
+}
+
+/// Every one of `gears`, or the first error.
+pub fn all_read<const N: usize>(gears: [Result<GearSpec, String>; N]) -> Result<[GearSpec; N], String> {
+    let read: Vec<GearSpec> = gears.into_iter().collect::<Result<_, _>>()?;
+    read.try_into().map_err(|_| "a page's gears were miscounted".to_string())
 }
 
 /// The gear the Create dialog makes with `params` and its defaults for the rest, or why it cannot
@@ -540,7 +547,7 @@ mod tests {
 
     #[test]
     fn dialog_default_is_spur_m2_z20() {
-        let s = dialog_default();
+        let s = dialog_default().unwrap();
         assert_eq!((s.module, s.teeth, s.shift.clone(), s.print.root_fillet), (2.0, 20, ShiftMode::Auto, true));
     }
 

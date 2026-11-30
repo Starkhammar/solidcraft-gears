@@ -16,8 +16,8 @@ fn on(centre: P, radius: f64, deg: f64) -> P {
     [centre[0] + radius * a.cos(), centre[1] + radius * a.sin()]
 }
 
-pub fn start_here() -> Page {
-    let spec = dialog_default();
+pub fn start_here() -> Result<Page, String> {
+    let spec = dialog_default()?;
     let d = cyl_dims(&spec);
     let (tip, pitch, root) = (d.tip_r * SCALE, d.pitch_r * SCALE, d.root_r * SCALE);
     let bore = bore_cut_diameter(&spec.centre.bore, spec.print.bore_oversize) / 2.0 * SCALE;
@@ -52,7 +52,7 @@ pub fn start_here() -> Page {
         other => other,
     }));
 
-    Page {
+    Ok(Page {
         picture,
         explanation: vec![
             format!(
@@ -65,5 +65,5 @@ pub fn start_here() -> Page {
             "Cancel closes the manual and leaves your design as it was.".into(),
         ],
         see_also: vec!["module", "teeth", "spur", "face_width", "bore"],
-    }
+    })
 }
