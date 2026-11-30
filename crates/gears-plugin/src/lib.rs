@@ -7,6 +7,8 @@ pub mod entries;
 pub mod frame;
 pub mod host;
 pub mod manual;
+#[cfg(test)]
+mod manifest;
 pub mod mate;
 pub mod mate_params;
 pub mod params;
