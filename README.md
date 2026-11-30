@@ -66,7 +66,7 @@ Open it with **Gears › manual**; its dialog has one field, the Topic (the mani
 - **Centre:** Bore; Keyway; Hub, set screw and nut trap; Body: solid, spokes, holes.
 - **Working together:** Meshing side by side, Same shaft, Crossed helical gears, Pinion in a ring gear, Pinion on a rack, Editing linked gears.
 
-The last choice of the list, **Close the manual**, removes the page and returns the view to Home.
+The first choice of the list, **Close the manual**, removes the page and returns the view to Home (the list opens on Start here).
 
 Every field in Create Gear, Mate Gear and Edit Gear explains itself in one sentence and ends with the page to read, as "Manual: Backlash". Every limit a page quotes is the one the plugin applies (`gear_math::limits`, tied by tests).
 
