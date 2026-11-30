@@ -1552,6 +1552,25 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
     first free series of names (`Manual Picture (2)`, `Manual Text (2)`, `Manual Text 2 (2)`, …
     when one plain name is taken; checked with a user sketch `Manual Text`), and removal goes by
     the record.
+  - **Where the page goes: beside the bodies** (2026-11-30). On world XY at the origin the page lay
+    under Create's default gear, which hid the middle of the Backlash picture from the top camera.
+    The page is now moved, with the camera's target, just clear of the bodies' plan box (a margin
+    of 36 mm, a tenth of the page's width) on the side with the shortest move; an empty design
+    keeps it at the origin. Sources of the bodies' bounds, measured on `spur-pair.sc` and
+    `ring-400-pa25-pinion-395.sc`:
+    - `document.inspect {bodies: true}` gives only names (`{feature, name, visible}`); with
+      `measure: true`, and `inspect.measure {}`, every body is measured with its `bbox`: 0.41 s
+      for the spur pair, 4.8 s for the 400-tooth pair, too slow for a page.
+    - `inspect.measure {within: {min, max}, names_only: true}` names the bodies that meet a box
+      (intersects, touching included): 42 ms and 540 ms the first time on those designs, then
+      under 0.1 ms a query.
+    So the plugin's own gears are boxed from their bounds and frames (no host call), and only a
+    design with another body (the user's own, or a gear component placed twice) is measured by
+    bisecting with `within` queries to 4 mm: about 25 calls (`just manual-check`, spur-pair plus a
+    box of the user's: 148 calls for the Hub page, the busiest). The manifest lists
+    `inspect.measure` for this. Probe (`target/t10/beside/`): Create `{}`, then Manual `backlash`:
+    the page is drawn 170.5 mm up (22 + 36 + 112.5), the camera's target 188.78, and the gear lies
+    below the page's frame, under the History bar, in a 2692 × 1626 snapshot.
   - **A failed plugin run changes nothing**: a probe build that made a cylinder and then failed
     (`timeline.delete` of a missing id) left `body_count` 0 (a plugin case with `expect: {error,
     model}`; the same case expecting 1 body failed with "model.body_count is 0").
