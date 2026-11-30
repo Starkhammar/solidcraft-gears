@@ -1,6 +1,6 @@
 //! Checks of the manifest `gears/plugin.json` and the files it names.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::Path;
 
 const PALETTE: [&str; 8] = ["#34465b", "#b8c3cf", "#8e9faf", "#e2e8ef", "#b9ddf8", "#328bd3", "#236ead", "#ffffff"];
@@ -105,4 +105,272 @@ fn an_icon_without_its_own_fill_breaks_the_rules() {
     assert_eq!(icon_problems(&svg).len(), 1);
     let svg = format!("{ROOT}\n  <path d=\"M1 1l2 2z\" fill=\"red\"/>\n</svg>\n");
     assert_eq!(icon_problems(&svg).len(), 2);
+}
+
+/// A JSON value whose objects keep their keys in the order the text writes them (a
+/// `serde_json::Map` sorts them), read with a `serde_json::Deserializer` to learn the order the
+/// dialogs declare their fields in.
+enum Ordered {
+    Object(Vec<(String, Ordered)>),
+    Array(Vec<Ordered>),
+    Text(String),
+    Other,
+}
+
+impl Ordered {
+    fn get(&self, key: &str) -> Option<&Ordered> {
+        match self {
+            Ordered::Object(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Ordered {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visit;
+        impl<'de> serde::de::Visitor<'de> for Visit {
+            type Value = Ordered;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JSON")
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Ordered, E> {
+                Ok(Ordered::Other)
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Ordered, E> {
+                Ok(Ordered::Other)
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Ordered, E> {
+                Ok(Ordered::Other)
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Ordered, E> {
+                Ok(Ordered::Other)
+            }
+            fn visit_unit<E>(self) -> Result<Ordered, E> {
+                Ok(Ordered::Other)
+            }
+            fn visit_str<E>(self, s: &str) -> Result<Ordered, E> {
+                Ok(Ordered::Text(s.into()))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Ordered, A::Error> {
+                let mut items = Vec::new();
+                while let Some(item) = seq.next_element()? {
+                    items.push(item);
+                }
+                Ok(Ordered::Array(items))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Ordered, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(Ordered::Object(entries))
+            }
+        }
+        deserializer.deserialize_any(Visit)
+    }
+}
+
+/// The fields of entry `name`'s dialog in the order the manifest declares them.
+fn declared_order(name: &str) -> Vec<String> {
+    let mut reader = serde_json::Deserializer::from_str(include_str!("../../../gears/plugin.json"));
+    let root: Ordered = serde::Deserialize::deserialize(&mut reader).unwrap();
+    let Some(Ordered::Array(entries)) = root.get("runtime").and_then(|r| r.get("entries")) else { panic!("no entries") };
+    let entry = entries.iter().find(|e| matches!(e.get("name"), Some(Ordered::Text(n)) if n == name)).unwrap();
+    let Some(Ordered::Object(props)) = entry.get("input_schema").and_then(|s| s.get("properties")) else { panic!("{name}: no properties") };
+    props.iter().map(|(k, _)| k.clone()).collect()
+}
+
+/// The dialogs whose every field explains itself.
+const DIALOGS: [&str; 3] = ["create", "mate", "edit"];
+
+fn schema(manifest: &Value, name: &str) -> Value {
+    manifest["runtime"]["entries"].as_array().unwrap().iter().find(|e| e["name"] == name).unwrap()["input_schema"].clone()
+}
+
+fn props(manifest: &Value, name: &str) -> serde_json::Map<String, Value> {
+    schema(manifest, name)["properties"].as_object().unwrap().clone()
+}
+
+/// The topic title an option's description names: it is exactly `Manual: <title>`.
+fn option_topic(description: &str) -> &str {
+    description.strip_prefix("Manual: ").unwrap_or_else(|| panic!("option description {description:?}"))
+}
+
+fn topic_titles() -> std::collections::BTreeSet<&'static str> {
+    crate::manual::topics::TOPICS.iter().map(|t| t.title).collect()
+}
+
+/// Every field of Create, Mate and Edit says in one plain sentence what it is, then names its
+/// page of the manual: `<sentence>. Manual: <topic title>`, at most 160 characters, British
+/// spelling. Every option description in them is `Manual: <topic title>`, and the options of
+/// create's Type and mate's Relation all have one.
+#[test]
+fn every_field_names_its_topic() {
+    let manifest = manifest();
+    let titles = topic_titles();
+    for name in DIALOGS {
+        for (key, field) in props(&manifest, name) {
+            let description = field["description"].as_str().unwrap_or_else(|| panic!("{name} {key}: no description"));
+            let (sentence, title) =
+                description.split_once(" Manual: ").unwrap_or_else(|| panic!("{name} {key}: {description:?} names no page"));
+            assert!(titles.contains(title), "{name} {key}: {title:?} is not a topic");
+            let body = sentence.strip_suffix('.').unwrap_or_else(|| panic!("{name} {key}: {sentence:?} does not end with a full stop"));
+            assert!(!body.is_empty() && !body.contains(". "), "{name} {key}: {sentence:?} is not one sentence");
+            assert!(description.chars().count() <= 160, "{name} {key}: {} characters", description.chars().count());
+            let lower = description.to_lowercase();
+            for american in ["center", "color"] {
+                assert!(!lower.contains(american), "{name} {key}: {description:?} says {american}");
+            }
+            for option in field["oneOf"].as_array().into_iter().flatten() {
+                if let Some(d) = option["description"].as_str() {
+                    assert!(titles.contains(option_topic(d)), "{name} {key} {}: {d:?}", option["const"]);
+                }
+            }
+        }
+    }
+    for (name, key) in [("create", "type"), ("mate", "relation")] {
+        for option in props(&manifest, name)[key]["oneOf"].as_array().unwrap() {
+            assert!(option["description"].is_string(), "{name} {key} {} has no description", option["const"]);
+        }
+    }
+}
+
+/// Every number a field's description quotes is that field's own default or limit, so a
+/// description cannot drift from the rule.
+#[test]
+fn quoted_numbers_are_the_fields_own() {
+    let manifest = manifest();
+    for name in DIALOGS {
+        for (key, field) in props(&manifest, name) {
+            let description = field["description"].as_str().unwrap_or_default();
+            let own: Vec<f64> = ["default", "minimum", "maximum", "exclusiveMinimum"].iter().filter_map(|k| field[*k].as_f64()).collect();
+            for word in description.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
+                let word = word.trim_matches('.');
+                if word.is_empty() {
+                    continue;
+                }
+                let n: f64 = word.parse().unwrap_or_else(|_| panic!("{name} {key}: {word:?}"));
+                assert!(own.contains(&n), "{name} {key}: {n} is not its default or a limit ({own:?})");
+            }
+        }
+    }
+}
+
+/// The manual has no page that no field or option of Create, Mate or Edit points to.
+#[test]
+fn every_topic_is_named_by_a_field_or_an_option() {
+    let manifest = manifest();
+    let mut named = std::collections::BTreeSet::new();
+    for name in DIALOGS {
+        for (_, field) in props(&manifest, name) {
+            if let Some((_, title)) = field["description"].as_str().and_then(|d| d.split_once(" Manual: ")) {
+                named.insert(title.to_string());
+            }
+            for option in field["oneOf"].as_array().into_iter().flatten() {
+                if let Some(d) = option["description"].as_str() {
+                    named.insert(option_topic(d).to_string());
+                }
+            }
+        }
+    }
+    let all: std::collections::BTreeSet<String> = topic_titles().into_iter().map(String::from).collect();
+    assert_eq!(named, all);
+}
+
+/// The headings of Create and Mate in declared order (Mate's doubled ones sit on two fields of
+/// which the dialog shows one: `size_by` / `module`, `angle` / `side`).
+#[test]
+fn headings_are_the_designed_ones() {
+    let manifest = manifest();
+    let headings = |name: &str| -> Vec<String> {
+        let props = props(&manifest, name);
+        declared_order(name).iter().filter_map(|k| props[k]["x-solidcraft-section"].as_str().map(String::from)).collect()
+    };
+    assert_eq!(headings("create"), ["Type", "Teeth", "Size", "Centre", "Fit for printing", "Placement"]);
+    assert_eq!(headings("mate"), ["Partner", "Size", "Size", "Placement", "Placement", "Centre", "Fit"]);
+    for name in ["create", "mate"] {
+        let schema = schema(&manifest, name);
+        assert_eq!(schema["x-solidcraft-field-order"], "declared", "{name}");
+        assert_eq!(schema["x-solidcraft-sections"], "collapsible", "{name}");
+        let mut declared = declared_order(name);
+        declared.sort();
+        assert_eq!(declared, props(&manifest, name).keys().cloned().collect::<Vec<_>>(), "{name}");
+    }
+}
+
+/// What the dialog draws for `given` (every field not in it at its default): the shown fields
+/// in declared order, each with the heading drawn on it.
+fn drawn(manifest: &Value, name: &str, given: &Value) -> Vec<(String, Option<String>)> {
+    let props = props(manifest, name);
+    let mut values: serde_json::Map<String, Value> =
+        props.iter().filter_map(|(k, p)| Some((k.clone(), p.get("default")?.clone()))).collect();
+    values.extend(given.as_object().unwrap().clone());
+    let conditional = crate::params::tests::shown(&props, &values);
+    declared_order(name)
+        .into_iter()
+        .filter(|k| props[k].get("x-solidcraft-visible-when").is_none() || conditional.contains(k))
+        .map(|k| {
+            let heading = props[&k]["x-solidcraft-section"].as_str().map(String::from);
+            (k, heading)
+        })
+        .collect()
+}
+
+/// For every type of Create and every relation and partner type of Mate, with the optional
+/// fields off and on: the first field shown carries a heading, no heading is shown twice, and
+/// every shown field sits under the heading of its own section (the last heading declared
+/// before it, which may be the shown twin of a hidden one).
+#[test]
+fn every_shown_field_sits_under_a_heading() {
+    let manifest = manifest();
+    let check = |name: &str, given: Value| {
+        let props = props(&manifest, name);
+        let order = declared_order(name);
+        let section = |key: &str| {
+            let at = order.iter().position(|k| k == key).unwrap();
+            order[..=at].iter().rev().find_map(|k| props[k]["x-solidcraft-section"].as_str()).map(String::from)
+        };
+        let drawn = drawn(&manifest, name, &given);
+        assert!(drawn.first().is_some_and(|(_, h)| h.is_some()), "{name} {given}: {drawn:?}");
+        let mut seen: Vec<String> = Vec::new();
+        for (key, heading) in &drawn {
+            if let Some(h) = heading {
+                assert!(!seen.contains(h), "{name} {given}: {h} shown twice: {drawn:?}");
+                seen.push(h.clone());
+            }
+            assert_eq!(seen.last(), section(key).as_ref(), "{name} {given}: {key} sits under the wrong heading: {drawn:?}");
+        }
+    };
+    let on = |extra: Value, given: Value| {
+        let mut all = given;
+        all.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        all
+    };
+    let create_on = json!({"profile_shift_mode": "manual", "keyway": true, "hub": true, "set_screw": "M3", "nut_trap": true, "body_style": "spokes"});
+    for t in ["spur", "helical", "herringbone", "double_helical", "ring", "rack"] {
+        let forms: &[&str] = match t {
+            "ring" => &["straight", "helical", "herringbone"],
+            "rack" => &["straight", "helical"],
+            _ => &["straight"],
+        };
+        for form in forms {
+            let given = json!({"type": t, "form": form});
+            check("create", given.clone());
+            check("create", on(create_on.clone(), given.clone()));
+            check("create", on(json!({"bore_type": "d"}), given));
+        }
+    }
+    let mate_on = json!({"own_face_width": true, "profile_shift_mode": "manual", "bore_type": "round", "keyway": true, "hub": true,
+                         "set_screw": "M3", "nut_trap": true, "body_style": "holes"});
+    for relation in ["meshes", "crossed", "same_shaft"] {
+        for t in ["same", "spur", "helical", "herringbone", "double_helical", "ring", "rack"] {
+            for size_by in ["teeth", "ratio"] {
+                let given = json!({"relation": relation, "type": t, "size_by": size_by});
+                check("mate", given.clone());
+                check("mate", on(mate_on.clone(), given.clone()));
+                check("mate", on(json!({"bore_type": "none"}), given));
+            }
+        }
+    }
 }
