@@ -7,7 +7,7 @@ use crate::limits::RING_TEETH_MAX;
 use crate::mesh::{frozen_auto_shift, inv_inverse, PairRefusal, PartnerRequest};
 use crate::mesh_check::{internal_interferes_within, RunWork, Work, INTERNAL_UNIT, MESH_SAMPLES};
 use crate::phase::{mid_twist, wrap_to_pitch};
-use crate::spec::{Form, GearSpec, GearType, Hand, Print, ShiftMode, SpecError, MAX_TIP_DIAMETER};
+use crate::spec::{Form, GearSpec, GearType, Hand, Print, ShiftMode, SpecError, WheelKind, MAX_TIP_DIAMETER};
 use std::f64::consts::PI;
 
 /// The geometry of a pinion meshing inside a ring gear.
@@ -90,7 +90,7 @@ fn ring_form_for(pinion_type: &GearType) -> Result<Form, SpecError> {
         GearType::Helical => Ok(Form::Helical),
         GearType::Herringbone => Ok(Form::Herringbone),
         GearType::DoubleHelical => refuse("type", "a double helical gear has no ring partner in this version"),
-        GearType::Ring | GearType::Rack => {
+        GearType::Ring | GearType::Rack | GearType::Worm | GearType::WormWheel => {
             refuse("type", "a ring gear meshes with a spur, helical or herringbone pinion inside it")
         }
     }
@@ -445,6 +445,10 @@ pub fn ring_partner(picked: &GearSpec, req: &PartnerRequest, ring_rim: f64) -> R
             root_fillet: false,
         },
         rack_height: 0.0,
+        worm_diameter: 0.0,
+        thread_share: 0.0,
+        worm_starts: 0,
+        wheel_kind: WheelKind::Strong,
     };
     ring.validate()?;
     check_internal(picked, &ring)?;
@@ -479,6 +483,10 @@ pub fn pinion_for_ring(ring: &GearSpec, req: &PartnerRequest) -> Result<GearSpec
         form: Form::Straight,
         ring_rim: 0.0,
         rack_height: 0.0,
+        worm_diameter: 0.0,
+        thread_share: 0.0,
+        worm_starts: 0,
+        wheel_kind: WheelKind::Strong,
     };
     pinion.shift = frozen_auto_shift(&pinion);
     pinion.validate()?;

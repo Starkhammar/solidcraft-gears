@@ -20,6 +20,25 @@ pub enum GearType {
     Ring,
     /// A straight bar of teeth: a gear of infinite radius.
     Rack,
+    /// A worm: a ZA thread (straight flanks in the axial section) on a cylinder. Its `teeth` are
+    /// its starts, `module` its axial module, `face_width` its length, `worm_diameter` its pitch
+    /// diameter, `helix_angle_deg` its lead angle (derived, `worm::lead_angle`).
+    Worm,
+    /// The wheel a worm turns. Its `module` is its worm's axial module (its own transverse
+    /// module); `worm_diameter`, `worm_starts` and `thread_share` are its worm's; `helix_angle_deg`
+    /// is the worm's lead angle (derived).
+    WormWheel,
+}
+
+/// How a worm wheel's teeth are made.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WheelKind {
+    /// Teeth calculated from the worm's thread (the throated wheel), touching it along lines.
+    #[default]
+    Strong,
+    /// A standard helical wheel at the worm's lead angle, touching it at points.
+    Plain,
 }
 
 /// The tooth form of a ring gear or a rack.
@@ -118,6 +137,33 @@ pub struct GearSpec {
     pub ring_rim: f64,
     /// A rack's whole height from its tooth tips to its back, mm; 0 for every other type.
     pub rack_height: f64,
+    /// A worm's pitch diameter, or a worm wheel's worm's, mm; 0 for every other type.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub worm_diameter: f64,
+    /// The share of the axial pitch a worm's thread takes at its pitch line (a worm wheel's: its
+    /// worm's); 0 for every other type.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub thread_share: f64,
+    /// A worm's starts, or a worm wheel's worm's; 0 for every other type.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub worm_starts: u32,
+    /// How a worm wheel's teeth are made; `Strong` (unused) for every other type.
+    #[serde(default, skip_serializing_if = "is_strong")]
+    pub wheel_kind: WheelKind,
+}
+
+// The worm fields are written only when they are set, so a gear of another type serialises as
+// it did before worms existed.
+fn is_zero(x: &f64) -> bool {
+    *x == 0.0
+}
+
+fn is_zero_u32(x: &u32) -> bool {
+    *x == 0
+}
+
+fn is_strong(k: &WheelKind) -> bool {
+    *k == WheelKind::Strong
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -131,6 +177,10 @@ pub const MAX_TIP_DIAMETER: f64 = 2000.0;
 /// The most turns a sweep may twist the teeth (one row counts: a herringbone's half, a double
 /// helical gear's row).
 pub const MAX_TWIST_TURNS: f64 = 4.0;
+
+/// Rules that compare a computed length with a limit accept it this close past the limit, so a
+/// value given at the limit is not refused for rounding.
+const ROUNDING: f64 = 1e-9;
 
 fn err(field: &'static str, reason: impl Into<String>) -> Result<(), SpecError> {
     Err(SpecError { field, reason: reason.into() })
@@ -164,6 +214,10 @@ impl Default for GearSpec {
             form: Form::Straight,
             ring_rim: 0.0,
             rack_height: 0.0,
+            worm_diameter: 0.0,
+            thread_share: 0.0,
+            worm_starts: 0,
+            wheel_kind: WheelKind::Strong,
         }
     }
 }
@@ -193,6 +247,11 @@ impl GearSpec {
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), SpecError> {
         self.validate_finite()?;
+        match self.gear_type {
+            GearType::Worm => return self.validate_worm(),
+            GearType::WormWheel => return self.validate_worm_wheel(),
+            _ => {}
+        }
         if !(MODULE_MIN..=MODULE_MAX).contains(&self.module) {
             return err("module", format!("module must be between {MODULE_MIN} and {MODULE_MAX} mm"));
         }
@@ -200,12 +259,7 @@ impl GearSpec {
         if wheel && !(TEETH_MIN..=TEETH_MAX).contains(&self.teeth) {
             return err("teeth", format!("teeth must be between {TEETH_MIN} and {TEETH_MAX}"));
         }
-        if !(PRESSURE_ANGLE_MIN..=PRESSURE_ANGLE_MAX).contains(&self.pressure_angle_deg) {
-            return err(
-                "pressure_angle",
-                format!("pressure angle must be between {PRESSURE_ANGLE_MIN} and {PRESSURE_ANGLE_MAX} degrees"),
-            );
-        }
+        self.validate_pressure_angle()?;
         if !(self.face_width > 0.0 && self.face_width <= FACE_WIDTH_MAX) {
             return err("face_width", format!("face width must be above 0 and at most {FACE_WIDTH_MAX} mm"));
         }
@@ -228,25 +282,12 @@ impl GearSpec {
                 return err("profile_shift", format!("profile shift must be between {SHIFT_MIN} and {SHIFT_MAX:.1}"));
             }
         }
-        if !(self.addendum > 0.0 && self.addendum <= ADDENDUM_MAX) {
-            return err("addendum", format!("addendum must be above 0 and at most {ADDENDUM_MAX} module"));
-        }
-        if !(self.dedendum >= self.addendum + DEDENDUM_OVER_ADDENDUM && self.dedendum <= DEDENDUM_MAX) {
-            return err(
-                "dedendum",
-                format!("dedendum must be at least the addendum + {DEDENDUM_OVER_ADDENDUM} and at most {DEDENDUM_MAX} module"),
-            );
-        }
-        if !(0.0..=BACKLASH_MAX).contains(&self.print.backlash) {
-            return err("backlash", format!("backlash must be between 0 and {BACKLASH_MAX} mm"));
-        }
-        if !(0.0..=BORE_OVERSIZE_MAX).contains(&self.print.bore_oversize) {
-            return err("bore_oversize", format!("bore oversize must be between 0 and {BORE_OVERSIZE_MAX} mm"));
-        }
+        self.validate_heights_and_print()?;
         match self.gear_type {
             GearType::Ring => return self.validate_ring(),
             GearType::Rack => return self.validate_rack(),
             GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => {}
+            GearType::Worm | GearType::WormWheel => unreachable!("validated above"),
         }
         let dims = cyl_dims(self);
         // A root circle of less than this radius does not build (commands.md, M1 of Task 8 fix round 2).
@@ -311,14 +352,204 @@ impl GearSpec {
         }
     }
 
+    // `!(x >= y)` and the like are meant: they also refuse NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    fn validate_pressure_angle(&self) -> Result<(), SpecError> {
+        if !(PRESSURE_ANGLE_MIN..=PRESSURE_ANGLE_MAX).contains(&self.pressure_angle_deg) {
+            return err(
+                "pressure_angle",
+                format!("pressure angle must be between {PRESSURE_ANGLE_MIN} and {PRESSURE_ANGLE_MAX} degrees"),
+            );
+        }
+        Ok(())
+    }
+
+    /// The addendum, dedendum, backlash and bore oversize ranges, shared by every type.
+    // `!(x > 0.0)` and the like are meant: they also refuse NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    fn validate_heights_and_print(&self) -> Result<(), SpecError> {
+        if !(self.addendum > 0.0 && self.addendum <= ADDENDUM_MAX) {
+            return err("addendum", format!("addendum must be above 0 and at most {ADDENDUM_MAX} module"));
+        }
+        if !(self.dedendum >= self.addendum + DEDENDUM_OVER_ADDENDUM && self.dedendum <= DEDENDUM_MAX) {
+            return err(
+                "dedendum",
+                format!("dedendum must be at least the addendum + {DEDENDUM_OVER_ADDENDUM} and at most {DEDENDUM_MAX} module"),
+            );
+        }
+        if !(0.0..=BACKLASH_MAX).contains(&self.print.backlash) {
+            return err("backlash", format!("backlash must be between 0 and {BACKLASH_MAX} mm"));
+        }
+        if !(0.0..=BORE_OVERSIZE_MAX).contains(&self.print.bore_oversize) {
+            return err("bore_oversize", format!("bore oversize must be between 0 and {BORE_OVERSIZE_MAX} mm"));
+        }
+        Ok(())
+    }
+
+    /// The rules of a worm's thread, on a worm or on a worm wheel (its worm's), in this order:
+    /// starts, axial module, pitch diameter, lead angle, thread share; then the shared heights and
+    /// print settings; then the thread's tip land and the space at its root.
+    // `!(x >= y)` and the like are meant: they also refuse NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    fn validate_thread(&self) -> Result<(), SpecError> {
+        if !(WORM_STARTS_MIN..=WORM_STARTS_MAX).contains(&self.worm_starts) {
+            return err("starts", format!("a worm has {WORM_STARTS_MIN} to {WORM_STARTS_MAX} starts"));
+        }
+        if !(WORM_MODULE_MIN..=WORM_MODULE_MAX).contains(&self.module) {
+            return err("module", format!("a worm's axial module must be between {WORM_MODULE_MIN} and {WORM_MODULE_MAX} mm"));
+        }
+        let m = self.module;
+        let (least, most) = (WORM_DIAMETER_MODULES_MIN * m, WORM_DIAMETER_MODULES_MAX * m);
+        if !(self.worm_diameter >= least - ROUNDING && self.worm_diameter <= most + ROUNDING) {
+            return err(
+                "worm_diameter",
+                format!(
+                    "a worm's pitch diameter must be between {} and {} mm at an axial module of {} \
+                     ({WORM_DIAMETER_MODULES_MIN} to {WORM_DIAMETER_MODULES_MAX} modules)",
+                    crate::worm::mm(least),
+                    crate::worm::mm(most),
+                    crate::worm::mm(m)
+                ),
+            );
+        }
+        let gamma = crate::worm::lead_angle(m, self.worm_starts, self.worm_diameter).to_degrees();
+        if gamma > LEAD_ANGLE_MAX {
+            return err(
+                "worm_diameter",
+                format!("the thread is too steep to build (lead angle {gamma:.1}°): use a larger pitch diameter or fewer starts"),
+            );
+        }
+        if !(THREAD_SHARE_MIN..=THREAD_SHARE_MAX).contains(&self.thread_share) {
+            return err(
+                "thread_share",
+                format!("the thread share must be between {THREAD_SHARE_MIN:.2} and {THREAD_SHARE_MAX:.2} of the axial pitch"),
+            );
+        }
+        self.validate_heights_and_print()?;
+        let t = crate::worm::thread(self);
+        if !(t.tip_land > 0.0) {
+            return err("thread_share", "the thread comes to a point: use a larger thread share or a smaller pressure angle");
+        }
+        if !(t.root_space() > 0.0) {
+            return err("dedendum", "the spaces between the threads close at the root: use a smaller dedendum");
+        }
+        Ok(())
+    }
+
+    /// The rules of a worm, after the finite check.
+    // `!(x >= y)` and the like are meant: they also refuse NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    fn validate_worm(&self) -> Result<(), SpecError> {
+        self.validate_pressure_angle()?;
+        if self.teeth != self.worm_starts {
+            return err("starts", "a worm's teeth are its starts");
+        }
+        self.validate_thread()?;
+        let t = crate::worm::thread(self);
+        if !(self.face_width >= t.lead - ROUNDING) {
+            return err(
+                "worm_length",
+                format!("a worm must be at least one lead long ({} mm)", crate::worm::mm(t.lead)),
+            );
+        }
+        let longest = (WORM_TURNS_MAX * t.lead).min(FACE_WIDTH_MAX);
+        if !(self.face_width <= longest + ROUNDING) {
+            return err(
+                "worm_length",
+                format!(
+                    "a worm may be at most {} mm long ({WORM_TURNS_MAX} leads, and at most {FACE_WIDTH_MAX} mm)",
+                    crate::worm::mm(longest)
+                ),
+            );
+        }
+        if self.print.tooth_chamfer != 0.0 {
+            return err("tooth_chamfer", "a tooth chamfer is only available on spur gears");
+        }
+        if !matches!(self.centre.body, BodyStyle::Solid) {
+            return err("body_style", "a worm is built solid: it has no spokes or holes");
+        }
+        self.validate_centre()?;
+        self.validate_core_wall(&t)?;
+        self.validate_root_circle()
+    }
+
+    /// The wall between a worm's root and its bore cut must be at least `WORM_CORE_WALL_MIN`.
+    fn validate_core_wall(&self, t: &crate::worm::Thread) -> Result<(), SpecError> {
+        let bore = &self.centre.bore;
+        let oversize = self.print.bore_oversize;
+        if *bore == Bore::None {
+            return Ok(());
+        }
+        let wall = t.rf1 - bore_cut_diameter(bore, oversize) / 2.0;
+        if wall >= WORM_CORE_WALL_MIN - ROUNDING {
+            return Ok(());
+        }
+        // The largest bore of this kind that leaves the wall, in the size the bore is given by,
+        // rounded down to 0.01 mm so that the size quoted is accepted.
+        let reach = t.rf1 - WORM_CORE_WALL_MIN;
+        let down = |x: f64| crate::worm::mm((x * 100.0).floor() / 100.0);
+        let (field, largest) = match bore {
+            Bore::Hex { .. } => ("bore_type", format!("{} mm across the flats", down(reach * 3f64.sqrt() - oversize))),
+            Bore::D { .. } => ("bore_type", format!("{} mm", down(2.0 * reach - oversize))),
+            _ => ("bore_diameter", format!("{} mm", down(2.0 * reach - oversize))),
+        };
+        err(
+            field,
+            format!("the bore leaves a core wall of {:.3} mm under the thread: use a bore of at most {largest}", wall.max(0.0)),
+        )
+    }
+
+    /// The rules of a worm wheel, after the finite check: its worm's thread, then the plain wheel
+    /// (a helical gear) as `validate` takes it, then the wheel's own.
+    // `!(x >= y)` and the like are meant: they also refuse NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    fn validate_worm_wheel(&self) -> Result<(), SpecError> {
+        self.validate_pressure_angle()?;
+        self.validate_thread()?;
+        crate::worm::plain_wheel(self).validate()?;
+        crate::worm::check_wheel_teeth(self)?;
+        let t = crate::worm::thread(self);
+        let widest = WHEEL_WIDTH_PER_TIP_DIAMETER * 2.0 * t.ra1;
+        if !(self.face_width <= widest + ROUNDING) {
+            return err(
+                "face_width",
+                format!(
+                    "a worm wheel may be at most {WHEEL_WIDTH_PER_TIP_DIAMETER} times its worm's tip diameter wide: {} mm here",
+                    crate::worm::mm(widest)
+                ),
+            );
+        }
+        if self.wheel_kind == WheelKind::Strong {
+            if self.worm_starts > STRONG_WHEEL_STARTS_MAX {
+                return err(
+                    "wheel_kind",
+                    format!(
+                        "the strong wheel is made for worms of at most {STRONG_WHEEL_STARTS_MAX} starts: choose the plain wheel, or fewer starts"
+                    ),
+                );
+            }
+            if !(self.print.backlash >= STRONG_WHEEL_BACKLASH_MIN - ROUNDING) {
+                return err(
+                    "backlash",
+                    format!(
+                        "the strong wheel needs at least {STRONG_WHEEL_BACKLASH_MIN} mm of backlash: its calculated sides lean up to \
+                         0.024 mm towards the thread between the planes"
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Refuses a number that is not finite, naming its field.
     fn validate_finite(&self) -> Result<(), SpecError> {
         let c = &self.centre;
         let p = &self.print;
+        let length = if self.gear_type == GearType::Worm { "worm_length" } else { "face_width" };
         let mut fields = vec![
             ("module", self.module),
             ("pressure_angle", self.pressure_angle_deg),
-            ("face_width", self.face_width),
+            (length, self.face_width),
             ("helix_angle", self.helix_angle_deg),
             ("addendum", self.addendum),
             ("dedendum", self.dedendum),
@@ -328,8 +559,9 @@ impl GearSpec {
             ("bore_oversize", p.bore_oversize),
             ("tooth_chamfer", p.tooth_chamfer),
         ];
-        // A ring or rack has no shift (its dimensions ignore it), as the range check in validate.
-        let wheel = !matches!(self.gear_type, GearType::Ring | GearType::Rack);
+        // A ring, rack, worm or worm wheel has no shift (its dimensions ignore it), as the range
+        // check in validate.
+        let wheel = !matches!(self.gear_type, GearType::Ring | GearType::Rack | GearType::Worm | GearType::WormWheel);
         if let (true, ShiftMode::Manual(x)) = (wheel, &self.shift) {
             fields.push(("profile_shift", *x));
         }
@@ -337,6 +569,9 @@ impl GearSpec {
             GearType::DoubleHelical => fields.push(("groove_width", self.groove_width)),
             GearType::Ring => fields.push(("ring_rim", self.ring_rim)),
             GearType::Rack => fields.push(("rack_height", self.rack_height)),
+            GearType::Worm | GearType::WormWheel => {
+                fields.extend([("worm_diameter", self.worm_diameter), ("thread_share", self.thread_share)])
+            }
             GearType::Spur | GearType::Helical | GearType::Herringbone => {}
         }
         match c.bore {
@@ -442,7 +677,11 @@ impl GearSpec {
         let c = &self.centre;
         let root_r = cyl_dims(self).root_r;
         let bore_size = self.bore_size();
-        if c.bore != Bore::None && bore_cut_diameter(&c.bore, self.print.bore_oversize) > 2.0 * root_r - 2.0 * self.module {
+        // A worm's bore has its own rule, the core wall (`validate_core_wall`).
+        if c.bore != Bore::None
+            && self.gear_type != GearType::Worm
+            && bore_cut_diameter(&c.bore, self.print.bore_oversize) > 2.0 * root_r - 2.0 * self.module
+        {
             return err("bore_diameter", "bore must leave at least 1 module of material below the root circle");
         }
         if let Some((hub_d, _)) = c.hub {
@@ -1384,5 +1623,225 @@ mod tests {
         );
         let s = GearSpec { teeth: 4, shift: ShiftMode::Manual(-0.6), addendum: 0.1, dedendum: 0.2, ..GearSpec::default() };
         assert!(s.validate().unwrap_err().reason.starts_with("the tip circle would be inside the base circle"));
+    }
+
+    use crate::mesh::PartnerRequest;
+    use crate::worm::{thread, turntable_worm, wheel_for};
+
+    fn field(s: &GearSpec) -> &'static str {
+        s.validate().unwrap_err().field
+    }
+
+    fn accepted(s: &GearSpec) {
+        assert_eq!(s.validate(), Ok(()), "{s:?}");
+    }
+
+    fn worm() -> GearSpec {
+        turntable_worm(1)
+    }
+
+    /// A worm of `module` with a pitch diameter of 10 modules.
+    fn worm_of_module(module: f64) -> GearSpec {
+        GearSpec { module, worm_diameter: 10.0 * module, ..worm() }
+    }
+
+    fn wheel(starts: u32, kind: WheelKind) -> GearSpec {
+        let req = PartnerRequest {
+            gear_type: None,
+            teeth: 40,
+            face_width: None,
+            centre: GearSpec::default().centre,
+            bore_oversize: 0.2,
+            tooth_chamfer: 0.0,
+            root_fillet: true,
+        };
+        let mut worm = turntable_worm(starts);
+        // a 2-start strong wheel at 25° needs 5 planes: wider than 12 mm is not asked here
+        worm.print.backlash = 0.1;
+        wheel_for(&worm, &req, kind).unwrap()
+    }
+
+    #[test]
+    fn worm_rules() {
+        accepted(&worm());
+        // starts (the worm's teeth are its starts)
+        accepted(&turntable_worm(WORM_STARTS_MAX));
+        assert_eq!(field(&turntable_worm(WORM_STARTS_MAX + 1)), "starts");
+        assert_eq!(field(&turntable_worm(WORM_STARTS_MIN - 1)), "starts");
+        assert_eq!(field(&GearSpec { teeth: 2, ..worm() }), "starts");
+        // axial module
+        accepted(&worm_of_module(WORM_MODULE_MIN));
+        accepted(&worm_of_module(WORM_MODULE_MAX));
+        let e = GearSpec { module: WORM_MODULE_MIN - 0.01, ..worm_of_module(WORM_MODULE_MIN) }.validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("module", "a worm's axial module must be between 1.25 and 5 mm"));
+        assert_eq!(field(&GearSpec { module: WORM_MODULE_MAX + 0.01, ..worm_of_module(WORM_MODULE_MAX) }), "module");
+        // pitch diameter, in axial modules
+        accepted(&GearSpec { worm_diameter: WORM_DIAMETER_MODULES_MIN * 2.0, ..worm() });
+        let e = GearSpec { worm_diameter: WORM_DIAMETER_MODULES_MIN * 2.0 - 0.01, ..worm() }.validate().unwrap_err();
+        assert_eq!(e.field, "worm_diameter");
+        assert!(e.reason.contains("between 12 and 40 mm at an axial module of 2"), "{}", e.reason);
+        accepted(&GearSpec { worm_diameter: WORM_DIAMETER_MODULES_MAX * 2.0, ..worm() });
+        assert_eq!(field(&GearSpec { worm_diameter: WORM_DIAMETER_MODULES_MAX * 2.0 + 0.01, ..worm() }), "worm_diameter");
+        // the lead angle limit binds nothing inside the other ranges: the steepest thread they
+        // allow (4 starts on 6 modules, 33.7°) is accepted
+        let steepest = GearSpec { worm_diameter: WORM_DIAMETER_MODULES_MIN * 2.0, ..turntable_worm(WORM_STARTS_MAX) };
+        accepted(&steepest);
+        assert!(thread(&steepest).lead_angle.to_degrees() < LEAD_ANGLE_MAX);
+        // thread share
+        accepted(&GearSpec { thread_share: THREAD_SHARE_MIN, ..worm() });
+        assert_eq!(field(&GearSpec { thread_share: THREAD_SHARE_MIN - 0.001, ..worm() }), "thread_share");
+        accepted(&GearSpec { thread_share: THREAD_SHARE_MAX, ..worm() });
+        assert_eq!(field(&GearSpec { thread_share: THREAD_SHARE_MAX + 0.001, ..worm() }), "thread_share");
+        // length: one lead to 20 leads
+        let lead = thread(&worm()).lead;
+        accepted(&GearSpec { face_width: lead, ..worm() });
+        assert_eq!(field(&GearSpec { face_width: lead - 0.01, ..worm() }), "worm_length");
+        accepted(&GearSpec { face_width: WORM_TURNS_MAX * lead, ..worm() });
+        assert_eq!(field(&GearSpec { face_width: WORM_TURNS_MAX * lead + 0.01, ..worm() }), "worm_length");
+        // the thread comes to a point (share 0.40 at 30°: tip land share π m − backlash / 2 − 2 ha m tan α_n)
+        let pointed = |backlash: f64| {
+            let mut s = GearSpec { thread_share: 0.4, pressure_angle_deg: 30.0, ..worm() };
+            s.print.backlash = backlash;
+            s
+        };
+        let flat = 2.0 * (0.4 * std::f64::consts::PI * 2.0 - 4.0 * 30_f64.to_radians().tan());
+        accepted(&pointed(flat - 1e-6));
+        let e = pointed(flat + 1e-6).validate().unwrap_err();
+        assert_eq!(
+            (e.field, e.reason.as_str()),
+            ("thread_share", "the thread comes to a point: use a larger thread share or a smaller pressure angle")
+        );
+        // the spaces close at the root (share 0.5 at 30°, no backlash: (1 − share) π m = 2 hf m tan α_n)
+        let deep = |dedendum: f64| {
+            let mut s = GearSpec { thread_share: 0.5, pressure_angle_deg: 30.0, dedendum, ..worm() };
+            s.print.backlash = 0.0;
+            s
+        };
+        let closing = 0.5 * std::f64::consts::PI / (2.0 * 30_f64.to_radians().tan());
+        accepted(&deep(closing - 1e-6));
+        assert_eq!(field(&deep(closing + 1e-6)), "dedendum");
+        // the core wall under the thread: root radius 7.512407, so a round bore of at most
+        // 2 (7.512407 − 2) − 0.2 = 10.824814 mm with the default oversize
+        let bored = |bore: Bore| GearSpec { centre: Centre { bore, ..worm().centre }, ..worm() };
+        let reach = thread(&worm()).rf1 - WORM_CORE_WALL_MIN;
+        accepted(&bored(Bore::Round { d: 2.0 * reach - 0.2 }));
+        let e = bored(Bore::Round { d: 2.0 * reach - 0.2 + 0.01 }).validate().unwrap_err();
+        assert_eq!(e.field, "bore_diameter");
+        assert_eq!(e.reason, "the bore leaves a core wall of 1.995 mm under the thread: use a bore of at most 10.82 mm");
+        accepted(&bored(Bore::Hex { across_flats: reach * 3f64.sqrt() - 0.2 }));
+        let e = bored(Bore::Hex { across_flats: reach * 3f64.sqrt() - 0.2 + 0.01 }).validate().unwrap_err();
+        assert_eq!(e.field, "bore_type");
+        assert!(e.reason.ends_with("at most 9.34 mm across the flats"), "{}", e.reason);
+        accepted(&bored(Bore::D { d: 2.0 * reach - 0.2, flat_depth: 1.0 }));
+        assert_eq!(field(&bored(Bore::D { d: 2.0 * reach - 0.2 + 0.01, flat_depth: 1.0 })), "bore_type");
+        // the core wall replaces the wheels' "1 module under the root": at module 5 it allows more
+        let big = worm_of_module(5.0);
+        let reach = thread(&big).rf1 - WORM_CORE_WALL_MIN;
+        let d = 2.0 * reach - 0.2;
+        assert!(d + 0.2 > 2.0 * thread(&big).rf1 - 2.0 * 5.0);
+        accepted(&GearSpec { centre: Centre { bore: Bore::Round { d }, ..big.centre.clone() }, ..big });
+        // no spokes or holes, no chamfer
+        let spokes = GearSpec { centre: Centre { body: BodyStyle::Spokes { count: 5 }, rim_thickness: 3.0, ..worm().centre }, ..worm() };
+        assert_eq!(field(&spokes), "body_style");
+        let mut chamfered = worm();
+        chamfered.print.tooth_chamfer = 0.2;
+        assert_eq!(field(&chamfered), "tooth_chamfer");
+        // the centre rules with the root diameter (15.024814) as the root circle
+        let hub = |d: f64| GearSpec { centre: Centre { hub: Some((d, 5.0)), ..worm().centre }, ..worm() };
+        accepted(&hub(15.02));
+        assert_eq!(field(&hub(15.03)), "hub_diameter");
+        // not finite
+        assert_eq!(field(&GearSpec { worm_diameter: f64::NAN, ..worm() }), "worm_diameter");
+        assert_eq!(field(&GearSpec { face_width: f64::INFINITY, ..worm() }), "worm_length");
+    }
+
+    #[test]
+    fn worm_wheel_rules() {
+        let strong = wheel(1, WheelKind::Strong);
+        accepted(&strong);
+        accepted(&wheel(1, WheelKind::Plain));
+        // the plain wheel's rules, their field kept
+        assert_eq!(field(&GearSpec { face_width: 0.0, ..strong.clone() }), "face_width");
+        let hub = GearSpec { centre: Centre { hub: Some((80.0, 5.0)), ..strong.centre.clone() }, ..strong.clone() };
+        assert_eq!(field(&hub), "hub_diameter");
+        // the worm's thread rules
+        assert_eq!(field(&GearSpec { worm_starts: WORM_STARTS_MAX + 1, ..strong.clone() }), "starts");
+        assert_eq!(field(&GearSpec { module: 1.0, ..strong.clone() }), "module");
+        assert_eq!(field(&GearSpec { thread_share: 0.3, ..strong.clone() }), "thread_share");
+        // teeth
+        accepted(&GearSpec { teeth: WORM_WHEEL_TEETH_FLOOR, ..strong.clone() });
+        let e = GearSpec { teeth: WORM_WHEEL_TEETH_FLOOR - 1, ..strong.clone() }.validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("teeth", "a worm wheel needs 12 to 80 teeth at a pressure angle of 25°"));
+        accepted(&GearSpec { teeth: WORM_WHEEL_TEETH_MAX, ..strong.clone() });
+        assert_eq!(field(&GearSpec { teeth: WORM_WHEEL_TEETH_MAX + 1, ..strong.clone() }), "teeth");
+        // width: at most 0.7 of the worm's tip diameter (23.980149)
+        let widest = WHEEL_WIDTH_PER_TIP_DIAMETER * 2.0 * thread(&strong).ra1;
+        assert!((widest - 16.786104).abs() < 1e-6);
+        accepted(&GearSpec { face_width: widest, ..strong.clone() });
+        assert_eq!(field(&GearSpec { face_width: widest + 0.01, ..strong.clone() }), "face_width");
+        // the strong wheel's backlash; the plain wheel takes none
+        let with_backlash = |kind: WheelKind, backlash: f64| {
+            let mut s = GearSpec { wheel_kind: kind, ..strong.clone() };
+            s.print.backlash = backlash;
+            s
+        };
+        accepted(&with_backlash(WheelKind::Strong, STRONG_WHEEL_BACKLASH_MIN));
+        let e = with_backlash(WheelKind::Strong, STRONG_WHEEL_BACKLASH_MIN - 0.01).validate().unwrap_err();
+        assert_eq!(e.field, "backlash");
+        assert!(e.reason.starts_with("the strong wheel needs at least 0.1 mm of backlash"), "{}", e.reason);
+        accepted(&with_backlash(WheelKind::Plain, 0.0));
+        // the strong wheel for at most 2 starts; the plain wheel for any
+        accepted(&wheel(STRONG_WHEEL_STARTS_MAX, WheelKind::Strong));
+        let three = GearSpec { wheel_kind: WheelKind::Plain, ..wheel(STRONG_WHEEL_STARTS_MAX + 1, WheelKind::Plain) };
+        accepted(&three);
+        assert_eq!(field(&GearSpec { wheel_kind: WheelKind::Strong, ..three }), "wheel_kind");
+        // a plain wheel with a worm of share 0.45 is accepted (it warns of the play)
+        let plain = wheel(1, WheelKind::Plain);
+        assert_eq!(plain.thread_share, 0.45);
+        accepted(&plain);
+    }
+
+    #[test]
+    fn serde_round_trip_of_worm_and_wheel() {
+        for s in [worm(), wheel(1, WheelKind::Strong), wheel(2, WheelKind::Plain)] {
+            let j = serde_json::to_string(&s).unwrap();
+            assert!(j.contains("\"worm_diameter\":20.0") && j.contains("\"worm_starts\""), "{j}");
+            // serde_json reads a float back to within its last bit
+            let back = serde_json::from_str::<GearSpec>(&j).unwrap();
+            assert!((back.helix_angle_deg - s.helix_angle_deg).abs() < 1e-12);
+            assert_eq!(GearSpec { helix_angle_deg: s.helix_angle_deg, ..back }, s);
+        }
+        let j = serde_json::to_string(&worm()).unwrap();
+        assert!(j.contains("\"worm\"") && j.contains("\"thread_share\":0.45"), "{j}");
+        let j = serde_json::to_string(&wheel(1, WheelKind::Plain)).unwrap();
+        assert!(j.contains("\"worm_wheel\"") && j.contains("\"wheel_kind\":\"plain\""), "{j}");
+    }
+
+    #[test]
+    fn other_types_keep_the_new_fields_at_default() {
+        let spur = GearSpec::default();
+        assert_eq!((spur.worm_diameter, spur.thread_share, spur.worm_starts, spur.wheel_kind.clone()), (0.0, 0.0, 0, WheelKind::Strong));
+        // a gear of another type serialises without the worm keys, and reads back with them at default
+        let j = serde_json::to_string(&spur).unwrap();
+        assert!(!j.contains("worm") && !j.contains("thread_share") && !j.contains("wheel_kind"), "{j}");
+        assert_eq!(serde_json::from_str::<GearSpec>(&j).unwrap(), spur);
+        // partners made by the other rules keep them at default
+        let req = PartnerRequest {
+            gear_type: None,
+            teeth: 30,
+            face_width: None,
+            centre: spur.centre.clone(),
+            bore_oversize: 0.2,
+            tooth_chamfer: 0.0,
+            root_fillet: true,
+        };
+        let partners = [
+            crate::mesh::mesh_partner(&spur, &req).unwrap(),
+            crate::internal::ring_partner(&spur, &PartnerRequest { teeth: 60, ..req.clone() }, 5.0).unwrap(),
+            crate::rack_pair::rack_partner(&spur, &PartnerRequest { teeth: 10, ..req.clone() }, 12.0).unwrap(),
+        ];
+        for p in partners {
+            assert_eq!((p.worm_diameter, p.thread_share, p.worm_starts, p.wheel_kind), (0.0, 0.0, 0, WheelKind::Strong));
+        }
     }
 }

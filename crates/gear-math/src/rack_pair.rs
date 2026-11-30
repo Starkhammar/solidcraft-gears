@@ -15,7 +15,7 @@ use crate::mesh_check::{rack_interferes_within, RunWork, Work, MESH_SAMPLES, RAC
 use crate::mesh_check::rack_interferes;
 use crate::phase::{mid_twist, wrap_to_pitch};
 use crate::rack::{rack_pitch, rack_shear, rack_space_x};
-use crate::spec::{Form, GearSpec, GearType, Hand, Print, ShiftMode, SpecError};
+use crate::spec::{Form, GearSpec, GearType, Hand, Print, ShiftMode, SpecError, WheelKind};
 use std::f64::consts::PI;
 
 /// The geometry of a pinion meshing with a rack.
@@ -63,7 +63,12 @@ fn rack_form_for(pinion_type: &GearType) -> Result<Form, SpecError> {
     match pinion_type {
         GearType::Spur => Ok(Form::Straight),
         GearType::Helical => Ok(Form::Helical),
-        GearType::Herringbone | GearType::DoubleHelical | GearType::Ring | GearType::Rack => {
+        GearType::Herringbone
+        | GearType::DoubleHelical
+        | GearType::Ring
+        | GearType::Rack
+        | GearType::Worm
+        | GearType::WormWheel => {
             refuse("type", "only spur and helical gears mesh with a rack in this version")
         }
     }
@@ -418,6 +423,10 @@ pub fn rack_partner_with_cause(picked: &GearSpec, req: &PartnerRequest, rack_hei
             root_fillet: false,
         },
         ring_rim: 0.0,
+        worm_diameter: 0.0,
+        thread_share: 0.0,
+        worm_starts: 0,
+        wheel_kind: WheelKind::Strong,
     };
     rack.validate().map_err(RackRefusal::spec)?;
     check_rack_with_cause(picked, &rack)?;
@@ -461,6 +470,10 @@ pub fn pinion_for_rack_with_cause(rack: &GearSpec, req: &PartnerRequest) -> Resu
         form: Form::Straight,
         ring_rim: 0.0,
         rack_height: 0.0,
+        worm_diameter: 0.0,
+        thread_share: 0.0,
+        worm_starts: 0,
+        wheel_kind: WheelKind::Strong,
     };
     pinion.shift = frozen_auto_shift(&pinion);
     pinion.validate().map_err(RackRefusal::spec)?;

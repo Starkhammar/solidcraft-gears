@@ -41,7 +41,13 @@ pub fn bounds(spec: &GearSpec) -> Bounds {
             let (from, to) = (shear.min(0.0), rack_length(spec) + shear.max(0.0));
             Bounds { shape: Shape::Strip { from, to, low: tips - spec.rack_height, high: tips }, height: spec.face_width }
         }
-        GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => {
+        // A worm's and a worm wheel's tip radius is their helical stand-in's (`cyl_dims`).
+        GearType::Spur
+        | GearType::Helical
+        | GearType::Herringbone
+        | GearType::DoubleHelical
+        | GearType::Worm
+        | GearType::WormWheel => {
             Bounds { shape: Shape::Disc { r: cyl_dims(spec).tip_r }, height: spec.face_width + hub_height(spec) }
         }
     }

@@ -24,7 +24,7 @@ use gear_math::rack_pair::{
     pinion_for_rack_with_cause, pinion_on_rack_phase, rack_geometry, rack_holds_pinion_both_ways, rack_partner_with_cause, rack_shift, RackCause, RackPair,
     RackRefusal,
 };
-use gear_math::spec::{Form, GearSpec, GearType, Hand, Print, SpecError};
+use gear_math::spec::{Form, GearSpec, GearType, Hand, Print, SpecError, WheelKind};
 use serde_json::{json, Value};
 
 /// The gear a mate starts from: its id and record, where it now stands (`current`), its
@@ -519,6 +519,10 @@ fn shaft_spec(picked: &Picked, params: &MateParams, teeth: u32, face_width: f64)
         form: Form::Straight,
         ring_rim: 0.0,
         rack_height: 0.0,
+        worm_diameter: 0.0,
+        thread_share: 0.0,
+        worm_starts: 0,
+        wheel_kind: WheelKind::Strong,
     };
     spec.validate().map_err(|e| EntryError::Invalid(on_shown_field(e, params, picked_id, picked)))?;
     Ok(spec)

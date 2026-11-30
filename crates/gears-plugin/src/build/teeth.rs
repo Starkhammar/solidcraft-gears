@@ -107,6 +107,7 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
             sweep(host, id, spec, frame, &mut built, row, twist_deg)?;
         }
         GearType::Ring | GearType::Rack => unreachable!("a ring is built as its virtual gear; a rack returns above"),
+        GearType::Worm | GearType::WormWheel => unreachable!("create and mate make no worms or worm wheels in this version"),
         GearType::Herringbone | GearType::DoubleHelical => {
             sweep(host, id, spec, frame, &mut built, row, twist_deg)?;
             if shape.gear_type == GearType::DoubleHelical {
@@ -215,6 +216,8 @@ fn solid(host: &mut dyn Host, id: &str, spec: &GearSpec, command: &str, params: 
                 GearType::DoubleHelical => ("double helical gear", tip()),
                 GearType::Ring => ("ring gear", format!("outside diameter {} mm", mm(2.0 * ring_outer_radius(spec)))),
                 GearType::Rack => ("rack", format!("length {} mm", mm(rack_length(spec)))),
+                GearType::Worm => ("worm", tip()),
+                GearType::WormWheel => ("worm wheel", tip()),
             };
             HostError {
                 kind: HostErrorKind::CommandFailed,

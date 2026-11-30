@@ -177,7 +177,12 @@ pub(crate) fn reply_dims(spec: &GearSpec) -> Value {
             "height": spec.rack_height,
             "pitch_line_height": spec.rack_height - spec.addendum * spec.module,
         }),
-        GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => dims_reply(&cyl_dims(spec)),
+        GearType::Spur
+        | GearType::Helical
+        | GearType::Herringbone
+        | GearType::DoubleHelical
+        | GearType::Worm
+        | GearType::WormWheel => dims_reply(&cyl_dims(spec)),
     }
 }
 
@@ -477,6 +482,8 @@ fn component_name(spec: &GearSpec, id: &str) -> String {
         (GearType::Ring, _) => "Ring",
         (GearType::Rack, Form::Herringbone) => "Herringbone rack",
         (GearType::Rack, _) => "Rack",
+        (GearType::Worm, _) => "Worm",
+        (GearType::WormWheel, _) => "Worm wheel",
     };
     let name = format!("{kind} m{} z{}{helix}", spec.module, spec.teeth);
     if id == "g1" {

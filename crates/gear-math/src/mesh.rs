@@ -90,6 +90,8 @@ fn type_name(gear_type: &GearType) -> &'static str {
         GearType::DoubleHelical => "double helical",
         GearType::Ring => "ring gear",
         GearType::Rack => "rack",
+        GearType::Worm => "worm",
+        GearType::WormWheel => "worm wheel",
     }
 }
 

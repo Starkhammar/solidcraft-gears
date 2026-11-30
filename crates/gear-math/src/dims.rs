@@ -49,6 +49,10 @@ pub fn cyl_dims(spec: &GearSpec) -> CylDims {
         GearType::Ring => ring_dims(spec),
         GearType::Rack => rack_dims(spec),
         GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => wheel_dims(spec),
+        // A worm's and a worm wheel's are those of their helical stand-ins: the worm's pitch,
+        // tip and root radii are its own, the wheel's those of the plain wheel.
+        GearType::Worm => wheel_dims(&crate::worm::worm_as_helical(spec)),
+        GearType::WormWheel => wheel_dims(&crate::worm::plain_wheel(spec)),
     }
 }
 
@@ -186,14 +190,18 @@ fn wheel_dims(spec: &GearSpec) -> CylDims {
         GearType::Spur | GearType::Helical => spec.face_width,
         GearType::Herringbone => spec.face_width / 2.0,
         GearType::DoubleHelical => (spec.face_width - spec.groove_width) / 2.0,
-        GearType::Ring | GearType::Rack => unreachable!("cyl_dims gives rings and racks their own dimensions"),
+        GearType::Ring | GearType::Rack | GearType::Worm | GearType::WormWheel => {
+            unreachable!("cyl_dims gives rings, racks, worms and worm wheels their own dimensions")
+        }
     };
     let (twist_rad, row_twist_rad) = match spec.gear_type {
         GearType::Spur => (0.0, 0.0),
         GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => {
             (spec.face_width * twist_rate, row_width * twist_rate)
         }
-        GearType::Ring | GearType::Rack => unreachable!("cyl_dims gives rings and racks their own dimensions"),
+        GearType::Ring | GearType::Rack | GearType::Worm | GearType::WormWheel => {
+            unreachable!("cyl_dims gives rings, racks, worms and worm wheels their own dimensions")
+        }
     };
     CylDims {
         m_n: m,

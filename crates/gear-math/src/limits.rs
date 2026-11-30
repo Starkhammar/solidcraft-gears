@@ -116,7 +116,7 @@ pub const SELF_HOLDING_LEAD_ANGLE: f64 = 6.0;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::{Bore, BodyStyle, Form, GearSpec, GearType, SetScrew, ShiftMode};
+    use crate::spec::{Bore, BodyStyle, Form, GearSpec, GearType, SetScrew, ShiftMode, WheelKind};
 
     fn d() -> GearSpec {
         GearSpec::default()
@@ -290,6 +290,75 @@ mod tests {
         // a rack m2 must be 1 mm taller than its 4.5 mm teeth
         accepted(GearSpec { module: 2.0, rack_height: 4.5 + RACK_OVER_TEETH, ..rack() });
         assert_eq!(refused(GearSpec { module: 2.0, rack_height: 4.5 + RACK_OVER_TEETH - 0.1, ..rack() }), "rack_height");
+
+        // a worm: the turntable's (module 2, d1 20, 40 mm long, 25°, share 0.45, backlash 0.1)
+        use crate::worm::{thread, turntable_worm as worm};
+        accepted(worm(WORM_STARTS_MIN));
+        assert_eq!(refused(worm(WORM_STARTS_MIN - 1)), "starts");
+        accepted(worm(WORM_STARTS_MAX));
+        assert_eq!(refused(worm(WORM_STARTS_MAX + 1)), "starts");
+        // its axial module, at 10 modules across
+        let module = |m: f64| GearSpec { module: m, worm_diameter: 10.0 * m, ..worm(1) };
+        accepted(module(WORM_MODULE_MIN));
+        assert_eq!(refused(GearSpec { module: WORM_MODULE_MIN - 0.01, ..module(WORM_MODULE_MIN) }), "module");
+        accepted(module(WORM_MODULE_MAX));
+        assert_eq!(refused(GearSpec { module: WORM_MODULE_MAX + 0.01, ..module(WORM_MODULE_MAX) }), "module");
+        // its pitch diameter in modules
+        let across = |d: f64| GearSpec { worm_diameter: d, ..worm(1) };
+        accepted(across(2.0 * WORM_DIAMETER_MODULES_MIN));
+        assert_eq!(refused(across(2.0 * WORM_DIAMETER_MODULES_MIN - 0.01)), "worm_diameter");
+        accepted(across(2.0 * WORM_DIAMETER_MODULES_MAX));
+        assert_eq!(refused(across(2.0 * WORM_DIAMETER_MODULES_MAX + 0.01)), "worm_diameter");
+        // the steepest thread the ranges allow (4 starts on 6 modules) is under the lead angle limit
+        let steepest = GearSpec { worm_diameter: 2.0 * WORM_DIAMETER_MODULES_MIN, ..worm(WORM_STARTS_MAX) };
+        accepted(steepest.clone());
+        assert!(thread(&steepest).lead_angle.to_degrees() < LEAD_ANGLE_MAX);
+        // its thread share
+        accepted(GearSpec { thread_share: THREAD_SHARE_MIN, ..worm(1) });
+        assert_eq!(refused(GearSpec { thread_share: THREAD_SHARE_MIN - 0.001, ..worm(1) }), "thread_share");
+        accepted(GearSpec { thread_share: THREAD_SHARE_MAX, ..worm(1) });
+        assert_eq!(refused(GearSpec { thread_share: THREAD_SHARE_MAX + 0.001, ..worm(1) }), "thread_share");
+        // its length, in leads (6.283185 mm)
+        let lead = thread(&worm(1)).lead;
+        accepted(GearSpec { face_width: WORM_TURNS_MAX * lead, ..worm(1) });
+        assert_eq!(refused(GearSpec { face_width: WORM_TURNS_MAX * lead + 0.01, ..worm(1) }), "worm_length");
+        // the core wall under its thread (root radius 7.512407, bore oversize 0.2)
+        let mut bored = worm(1);
+        bored.centre.bore = Bore::Round { d: 2.0 * (thread(&bored).rf1 - WORM_CORE_WALL_MIN) - 0.2 };
+        accepted(bored.clone());
+        bored.centre.bore = Bore::Round { d: 2.0 * (thread(&bored).rf1 - WORM_CORE_WALL_MIN) - 0.2 + 0.01 };
+        assert_eq!(refused(bored), "bore_diameter");
+
+        // its worm wheel (40 teeth, 12 mm wide, strong)
+        let req = crate::mesh::PartnerRequest {
+            gear_type: None,
+            teeth: 40,
+            face_width: None,
+            centre: d().centre,
+            bore_oversize: 0.2,
+            tooth_chamfer: 0.0,
+            root_fillet: true,
+        };
+        let wheel = |starts: u32, kind: WheelKind| crate::worm::wheel_for(&worm(starts), &req, kind).unwrap();
+        let strong = wheel(1, WheelKind::Strong);
+        accepted(GearSpec { teeth: WORM_WHEEL_TEETH_FLOOR, ..strong.clone() });
+        assert_eq!(refused(GearSpec { teeth: WORM_WHEEL_TEETH_FLOOR - 1, ..strong.clone() }), "teeth");
+        accepted(GearSpec { teeth: WORM_WHEEL_TEETH_MAX, ..strong.clone() });
+        assert_eq!(refused(GearSpec { teeth: WORM_WHEEL_TEETH_MAX + 1, ..strong.clone() }), "teeth");
+        let widest = WHEEL_WIDTH_PER_TIP_DIAMETER * 2.0 * thread(&strong).ra1;
+        accepted(GearSpec { face_width: widest, ..strong.clone() });
+        assert_eq!(refused(GearSpec { face_width: widest + 0.01, ..strong.clone() }), "face_width");
+        let mut s = strong.clone();
+        s.print.backlash = STRONG_WHEEL_BACKLASH_MIN;
+        accepted(s.clone());
+        s.print.backlash = STRONG_WHEEL_BACKLASH_MIN - 0.01;
+        assert_eq!(refused(s), "backlash");
+        accepted(wheel(STRONG_WHEEL_STARTS_MAX, WheelKind::Strong));
+        let more = wheel(STRONG_WHEEL_STARTS_MAX + 1, WheelKind::Plain);
+        assert_eq!(refused(GearSpec { wheel_kind: WheelKind::Strong, ..more }), "wheel_kind");
+        // a strong wheel wider than this gets 5 planes
+        assert_eq!(crate::worm::plane_count(WHEEL_FIVE_PLANES_WIDTH), 3);
+        assert_eq!(crate::worm::plane_count(WHEEL_FIVE_PLANES_WIDTH + 0.01), 5);
     }
 
     #[test]
@@ -305,5 +374,10 @@ mod tests {
         assert!(!codes(&small(SMALL_MODULE)).contains(&"small_module"));
         assert!(codes(&GearSpec { face_width: THIN_FACE - 0.01, ..d() }).contains(&"thin_face"));
         assert!(!codes(&GearSpec { face_width: THIN_FACE, ..d() }).contains(&"thin_face"));
+        // the worm's tip land, 0.45 π 2 − 0.05 − 2 · 2 tan 25° at share 0.45: the share that leaves 0.8 mm
+        let share = (THIN_THREAD_TIP + 0.05 + 4.0 * 25_f64.to_radians().tan()) / (2.0 * std::f64::consts::PI);
+        let worm = |share| GearSpec { thread_share: share, ..crate::worm::turntable_worm(1) };
+        assert!(codes(&worm(share - 1e-6)).contains(&"thin_thread_tip"));
+        assert!(!codes(&worm(share + 1e-6)).contains(&"thin_thread_tip"));
     }
 }

@@ -14,7 +14,8 @@ pub fn mid_twist(spec: &GearSpec) -> f64 {
     let d = cyl_dims(spec);
     match spec.family() {
         GearType::Spur => 0.0,
-        GearType::Helical => d.twist_rad / 2.0,
+        // A worm's and a worm wheel's dimensions are their helical stand-ins'.
+        GearType::Helical | GearType::Worm | GearType::WormWheel => d.twist_rad / 2.0,
         // The mid-plane of a mirrored gear is where the lower half or row ends.
         GearType::Herringbone | GearType::DoubleHelical => d.row_twist_rad,
         GearType::Ring | GearType::Rack => unreachable!("a family is a wheel type"),
@@ -102,7 +103,7 @@ mod tests {
             GearType::Spur => return 0.0,
             GearType::Helical | GearType::Herringbone => spec.face_width / 2.0,
             GearType::DoubleHelical => (spec.face_width - spec.groove_width) / 2.0,
-            GearType::Ring | GearType::Rack => unreachable!("this test turns wheels only"),
+            GearType::Ring | GearType::Rack | GearType::Worm | GearType::WormWheel => unreachable!("this test turns wheels only"),
         };
         let turn = height * beta.tan() / pitch_r;
         match spec.hand {

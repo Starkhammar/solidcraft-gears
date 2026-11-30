@@ -1,8 +1,10 @@
 //! Print warnings: specs that are valid but likely to give a weak or poor gear.
 
 use crate::dims::{undercut_free_shift, CylDims};
-use crate::limits::{SMALL_MODULE, THIN_FACE, THIN_TIP};
-use crate::spec::{GearSpec, GearType};
+use crate::limits::{SMALL_MODULE, THIN_FACE, THIN_THREAD_TIP, THIN_TIP};
+use crate::spec::{GearSpec, GearType, WheelKind};
+use crate::worm::thread;
+use std::f64::consts::PI;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Warning {
@@ -10,35 +12,74 @@ pub struct Warning {
     pub message: String,
 }
 
-/// Warnings for a valid `spec` with its derived `dims`.
+/// Warnings for a valid `spec` with its derived `dims` (a worm's and a worm wheel's are those of
+/// their helical stand-ins, `cyl_dims`).
 pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
     let mut out = Vec::new();
     let mut warn = |code, message: String| out.push(Warning { code, message });
     // cos(beta) = normal module / transverse module
     let beta = (dims.m_n / dims.m_t).acos();
-    let wheel = !matches!(spec.gear_type, GearType::Ring | GearType::Rack);
+    let wheel = matches!(spec.gear_type, GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical);
     if wheel && dims.x < undercut_free_shift(spec.addendum, spec.teeth, dims.alpha_t, beta) - 1e-9 {
         warn("undercut", "this tooth count needs a positive profile shift to avoid undercut; try Auto".into());
     }
-    if wheel && spec.print.root_fillet && !crate::outline::fillet_fits(dims, spec.teeth) {
+    // The plain wheel is built as a helical gear, with its fillet; the strong wheel has none.
+    let filleted = wheel || (spec.gear_type == GearType::WormWheel && spec.wheel_kind == WheelKind::Plain);
+    if filleted && spec.print.root_fillet && !crate::outline::fillet_fits(dims, spec.teeth) {
         warn("fillet_left_out", "the root fillet does not fit at this dedendum and was left out: use a smaller dedendum to have one".into());
     }
-    if dims.tip_land < THIN_TIP {
+    if spec.gear_type == GearType::Worm {
+        let land = thread(spec).tip_land;
+        if land < THIN_THREAD_TIP {
+            warn(
+                "thin_thread_tip",
+                format!(
+                    "the thread's tip is only {land:.2} mm wide along the worm, under the {THIN_THREAD_TIP} mm of two lines of a 0.4 mm nozzle, \
+                     and may print poorly: use a larger thread share or module, or a smaller pressure angle"
+                ),
+            );
+        }
+    } else if dims.tip_land < THIN_TIP {
         warn("thin_tip", format!("the tooth tip is only {:.2} mm wide and may print poorly", dims.tip_land));
+    }
+    if spec.gear_type == GearType::WormWheel && spec.wheel_kind == WheelKind::Plain {
+        // The plain wheel's standard teeth leave half the axial pitch; a thread narrower than that
+        // leaves the difference as play.
+        let play = (0.5 - spec.thread_share) * PI * spec.module;
+        if play > 1e-9 {
+            warn(
+                "plain_wheel_play",
+                format!(
+                    "the plain wheel has standard teeth, so this worm's thread (share {}) leaves {play:.2} mm more play along the worm \
+                     than a worm with thread share 0.5, which leaves none: make the worm with thread share 0.5, or choose the strong wheel",
+                    spec.thread_share
+                ),
+            );
+        }
     }
     if spec.module < SMALL_MODULE {
         warn("small_module", "a module under 0.8 is too fine for most printers".into());
     }
     // A double helical gear's rows print apart, so the row counts; other types print in one piece.
     let printed_width = match spec.gear_type {
-        GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::Ring | GearType::Rack => spec.face_width,
+        GearType::Spur
+        | GearType::Helical
+        | GearType::Herringbone
+        | GearType::Ring
+        | GearType::Rack
+        | GearType::Worm
+        | GearType::WormWheel => spec.face_width,
         GearType::DoubleHelical => dims.row_width,
     };
     if printed_width < THIN_FACE {
         let message = match spec.gear_type {
-            GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::Ring | GearType::Rack => {
-                "a face width under 0.4 mm is thinner than a print line"
-            }
+            GearType::Spur
+            | GearType::Helical
+            | GearType::Herringbone
+            | GearType::Ring
+            | GearType::Rack
+            | GearType::Worm
+            | GearType::WormWheel => "a face width under 0.4 mm is thinner than a print line",
             GearType::DoubleHelical => "a tooth row under 0.4 mm wide is thinner than a print line",
         };
         warn("thin_face", message.into());
@@ -183,5 +224,44 @@ mod tests {
 
     fn codes_of(spec: &GearSpec) -> Vec<&'static str> {
         warnings(spec, &cyl_dims(spec)).iter().map(|w| w.code).collect()
+    }
+
+    #[test]
+    fn thin_thread_tip() {
+        use crate::worm::{thread, turntable_worm};
+        // share 0.40 at 25°: tip land 0.598 mm
+        let thin = GearSpec { thread_share: 0.40, ..turntable_worm(1) };
+        assert!((thread(&thin).tip_land - 0.598).abs() < 1e-3);
+        assert_eq!(codes(&thin), vec!["thin_thread_tip"]);
+        let w = warnings(&thin, &cyl_dims(&thin));
+        assert!(w[0].message.contains("only 0.60 mm wide") && w[0].message.contains("0.4 mm nozzle"), "{}", w[0].message);
+        // the turntable's 0.45 (0.912 mm) does not warn, nor about undercut or a thin tip
+        assert!(codes(&turntable_worm(1)).is_empty());
+        assert!(codes(&turntable_worm(4)).is_empty());
+    }
+
+    #[test]
+    fn worm_wheels_warn_of_play_and_not_of_undercut() {
+        use crate::mesh::PartnerRequest;
+        use crate::spec::WheelKind;
+        use crate::worm::{turntable_worm, wheel_for};
+        let req = PartnerRequest {
+            gear_type: None,
+            teeth: 12,
+            face_width: None,
+            centre: GearSpec::default().centre,
+            bore_oversize: 0.2,
+            tooth_chamfer: 0.0,
+            root_fillet: true,
+        };
+        // no undercut warning for a worm wheel, whatever its teeth
+        let strong = wheel_for(&turntable_worm(1), &req, WheelKind::Strong).unwrap();
+        assert!(codes(&strong).is_empty(), "{:?}", codes(&strong));
+        let plain = wheel_for(&turntable_worm(1), &req, WheelKind::Plain).unwrap();
+        assert_eq!(codes(&plain), vec!["plain_wheel_play"]);
+        // (0.5 − 0.45) π 2 = 0.31 mm
+        assert!(warnings(&plain, &cyl_dims(&plain))[0].message.contains("0.31 mm more play"));
+        let exact = GearSpec { thread_share: 0.5, ..plain };
+        assert!(codes(&exact).is_empty());
     }
 }
