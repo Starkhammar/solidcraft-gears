@@ -64,6 +64,55 @@ pub const THIN_TIP: f64 = 0.4;
 pub const SMALL_MODULE: f64 = 0.8;
 pub const THIN_FACE: f64 = 0.4;
 
+// Worms and worm wheels (0.4.0). Each was set from builds on real solids, recorded in
+// docs/reference/commands.md, "Worm gears (0.4.0 feasibility)".
+
+/// Starts (threads) of a worm: worms of 1 to 4 starts built valid at 6 and 10 modules across.
+pub const WORM_STARTS_MIN: u32 = 1;
+pub const WORM_STARTS_MAX: u32 = 4;
+/// The most starts of a worm under a strong (throated) wheel: no strong wheel for 3 or 4 starts
+/// built in any variant tried; the plain wheel serves those.
+pub const STRONG_WHEEL_STARTS_MAX: u32 = 2;
+/// A worm's axial module, mm: the 1.25 pair builds and runs clear (0.034 mm apart at the closest);
+/// module 5 builds (with 5 planes) in about a minute and runs clear.
+pub const WORM_MODULE_MIN: f64 = 1.25;
+pub const WORM_MODULE_MAX: f64 = 5.0;
+/// A worm's pitch diameter in axial modules: 6 modules built for 1 to 4 starts, 20 modules for 1
+/// and 4 starts (the worm alone).
+pub const WORM_DIAMETER_MODULES_MIN: f64 = 6.0;
+pub const WORM_DIAMETER_MODULES_MAX: f64 = 20.0;
+/// The steepest thread, degrees of lead angle: the coil built 53° and 63° cleanly; 45 is one step
+/// under, and the plain wheel's helix limit (its helix is the lead angle).
+pub const LEAD_ANGLE_MAX: f64 = 45.0;
+/// The longest worm, in leads (turns of one thread): 20 turns built in 6 s.
+pub const WORM_TURNS_MAX: f64 = 20.0;
+/// The least wall between a worm's root and its bore cut, mm: a strength choice (worms built
+/// with walls down to 0.93 mm).
+pub const WORM_CORE_WALL_MIN: f64 = 2.0;
+/// The share of the axial pitch the worm's thread takes at its pitch line.
+pub const THREAD_SHARE_MIN: f64 = 0.40;
+pub const THREAD_SHARE_MAX: f64 = 0.50;
+/// Warning: a worm's thread tip land under this, mm (two perimeters of a 0.4 mm nozzle).
+pub const THIN_THREAD_TIP: f64 = 0.8;
+/// Teeth of a worm wheel: 80 built with 3 and 5 planes; 12 (at 25°) is the fewest built and run
+/// clear, and the least for a pressure angle never goes below it.
+pub const WORM_WHEEL_TEETH_MAX: u32 = 80;
+pub const WORM_WHEEL_TEETH_FLOOR: u32 = 12;
+/// A worm wheel's width, at most this many times its worm's tip diameter: a 15 mm wheel (0.68
+/// tip diameters) met its thread within 0.047 ± 0.01 mm at every height.
+pub const WHEEL_WIDTH_PER_TIP_DIAMETER: f64 = 0.7;
+/// A strong wheel wider than this (mm) is built from 5 planes instead of 3.
+pub const WHEEL_FIVE_PLANES_WIDTH: f64 = 12.0;
+/// The strong wheel's outer planes lie this far past each face, mm.
+pub const WHEEL_PLANE_OVERREACH: f64 = 0.3;
+/// The strong wheel's outer radius is its pitch radius plus this many normal modules.
+pub const WHEEL_OUTER_ADDENDUM: f64 = 1.5;
+/// The least backlash of a strong wheel, mm: every pair built at 0.1 stayed 0.024 mm apart or more.
+pub const STRONG_WHEEL_BACKLASH_MIN: f64 = 0.1;
+/// The lead angle under which a worm is likely to hold its wheel, degrees (a literature figure,
+/// not measured; quoted by the manual's caution).
+pub const SELF_HOLDING_LEAD_ANGLE: f64 = 6.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +155,20 @@ mod tests {
     #[test]
     fn a_ring_has_at_most_a_wheels_teeth() {
         assert_eq!(RING_TEETH_MAX, TEETH_MAX);
+    }
+
+    /// The worm limits that lean on others: the strong wheel's starts are a worm's, a worm wheel's
+    /// teeth a wheel's, and the plain wheel (helix = the lead angle) must stay a valid helical gear.
+    #[test]
+    fn the_worm_limits_sit_inside_the_others() {
+        assert!((WORM_STARTS_MIN..=WORM_STARTS_MAX).contains(&STRONG_WHEEL_STARTS_MAX));
+        const {
+            assert!(TEETH_MIN <= WORM_WHEEL_TEETH_FLOOR && WORM_WHEEL_TEETH_MAX <= TEETH_MAX);
+            assert!(LEAD_ANGLE_MAX <= HELIX_ANGLE_MAX);
+            assert!(MODULE_MIN <= WORM_MODULE_MIN && WORM_MODULE_MAX <= MODULE_MAX);
+            assert!(THREAD_SHARE_MIN < THREAD_SHARE_MAX && THREAD_SHARE_MAX <= 0.5);
+            assert!(STRONG_WHEEL_BACKLASH_MIN <= BACKLASH_MAX);
+        }
     }
 
     #[test]

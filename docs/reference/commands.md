@@ -1846,3 +1846,145 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
 - Install into a scratch folder: `solidcraft-cli --plugins-dir DIR exec plugin.install
   '{"path": "<abs>/gears.zip", "dry_run": true}'` (writes nothing, returns `approval` and `archive`), then
   the same without `dry_run` and with both hashes: `"installed": true`, `DIR/gears/` holds the files.
+
+## Worm gears (0.4.0 feasibility)
+
+Verified 2026-11-30 with `solidcraft-cli` 0.52.0, headless only, by scratch scripts outside the
+repository (the worm built as the plugin will build it, the strong wheel from sections computed
+by a prototype of `gear-math`'s wheel sections) and throwaway probe plugins. Wall times are
+indicative: another job was running on the machine, and the strong wheels took about 1.7 times
+what the same build took on a quiet machine (z40, 3 planes: 20 s quiet, 35 s loaded).
+
+Conventions of these builds (those the plugin follows): the worm is built in its own component
+(`component.create {parent: root, activate: true}`) at its built frame, axis Z from z 0 to the
+length; its section is a closed `sketch.line` trapezoid on the XZ plane between ρ = r_f1 − 0.25
+m_n and r_a1, centred at k π m_x − lead for start k (one lead below z 0); one `solid.coil` per
+start (the first `new`, the others `join`), the core `solid.cylinder` of the root diameter
+`join`, two cylinder cuts that trim the ends to 0 .. length, and the bore cut. Then
+`component.activate.parent`, `occurrence.ground false`, `occurrence.move {to_matrix}` and
+`joint.as_built` revolute about the placed axis. Defaults unless stated (the turntable): axial
+module 2, 1 start, pitch diameter 20, pressure angle 25°, thread share 0.45, backlash 0.1, wheel
+z40, width 12, 3 planes, worm length 20 modules. "Clear" means `motion.interference {budget_s:
+900}` of the worm driven 360°/starts in 18 steps found no collision, or, where it flagged one
+with volume 0.0, that `inspect.clearance {min_volume: 0.01}` at each of the 19 samples found no
+overlap (the smallest distance is given).
+
+- `solid.coil {sketch, axis: "Z", base: [0, 0, c], pitch, revolutions, clockwise, operation,
+  targets?, name, body_name?}`: the sketch's plane is the section plane, and the coil starts at
+  the section; `clockwise: false` is a right hand, `true` a left hand (a slab probe at a quarter
+  lead on +x finds the thread's overlap centred at y +2.5124 and −2.5124 respectively; at z 0.001
+  thread 0 is on +x for both). A closed axial trapezoid on the plane through the axis gives
+  exactly the analytic ZA volume (to 1e-4 mm³). 0.5 s for 6 to 20 turns of one start; each
+  further start joined costs 2.5 to 3 s. Built valid up to 4 starts, a 63° lead angle (4 starts
+  at pitch diameter 4) and 20 turns (125.66 mm, 6.2 s). The turntable worm (core diameter
+  15.024814, ends cut, bore cut 5.2): **11220.0538 mm³**, 33 faces, both hands; 9 calls
+  (component, sketch, line, finish, coil, core, two ends, bore), about 2.1 s (coil 0.53 s, core
+  join 0.85 to 0.89 s, ends 0.26 to 0.33 s each, bore 0.17 to 0.19 s); placing it 4 calls under
+  1 ms each.
+- Worms of 2, 3 and 4 starts at pitch diameter 20: 11222.0750, 11225.5660 and 11230.6302 mm³ (37,
+  41, 45 faces; 5.0, 8.2, 11.1 s); at pitch diameter 12 (6 modules), 1 to 4 starts, all valid
+  (core walls round a 5.2 mm bore of 0.93 to 1.32 mm still built); at 40 (20 modules), 1 and 4
+  starts valid (2.6 s, 10.8 s).
+- **A worm built at its frame and then moved** with `occurrence.move` keeps its volume
+  (11220.0538 before and after) and lies along the placed axis (turned 90° about x to (30, 20,
+  15): bbox x 18.0099 .. 41.9901, y −20 .. 20, z 3.0099 .. 26.9901); `joint.drive` of its
+  revolute joint to 90° turns it about that axis (`moved: true`).
+- `solid.loft {sections: [{sketch}], operation: "new", name, body_name}` of 3 or 5 closed
+  sections of a wheel's tooth space (root arc, `sketch.spline.fit_tolerance` flank, outer arc,
+  flank; fit tolerance 0.0005): 0.1 to 0.4 s.
+- `solid.pattern.circular {bodies, axis: "Z", count, angle?, join?}`: with `count: 2, angle` it
+  copies the space to the sector's other edge (bodies `X` and `X (2)`); with `count: z, join:
+  true` it joins the z sectors into the wheel, 88 to 95 % of the wheel's time.
+- `solid.combine {target, tools, operation: "cut", name}`: cuts both spaces from the sector.
+- `solid.revolve {sketch, axis: "Z", angle: 360/z}` of the sector's radial profile (r_in .. r_e,
+  z 0 .. W, the edge at r_e replaced by the throat arc about (a, W/2) of radius r_f1 + c where it
+  lies inside r_e) makes the hollowed sector without `solid.torus`. Drawn in a plane with `x_dir
+  (1, 0, 0)`, `y_dir (0, 0, −1)` it turns towards +y (0 .. 360/z, as the sector needs); with
+  `y_dir (0, 0, 1)` towards −y; `axis: {origin, dir: [0, 0, −1]}` does not change that. The
+  wheel is the torus route's body exactly (z40 62051.8479 mm³, z80 245091.0796 mm³), and it
+  builds a z80 wheel (module 2, pitch diameter 18, 20°, share 0.5, width 11: 222933.3564 mm³,
+  1522 faces, 48.7 s) whose torus cut SMLib refused. A core of one cylinder joined inside
+  shorter sectors was slower (50.7 s against 34.7 s).
+- **Strong wheel times**, sector route, turntable settings, wheel alone (host time without
+  `inspect.measure`; calls with the component, ground and joint):
+
+  | teeth | 3 planes | 5 planes |
+  |---|---|---|
+  | 24 | 16.1 s, 34 calls | 32.5 s, 46 calls |
+  | 40 | 34.7 s | 64.0 s |
+  | 60 | 42.4 s | fails at the loft ("Control Net doubles back on itself") |
+  | 80 | 61.2 s | 85.9 s |
+
+  The plain wheel z40 (the existing helical builder through `plugin.run create`, module
+  1.990074, helix 5.710593°, width 12, bore 5): preview 5.9 s, Run 5.6 s (59658.75 mm³, 243 faces).
+- **Modules** (pitch diameter 10 modules): module 1.0 (width 6, 3 planes) builds (22.6 s, 34
+  calls) and is clear; 1.25 (width 7.5) builds (22.9 s) and is clear, 0.034 mm apart at the
+  closest; module 5 with 3 planes fails at the pattern-join after 54 s ("SMLib's check refuses
+  the result: 80 failed tests: Bad CurveCusp, Bad Repeated CPts"); with 5 planes (width 30) it
+  builds (58.7 s, 46 calls) and is clear, 0.024 mm at the closest, though `motion.interference`
+  refuses it ("body exceeds contact sweep tessellation budget"). The worm's tip land is 0.481
+  m_x − 0.05 at 25°/0.45 and 0.843 m_x − 0.05 at 20°/0.5.
+- **Wheels under 30 teeth**: z24 (25°, 0.45; 15.8 s), z17 (20°; 16.8 s) and z12 (25°; 8.5 s)
+  build and are clear; the conjugate surface has no undercut on the active flank for any of them
+  (z16 at 20° and z11 at 25° have one at the mid-plane).
+- **A wheel 15 mm wide with 5 planes** (module 2, pitch diameter 18, 20°, share 0.5, backlash
+  0.1; 0.68 times the worm's tip diameter): valid, about 68 s, clear (0.034 mm at the closest);
+  the gap between thread and wheel measured on 0.2 mm slabs of the thread at heights −7, −6.75,
+  −3.75, 0, 3.75, 6.75 and 7 mm from the mid-plane is 0.039, 0.037, 0.045, 0.046, 0.045, 0.037
+  and 0.039 mm: within 0.047 ± 0.01 across the whole width.
+- **Two starts** (pitch diameter 20, z40, 20°, share 0.5, width 11, 5 planes): wheel valid, 62.6
+  s, 46 calls; worm 11734.6641 mm³; `motion.interference` flags all 19 samples with volume 0.0
+  (depth 0.069), and the exact distance at each sample is 0.031 to 0.041 mm: clear.
+- **Builds that fail** (SMLib refuses the result): module 5 with 3 planes (the pattern-join); z60
+  with 5 planes (the loft); 2 starts at 25°/0.45 with 3 planes, with or without tops (the space
+  cut; with 5 planes it builds in 66 s, and at 20°/0.5 with 3 planes in 40 s); every wheel tried
+  for 3 or 4 starts, at 25°/0.45 and 20°/0.5, 3 or 5 planes (the space cut or the
+  pattern-join). The space body alone passes SMLib's check; the boolean refuses the result.
+- **A failed command ends a plugin run at once** and the plugin never sees the error: a probe
+  plugin that logged each step stopped at "calling solid.combine", and `plugin.run` failed with
+  "Probe: command solid.combine failed: ... SMLib's check refuses the result ..." (the same for
+  an ordinary refusal, `timeline.delete` of a missing feature). The run is rolled back whole: the
+  design is as before it (no new timeline entry, nothing to undo, not dirty). So a fallback is a
+  rule decided before building, never a retry inside the run.
+- `joint.gear {a: worm joint, b: wheel joint, ra: starts, rb: teeth}` (reply `ratio −0.025` for
+  1 and 40) drives the wheel from the worm: worm 360° gives the wheel −9.0°, 180° −4.5°; the
+  wheel driven alone is held (`moved: false`, `held: [{requested: 20, value: −4.5, why: "angle
+  follows w Axis's angle through a motion link (gears)"}]`); the study of the linked pair is
+  clear. A wheel turned 0.5° before linking collides at every sample (depth 0.316). A worm
+  driven a whole turn before linking is still clear; one driven 90° collides (depth 1.416), the
+  phase error of a worm turned without its wheel: the link is made before anything drives it.
+  With the worm's joint axis along +Y and the wheel's along +Z, a right-hand pair needs the
+  external sign and a left-hand pair `internal: true` (ratio +0.025): with the external sign the
+  left-hand pair collides at 16 of the 19 samples (depth 2.32).
+- `motion.interference` flags worm pairs with "volume 0.0" and a depth up to 0.07 mm that the
+  exact distance (`inspect.clearance {min_volume: 0.01}` at each sample) shows to be 0.024 mm or
+  more apart; a pair 0.5° off phase gives a real collision (depth 0.32).
+- `x-solidcraft-defaults` (`[{when: {field, eq}, value}]` on a field) reach a scripted
+  `plugin.run` only when the entry declares `dialog_hook: true`: then every omitted key arrives
+  at its default, conditional ones included (`{type: worm}` gives `pressure_angle` 25 where the
+  base default is 20; a key the script sends is kept). Without the hook an omitted key does not
+  arrive at all. `plugin check` accepts the annotation.
+
+| Question | Result | Limit set (`gear_math::limits`) |
+|---|---|---|
+| Coil worm built then moved | Follows its occurrence: volume equal, along the placed axis, drives; 13 calls, about 2.1 s | |
+| 3 and 4 starts | Worms valid; strong wheels for 3 and 4 starts do not build; 2 starts only at 20°/0.5 or with 5 planes | `WORM_STARTS_MAX` 4, `STRONG_WHEEL_STARTS_MAX` 2 |
+| Steepest thread | The coil built up to 63.4° | `LEAD_ANGLE_MAX` 45 |
+| Longest worm | 20 turns, 6.2 s, valid | `WORM_TURNS_MAX` 20 |
+| Modules ≤ 1.25, largest module | 1.0 and 1.25 build and are clear; a tip land of 0.8 mm from module 1.25 at 20°/0.5; module 5 builds with 5 planes in 59 s | `WORM_MODULE_MIN` 1.25, `WORM_MODULE_MAX` 5 |
+| Wheels under 30 teeth | z24, z17 (20°), z12 (25°) build and are clear, no undercut | `WORM_WHEEL_TEETH_FLOOR` 12, `WORM_WHEEL_TEETH_MAX` 80 |
+| 15 mm wheel, 5 planes | Valid, clear, gaps 0.037 to 0.046 at every height | `WHEEL_WIDTH_PER_TIP_DIAMETER` 0.7 |
+| 2-start study at every step | 0.031 to 0.041 mm apart at all 19 samples | |
+| Hollowed tops at 80 teeth | The revolved sector blank: the same body, and it builds where the torus failed | route: revolve; no tooth limit for the tops |
+| Failed command caught in a run | Not catchable: the run ends and is rolled back | a rule before building |
+| Worm as `a`, linked once | Worm 360° turns the wheel −9.0°; the wheel is held; clear; link before any drive | |
+| Conditional defaults in scripts | Only with `dialog_hook: true` | |
+
+The other worm limits: `WORM_DIAMETER_MODULES_MIN` 6 and `MAX` 20 (worms built at both),
+`WORM_CORE_WALL_MIN` 2 mm (a strength choice; no build failed down to 0.93 mm),
+`THREAD_SHARE_MIN` 0.40 and `MAX` 0.50, `THIN_THREAD_TIP` 0.8 mm (a warning),
+`WHEEL_FIVE_PLANES_WIDTH` 12 mm, `WHEEL_PLANE_OVERREACH` 0.3 mm, `WHEEL_OUTER_ADDENDUM` 1.5
+normal modules, `STRONG_WHEEL_BACKLASH_MIN` 0.1 mm (every pair built at 0.1 stayed 0.024 mm or
+more apart), `SELF_HOLDING_LEAD_ANGLE` 6° (a literature figure, not measured). Not settled: why
+the 3- and 4-start strong wheels fail; the plain wheel with a 3- or 4-start worm (not built yet);
+`WORM_DIAMETER_MODULES_MAX` rests on the worm alone.
