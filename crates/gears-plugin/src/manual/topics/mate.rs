@@ -455,13 +455,13 @@ pub fn editing_linked() -> Result<Page, String> {
     let locked = [words[..4].join(", ") + ",", words[4..8].join(", ") + ",", words[8..].join(", ")];
     let free = (FREE[..4].join(", ") + ",", FREE[4..].join(", "));
     picture.extend(caption_block(&["Locked:", &locked[0], &locked[1], &locked[2]], [x, 34.0]));
-    picture.extend(caption_block(&["Checked:", &free.0, &free.1], [x, 34.0 - 5.0 * CAPTION_PITCH]));
+    picture.extend(caption_block(&["Free, checked:", &free.0, &free.1], [x, 34.0 - 5.0 * CAPTION_PITCH]));
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "Edit never moves a gear's partners; a rack may change its length, herringbone and double".into(),
-            "helical gears not their face width. Checked: pairs must mesh, helical ones overlap".into(),
-            "enough, shaft gears not overlap; big gears without backlash may be too slow to re-check.".into(),
+            "Edit never moves the partners. A rack may change its length, but herringbone and double".into(),
+            "helical gears keep their face width. Checked: pairs must mesh, helical ones overlap enough,".into(),
+            "shaft gears not overlap; big gears without backlash may be too slow to check.".into(),
         ],
         see_also: vec!["meshing"],
     })
