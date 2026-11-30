@@ -19,6 +19,7 @@ use crate::dims::cyl_dims;
 use crate::limits::*;
 use crate::mesh::PartnerRequest;
 use crate::spec::{GearSpec, GearType, Hand, ShiftMode, SpecError, WheelKind};
+use crate::wheel_sections::least_wheel_teeth;
 use std::f64::consts::PI;
 
 /// A worm's thread, or a worm wheel's worm's.
@@ -198,16 +199,14 @@ pub(crate) fn mm(x: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-/// The fewest teeth a worm wheel may have at its pressure angle: for now the floor that was built
-/// and studied clear; the least free of undercut on the wheel's working sides joins it with the
-/// wheel's sections.
-pub(crate) fn least_teeth(_wheel: &GearSpec) -> u32 {
-    WORM_WHEEL_TEETH_FLOOR
+/// The worm wheel tooth-count rule (`teeth`): from the least free of undercut on the working
+/// sides (`least_wheel_teeth`) to `WORM_WHEEL_TEETH_MAX`.
+pub(crate) fn check_wheel_teeth(wheel: &GearSpec) -> Result<(), SpecError> {
+    check_teeth_from(wheel, least_wheel_teeth(wheel))
 }
 
-/// The worm wheel tooth-count rule (`teeth`).
-pub(crate) fn check_wheel_teeth(wheel: &GearSpec) -> Result<(), SpecError> {
-    let least = least_teeth(wheel);
+/// The tooth-count rule of `wheel` with `least` teeth at the fewest.
+fn check_teeth_from(wheel: &GearSpec, least: u32) -> Result<(), SpecError> {
     if !(least..=WORM_WHEEL_TEETH_MAX).contains(&wheel.teeth) {
         return refuse(
             "teeth",
@@ -283,7 +282,11 @@ pub fn check_worm(worm: &GearSpec, wheel: &GearSpec) -> Result<WormPair, SpecErr
     if (wheel.dedendum - worm.dedendum).abs() > SAME {
         return refuse("dedendum", "the wheel needs the worm's dedendum");
     }
-    check_wheel_teeth(wheel)?;
+    // A helical gear carries no worm: its worm's bound holds.
+    match wheel.gear_type {
+        GearType::WormWheel => check_wheel_teeth(wheel)?,
+        _ => check_teeth_from(wheel, least_wheel_teeth(worm))?,
+    }
     let pair = worm_geometry(worm, wheel);
     if pair.tip_clearance <= SAME {
         return refuse(
