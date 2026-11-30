@@ -28,7 +28,9 @@ test: build
 # refused at its limit, the costliest rack check found, an edit refused when the run's budget
 # is spent (the dearest external units measured), and a face width edit of the pinion of the
 # heaviest accepted ring pair (the ring check again, then the pinion rebuilt). `edit-script` is there only because
-# `plugin test` runs an entry without a case with its defaults, which `edit` refuses. The other
+# `plugin test` runs an entry without a case with its defaults, which `edit` refuses. The copied
+# manifest also holds the `manual` entry, which has no case here either: `plugin test` runs it
+# with its defaults as a kept run, which adds nothing to the design (`manual (defaults)`). The other
 # pinned cost cases (`mate-helical-m03-400-hx45-backlash-0`, `mate-ring-391-on-386-pa25`,
 # `mate-rack-helical-m03-400-backlash-0`, `mate-rack-m03-400-tall-backlash-0`,
 # `mate-m03-400-backlash-0-too-long-to-check`) pass at this fuel too, but take seven more
@@ -146,11 +148,25 @@ manual-pages *topics: build
     done
 
 # Run every topic's preview through the real plugin: it must draw (shown), stay under 200 host
-# calls (the manifest allows 256) and take under 3 s.
+# calls (the manifest allows 256) and take under 3 s. Then Run pressed instead of Cancel: a kept
+# run must leave an empty design with no sketch and no timeline entry (a plugin case's model has
+# no sketches, so `manual-run-adds-nothing` can assert only the bodies). The same script as a
+# preview leaves the page's sketches, so the check can see one.
 manual-check: build
     #!/bin/sh
     set -e
     just manual-scripts
+    gears="$PWD/gears"
+    approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
+    jq -n --arg path "$gears" --arg approval "$approval" \
+        '{commands: [{command: "plugin.run", params: {path: $path, approval: $approval, entry: "manual", preview: false, params: {topic: "pressure_angle"}}}]}' \
+        > target/manual/kept-run.json
+    solidcraft-cli eval target/manual/kept-run.json --json-out target/manual/kept-run.out --quiet
+    if jq -e '.body_count == 0 and .sketches == [] and .timeline == []' target/manual/kept-run.out > /dev/null; then
+        echo "kept run: no sketch, no timeline entry, no body"
+    else
+        echo "kept run: FAILED, it left something in the design (target/manual/kept-run.out)"; exit 1
+    fi
     failed=""
     for t in $(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const' gears/plugin.json); do
         solidcraft-cli run "target/manual/$t.json" --results --timings --json-out "target/manual/$t.out" --quiet
