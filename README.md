@@ -1,5 +1,7 @@
 # <img src="gears/icons/gear.svg" alt="" width="40" align="top"> Gears for SolidCraft
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Y4M02BKWTY)
+
 A plugin for the SolidCraft CAD app that makes spur, helical, herringbone, double helical, ring and rack gears for 3D printing, and mates them so they turn together.
 
 ![A spur pair with a hub and spokes, a herringbone gear with holes, a helical pair, a pinion in a ring gear and a pinion on a rack, all made by Gears](docs/images/showcase.png)
