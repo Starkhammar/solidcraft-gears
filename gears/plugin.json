@@ -1,8 +1,8 @@
 {
   "id": "gears",
   "name": "Gears",
-  "version": "0.2.0",
-  "description": "Make spur, helical, herringbone and double helical gears for 3D printing, with bore, hub, set screw and spokes; mate partners that mesh on parallel or crossed axes or share a shaft, linked to turn together; edit them later.",
+  "version": "0.3.0",
+  "description": "Make spur, helical, herringbone and double helical gears, ring gears and racks for 3D printing; mate partners on parallel or crossed axes, inside a ring, along a rack or on one shaft, linked to turn together; edit them later.",
   "capabilities": ["commands@0.2", "storage@0.1", "forms@0.1"],
   "runtime": {
     "module": "gears.wasm",

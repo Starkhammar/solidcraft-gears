@@ -6,7 +6,11 @@ imports `forms`, so no other world is needed: `WasmHost::open_form` calls `forms
 # Commands the gears plugin uses
 
 Verified with `solidcraft-cli` 0.51.2 (`run --results`, `eval`, `plugin test`). Only the keys the
-plugin reads, or that a test asserts, are listed; replies hold more.
+plugin reads, or that a test asserts, are listed; replies hold more. Stage 2b Task 10 (Gears 0.3.0)
+ran on `solidcraft-cli` and the app 0.52.0: every plugin case, `just stage1-check`, `just
+ring-hand-check`, `just fuel-check` and `just mesh-check` passed there with the values recorded
+below, so nothing recorded here was found changed in 0.52.0; facts first found in Task 10 are
+marked as such.
 
 ## Sketch commands
 
@@ -299,6 +303,19 @@ scripts outside the repository, and `plugin.run` of the built plugin).
   sweeps it with the virtual gear's row twist (helical) or sweeps half and mirrors it
   (herringbone), exactly as that family's wheel. The fallback (a rim cylinder cut by the teeth)
   was not needed.
+- **The plan's verified behaviour** (stage 2b Appendix A, `solidcraft-cli` 0.51.2, rings sketched
+  by hand with the builders' outline): V-R6, one sketch of the virtual z60 tooth copied by 8
+  `sketch.move` copies plus the rim circle (diameter 135), gives `profiles: 2` and one extruded
+  body of 29564.177 mm³ (calculated 29563.997), 243 faces, in 958 ms; the helical sweep (twist
+  3.266052 deg) one body of 31325.126 mm³ (calculated 31324.944) in 3.7 s, its bbox ±74.58 not
+  tight (the rim is 71.35); the herringbone route (half sweep 1.633026 deg, `solid.mirror
+  {combine: true}`) one body of 31325.126 mm³, the mirror 12.4 s. V-R7, on real solids: spur z20
+  (defaults) at the origin, ring z60 at (40, 0, 0) at phase 0, `joint.gear {ra: 20, rb: 60,
+  internal: true}` (`ratio` +0.333333), study of g1 0 to 18 deg: `clear: false` with one collision
+  of `volume_mm3: 0.0`, depth 0.0896 mm at every step (78 s); the ring turned ±0.03 deg (inside
+  its ±0.048 deg backlash window): volume 0, depth 0.119; ±0.1 deg: 1.314 mm³, depth 0.188; half a
+  ring pitch (3 deg): 289.79 mm³, depth 2.32 (30 s); helical R z20 in an R ring z60 at 42.567111:
+  volume 0, depth 0.072; in an L ring: depth 2.28, volume not measured.
 - **Built rings** (`plugin.run` of `create`, rim 5, dialog defaults; `plugin.run` ms, then
   `inspect.measure`; Task 3's build, flanks fitted to 0.001 mm: with today's 0.0015 module fit the
   straight z60 measures 29564.081 mm³ and 17695.115 mm², the helical 31325.139 and 18773.778, m1
@@ -468,13 +485,19 @@ guest compute only):
 | `mate-ring-301-names-308` (m1 z300 in z301, refused, names 308; gave up at the old limit) | 9.5 million | 5e9 | |
 | `mate-400-on-400` (external m1 z400 with z400, accepted; no work count) | | 5e9 | |
 | `mate-pinion-392-in-400` (accepted, the largest pinion at 20 deg) | 8.8 million | 3.5e9 (Task 7) | |
-| `mate-ring-on-300` (m1 z300 in z400, accepted; the 400-tooth ring built) | 2.4 million | 5e8 (Task 7) | 2.5e8 (Task 7) |
+| `mate-ring-on-300` (m1 z300 in z400, accepted; the 400-tooth ring built) | 2.4 million | 4.81e8 (Task 10) | 4.53e8 (Task 10) |
 
 Run times (`plugin test`, wall time of the whole case, mostly SolidCraft building the bodies):
 `mate-ring-on-300` 17.6 to 19.8 s (the ring m1 z400 takes about 15 s to build; its 2D check
 about 10 ms natively), `mate-pinion-392-in-400` 64.6 to 74.7 s (the m1 z392 pinion with its
 fillet), `mate-ring` 2.1 to 3.1 s, `mate-ring-helical` 8.9 to 16.1 s, `mate-ring-herringbone`
 23.7 s (one kept union).
+
+The `mate-ring-on-300` row was re-measured in Task 10 (bisecting the fuel, `plugin test` of the
+case alone): it passes with 4.81e8 and runs out at 4.53e8, about 190 to 200 fuel a unit of its 2.4
+million with the ring's outline and build included, in line with the units below. Task 7 had
+recorded 5e8 and 2.5e8 with that build, a bracket that cannot hold at 219 to 240 fuel a unit; the
+older figure is replaced.
 
 Re-measured in math fix round 5 by lowering the fuel until the run runs out: the limit case
 passes with 1.156e10 and runs out at 1.125e10, so an internal unit costs 219 fuel and the
@@ -560,6 +583,12 @@ the repository and `plugin.run` of the built plugin; V-R1 and V-R4 of the plan's
   going up, a right-hand rack's -x. With a pinion of the opposite hand the tooth lines agree (a
   right-hand pinion's bottom tooth moves +x going up; V-R5: the left rack under a right pinion is
   clear, the right one collides; mated pairs: Task 8's scripts). This is what `gear-math` assumes.
+- **The plan's rack bodies** (Appendix A V-R4, 0.51.2, by hand): one `sketch.line` of the 45-point
+  closed outline of a z10 rack (height 12) gives `profiles: 1` and, extruded 10, 6185.499 mm³ with
+  an exact bbox; a helical left rack swept along the path `sketch.line [[0, 0], [3.639702, 10]]` on
+  `plane {x_dir: X, y_dir: Z}` with `solid.sweep {orientation: "parallel"}` gives 6583.9145 mm³,
+  centre of mass x 35.251982 (half the slant past the straight one), bbox x 0..70.503964 exact;
+  805 points (module 2 z200) extrude to 123709.980 mm³ (the outline area × 10) in 704 ms.
 - **Built racks** (`plugin.run` of `create`, height 12, width 10, dialog defaults; `run
   --timings`, then `inspect.measure`). One `sketch.line` of the whole outline (4 points per tooth
   + 5: 805 points at 200 teeth, the most) and one extrude or sweep, whatever the tooth count: the
@@ -823,6 +852,7 @@ check needs under 1.7e7). The plugin's fuel stays 2e10.
 | `mate-ring-too-close-to-check` (internal, refused after spending the limit) | 52 million | 1.156e10 | 1.125e10 | 219 |
 | `mate-pinion-395-in-400-pa25` (internal, accepted; the pinion built) | 46.7 million | 1.133e10 | 1.109e10 | 240, build included |
 | `mate-rack-m03-400-pa25-backlash-0` (rack, accepted; the rack built) | 27.4 million | 1.033e10 | 1.016e10 | 374, build included |
+| `edit-pinion-395-in-400-wider` (Task 10: the pinion of `mate-pinion-395-in-400-pa25`'s pair rebuilt 12 wide; the ring check again, then the 395-tooth pinion rebuilt) | 46.7 million | 1.131e10 | 1.122e10 | 242, rebuild included |
 | scratch: helical m0.3 z400 at 25 deg, helix 20, 1.5 / 1.6, shift -0.6, backlash 0, with a 4-tooth rack (the full 2D check, then refused as too short; nothing built) | 26.1 million | 9.69e9 | 9.53e9 | 367 |
 | scratch: `create` of a spur gear m0.5 z400 (what a rebuild costs: the outline's points; SolidCraft's own building is not the plugin's fuel) | no check | 2.4e7 | | |
 
@@ -850,10 +880,17 @@ time, 1.16e10 for internal units as measured at the limit (1.25e10 at the 240 a 
 m1 z395 pair), 1.11e10 for rack units, and no more for any mixture. A check may
 spend its own limit or what is left of the budget, whichever is less; one that the budget stops
 is refused for cost, never accepted, and the edit is refused on the edited field with nothing
-changed: "this change cannot be checked: gear g1 has too many large partners (g2, g3 and g4) to
-re-check within one plugin run, so nothing was changed (each pair as it stands was accepted when
-it was mated); leave the root fillet as it was". A pair that alone passes its check's limit keeps
-the wording of Task 9 ("... are too large a pair to re-check within a plugin run ..."). `mate`'s
+changed: "this change cannot be checked: gear g1's partners g2 and g3 together take longer to
+re-check than one plugin run may, so nothing was changed (each pair as it stands was accepted when
+it was mated): leave the root fillet as it was, or delete those mates and mate them again with some
+backlash (the backlash cannot change while the gears mesh; the default 0.1 mm makes the checks
+quick)" (Task 10: it names only the partners whose re-checks cost a hundredth of the budget or
+more, and the one that ran out, not crossed or small mates, and says the way out; g4's check never
+ran). A pair that alone passes its check's limit keeps the wording of Task 9 ("... are too large a
+pair to re-check within a plugin run ..."), and so does a pair that ran out of the budget after
+earlier re-checks spent under a hundredth of it: it had nearly the whole budget, its own limit.
+Whether a pair cut short after costlier re-checks would alone have passed its own limit cannot be
+told without spending more than the budget, so it is named among the partners together. `mate`'s
 one check is the whole run's, so its refusals are unchanged. The rebuild that follows an accepted
 edit adds little (under 3e7 fuel for a 400-tooth spur gear), so the checks are the cost of a run:
 the dearest run measured, the internal limit case, needs 1.156e10, a margin of 1.73 under the
@@ -875,7 +912,7 @@ backlash 0.1 the same pairs need 3.0, 2.5, 1.8 and 1.3 million. A rack with two 
 `just fuel-check` (part of `just test`) pins the margin: it runs the pinned worst-cost cases
 (`mate-ring-too-close-to-check`, `mate-pinion-395-in-400-pa25`, `mate-ring-387-gives-up-naming`,
 `mate-m04-400-too-long-to-check`, `mate-rack-m03-400-pa25-backlash-0`,
-`edit-too-many-large-partners`) in a copy of the package whose fuel is the manifest's times
+`edit-too-many-large-partners`, and since Task 10 `edit-pinion-395-in-400-wider`) in a copy of the package whose fuel is the manifest's times
 2 / 3 (1.33e10), and fails if one runs out. The other pinned cost cases
 (`mate-helical-m03-400-hx45-backlash-0`, `mate-ring-391-on-386-pa25`,
 `mate-rack-helical-m03-400-backlash-0`, `mate-rack-m03-400-tall-backlash-0`,
@@ -920,6 +957,42 @@ dedendum to the closing boundary for modules 0.3, 1 and 5, 30 to 400 teeth, 22.5
 backlash 0 and 0.1, and checks the gears 1e-6 to 1e-2 module inside it; its corner sweep starts at
 4 teeth. No gear of standard heights (1 / 1.25) loses its fillet (15,693 valid gears at 20 and 25
 degrees, modules 0.5 to 5, 4 to 400 teeth), so no mesh script's gear changes.
+
+**The shortest arc** (stage 2b Task 10; `run --results` of `plugin.run` of `create` and
+`inspect.measure`, spur, no bore, width 5, backlash 0, no fillet unless stated; the dedendum (or,
+for a tip arc, the manual shift) bisected by a scratch program on gear-math so that one arc of the
+outline has the chord or sweep given). Below the closing boundary of "Tooth spaces that close" the
+root arc shrinks continuously to nothing, and so does the tip arc where the teeth come to a point:
+
+| Gear (root radius) | Builds | Fails |
+|---|---|---|
+| m0.3 z30 at 30 deg, 1 / ~1.84 (3.95 mm): root arc by chord | 1e-8 to 1e-6 mm (122 faces), 2e-6 to 7e-6 mm (92 faces: the arc's ends are joined), 2.5e-5 to 1e-3 mm (122 faces) | 1e-5 ("g1 Profile has no closed profiles"), 1.5e-5 and 2e-5 mm ("SMLib's result is not a closed solid") |
+| m5 z30 at 30 deg (65.8 mm) | 1e-6 to 7e-6 mm, 2.5e-5 to 6e-5 mm, 3e-4 mm (4.6e-6 rad) and more, every sweep from 5e-6 rad | 1e-5 to 2e-5 mm (as above); 7e-5 to 2e-4 mm, 1.1e-6 to 3.0e-6 rad ("re-import: solidcore: flat arrays: face N: a NURBS form that is not its analytic surface") |
+| m20 z30 at 30 deg (263 mm) | 1.2e-3 mm (4.6e-6 rad) and more, every sweep from 5e-6 rad | 3e-4 to 1e-3 mm, 1.1e-6 to 3.8e-6 rad (NURBS form) |
+| m4 z400 at 30 deg, 1 / ~1.37 (795 mm) | 6e-6 and 8e-6 rad | 3e-6 and 4.5e-6 rad (NURBS form) |
+| m4.9 z400 at 30 deg (973 mm) | 5e-6 to 7e-6 rad | |
+| m1 z30 at 30 deg (13.2 mm) | every sweep from 5e-6 to 2e-5 rad (6.6e-5 to 2.6e-4 mm) | |
+| m5 z10 at 20 deg, tip arc by manual shift (tip radius 33.5 mm) | 3e-5 mm, 1e-4 mm (3e-6 rad) and more, 5e-6 mm (52 faces) | 1.5e-5 mm (not a closed solid), 6e-5 mm, 1.8e-6 rad (NURBS form) |
+| m5 z30 at 25 deg, fillet on, dedendum ~1.3368: the root arc between two full fillets | 3e-6 and 1e-5 rad | 2e-6 rad (NURBS form) |
+
+Two limits, then: an arc of a chord of 1e-5 to 2e-5 mm, and one of a sweep up to about 4.5e-6 rad
+(at larger radii the failing sweeps reach higher). `outline::arc_drawable` asks for a chord of at
+least 4e-5 mm (`MIN_ARC_CHORD`, twice the largest chord failure) and a sweep of at least 6e-6 rad
+(`MIN_ARC_SWEEP`, 1.3 times the largest failing sweep seen; the root arc of the pinned design
+`spur-m03-400-tall-backlash-0-base` sweeps 6.8e-6 rad and builds). `GearSpec::validate` refuses a
+gear whose outline (as built, its fillet included or left out) has a shorter root arc on
+`dedendum` with the closing message, a shorter tip arc on `teeth` (`profile_shift` when manual)
+with "the teeth come to a point ...", and a ring the same through its virtual gear (its root on
+`dedendum`, its tips on `teeth`); `tooth_segments` leaves out a root arc that short between two
+full fillets and lets the fillets meet (their ends move together by less than its chord). With the
+new plugin the failing gears above are refused, gears just inside the limits (4.1e-5 and 5e-5 mm at
+m0.3, 6.1e-6 and 7e-6 rad at m5, m20 and m4.9 z400, a tip arc of 7.2e-6 rad) build, and the fillet
+gear of 2e-6 rad builds without its arc (87505.906 mm³, 152 faces; case
+`create-root-arc-left-out`). The ring rule rests on the wheels' measurements (a ring's arcs were not
+built at these lengths), and only extrudes were tried, no sweep. Rack outlines are lines only and
+were not tried at such lengths. Test `every_arc_of_a_valid_gear_can_be_built` bisects the four
+boundaries (closing with and without a fillet, the full fillet, the pointed tip, a ring's root) for
+modules 0.3 to 20 and checks the gears 1e-9 to 1e-2 module inside each.
 
 **The least root circle** (fix round 2). Module 0.3, 4 teeth, 14.5 degrees, addendum 0.35,
 dedendum 2 has a root radius of about 1e-16 and was accepted. On real solids (`plugin.run` of
@@ -1328,6 +1401,20 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   skip its id, `list` reports it under `unreadable: [{gear, reason}]`, and only `create`/`edit`
   with its `gear_id` or a pick of its body is refused ("the saved data of gear <id> cannot be
   read"). Only a document that cannot be read as a whole fails every entry.
+- **A 0.3.0 design in Gears 0.2.0** (stage 2b Task 10, Review Focus 5 of the plan; `solidcraft-cli`
+  0.52.0). 0.2.0 extracted outside the repository (`git archive 9891495`), its `gears.wasm` built
+  there with `just build`, then `plugin.run` with that package on the 0.3.0 test designs (`--in`,
+  not saved):
+  - `list` on `ring-pair.sc` (g1 spur z20, g2 its ring z60): `unreadable: [{gear: "g2", reason:
+    "type: type: unknown value \"ring\""}]`, `links: [{a: "g1", b: "g2", kind: "internal"}]`, no
+    `lost_links`, `untracked_links: []`, `dropped: []`, gears `["g1"]`. On `rack-pair.sc` the same
+    with `"rack"` and `kind: "rack"`: the coupling a stored link explains is not untracked, and
+    the link of an unknown kind is kept.
+  - `create {"gear_id": "g1", "teeth": 21}` on `ring-pair.sc`: refused, `teeth: gear g1 meshes with
+    g2, so its teeth cannot change; ...` (0.2.0 takes the unknown kind as a mesh).
+  - `create {"gear_id": "g1", "face_width": 12}` on `ring-pair.sc`: built (`gear: "g1"`, no
+    warnings): 0.2.0 knows no overlap rule for these kinds. So a 0.3.0 design opens and keeps its
+    rings, racks and links in 0.2.0, but 0.2.0 must not be used to edit it (README, "Versions").
 - **Same-named components.** A record with an `occurrence_id` is checked against the component
   holding that placement only, while it still has the stored name (a stale id, or one whose
   component was renamed, drops the gear). For a record without one (stage 1), reconcile takes the bodies of all components sharing a gear's
