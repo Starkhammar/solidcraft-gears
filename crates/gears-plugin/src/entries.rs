@@ -75,6 +75,8 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     // any lookup, and links SolidCraft no longer holds dropped; the save below keeps that.
     store.reconcile(host)?;
     store.check_links(&read_joints(host)?);
+    // The manual's page goes as soon as the user builds (the save below drops its record).
+    crate::manual::shown::remove_page(host, &mut store)?;
     let dims = cyl_dims(spec);
     let mut notes = Vec::new();
 
@@ -355,6 +357,7 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let mut store = Store::load(host)?;
     let reconciled = store.reconcile(host)?;
     let lost = store.check_links(&read_joints(host)?);
+    let page_removed = crate::manual::shown::remove_page(host, &mut store)?;
     let id = match &target {
         Target::Body(body) => match (store.find_by_body(body), store.find_unreadable_by_body(body)) {
             (Some(id), _) => id,
@@ -369,7 +372,7 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let record = &store.gears[id];
     let form = to_params(&record.spec, &record.placement, Some(id));
     let id = id.to_string();
-    if reconciled.changed() || !lost.is_empty() {
+    if reconciled.changed() || !lost.is_empty() || page_removed {
         store.save(host)?;
     }
     if matches!(target, Target::Id(_)) {
@@ -1747,4 +1750,74 @@ pub(crate) mod tests {
         assert!(matches!(execute(&mut host, "create", &json!({})), Err(EntryError::Host(_))));
         assert!(host.0.calls.is_empty());
     }
+
+    /// The design after `steps` (entry, params), each run kept.
+    fn after(steps: &[(&str, Value)]) -> FakeHost {
+        let mut host = FakeHost::default();
+        for (entry, params) in steps {
+            execute(&mut host, entry, params).unwrap_or_else(|e| panic!("{entry}: {e:?}"));
+        }
+        host
+    }
+
+    /// Create, Mate and Edit after a manual page (and before it, a user's own sketch named like
+    /// one of the page's) leave no page and build what they build without it: the same gears
+    /// data, components, bodies, joints and links, and the user's sketch.
+    #[test]
+    fn create_mate_and_edit_remove_the_manual_page_and_build_as_without_it() {
+        let cases: Vec<Vec<(&str, Value)>> = vec![
+            vec![("create", json!({"teeth": 24}))],
+            vec![("create", json!({})), ("mate", json!({"gear_id": "g1", "teeth": 40}))],
+            vec![("create", json!({})), ("edit", json!({"gear_id": "g1"}))],
+            vec![("create", json!({})), ("create", json!({"gear_id": "g1", "face_width": 12}))],
+        ];
+        for steps in cases {
+            let (last, before) = steps.split_last().unwrap();
+            let run = |page: bool| {
+                let mut host = after(before);
+                host.run("sketch.create", json!({"name": "Manual Text"})).unwrap();
+                if page {
+                    execute(&mut host, "manual", &json!({"topic": "teeth"})).unwrap();
+                }
+                let before = host.calls.len();
+                let reply = execute(&mut host, last.0, &last.1).unwrap();
+                let calls = host.calls.len() - before;
+                (host, reply, calls)
+            };
+            let (with, with_reply, with_calls) = run(true);
+            let (without, without_reply, without_calls) = run(false);
+            // the page costs document.inspect and one timeline.delete; Edit, which saves only
+            // when something changed, also its save
+            let extra = if last.0 == "edit" { 3 } else { 2 };
+            assert_eq!(with_calls, without_calls + extra, "{}", last.0);
+            assert_eq!(with_reply, without_reply, "{}", last.0);
+            assert_eq!(with.document, without.document, "{}", last.0);
+            assert_eq!((&with.parts, &with.joints, &with.motion_links), (&without.parts, &without.joints, &without.motion_links));
+            let names = |h: &FakeHost| h.root_sketches.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>();
+            assert_eq!(names(&with), ["Manual Text"], "{}", last.0);
+            assert_eq!(names(&without), ["Manual Text"]);
+            // without a page, removal asks SolidCraft nothing
+            assert!(!commands(&without).contains(&"document.inspect"), "{}", last.0);
+        }
+    }
+
+    /// A preview of Create removes the page as a kept run does (it runs on a scratch copy).
+    #[test]
+    fn a_create_preview_removes_the_page_too() {
+        let mut host = after(&[("manual", json!({"topic": "teeth"}))]);
+        host.preview = true;
+        execute(&mut host, "create", &json!({})).unwrap();
+        assert!(host.root_sketches.is_empty());
+        assert!(host.document.get(crate::manual::shown::RECORD_KEY).is_none());
+    }
+
+    /// List reads only: it leaves the page and its record.
+    #[test]
+    fn list_leaves_the_page() {
+        let mut host = after(&[("create", json!({})), ("manual", json!({"topic": "teeth"}))]);
+        let before = (host.root_sketches.clone(), host.document.clone());
+        execute(&mut host, "list", &json!({})).unwrap();
+        assert_eq!((host.root_sketches.clone(), host.document.clone()), before);
+    }
 }
+

@@ -144,6 +144,12 @@ pub struct Store {
     /// The gear links SolidCraft holds that no stored link explains ([`Store::check_links`]).
     /// Not part of the document.
     pub untracked: Vec<Untracked>,
+    /// The manual's record of the page it drew (`manual_page`, [`crate::manual::shown`]), as the
+    /// document holds it: written back unless a run removes the page.
+    pub manual_page: Option<Value>,
+    /// The names of the sketches in the design's root component, as [`Store::reconcile`] saw
+    /// them (where the manual draws its page). Not part of the document.
+    pub root_sketches: Vec<String>,
 }
 
 /// A stored record that cannot be read: its JSON as saved, and why.
@@ -162,6 +168,8 @@ impl Default for Store {
             component_names: BTreeSet::new(),
             lost_locks: BTreeSet::new(),
             untracked: Vec::new(),
+            manual_page: None,
+            root_sketches: Vec::new(),
         }
     }
 }
@@ -185,10 +193,19 @@ struct StoredRecord {
 /// The document as `storage.set` writes it; each gear is read on its own.
 #[derive(Serialize, Deserialize)]
 struct StoredDocument {
+    /// Absent in a document the manual alone wrote (only `manual_page`).
+    #[serde(default = "first_id")]
     next_id: u32,
+    #[serde(default)]
     gears: BTreeMap<String, Value>,
     #[serde(default)]
     links: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    manual_page: Option<Value>,
+}
+
+fn first_id() -> u32 {
+    1
 }
 
 /// Whether `pick`, as a selection names a body, is `body` of a gear in `component`: the first
@@ -277,7 +294,8 @@ impl Store {
             };
             gears.insert(id, record);
         }
-        Ok(Store { next_id: stored.next_id, gears, links, formats, unreadable, unreadable_links, ..Store::default() })
+        let manual_page = stored.manual_page;
+        Ok(Store { next_id: stored.next_id, gears, links, formats, unreadable, unreadable_links, manual_page, ..Store::default() })
     }
 
     /// Writes the store into the design (one undo step with the rest of the run).
@@ -312,7 +330,7 @@ impl Store {
             .into_iter()
             .chain(self.unreadable_links.iter().map(|u| u.raw.clone()))
             .collect();
-        let document = StoredDocument { next_id: self.next_id, gears, links };
+        let document = StoredDocument { next_id: self.next_id, gears, links, manual_page: self.manual_page.clone() };
         let document = serde_json::to_value(document).map_err(|e| failed(format!("the gears data cannot be written: {e}")))?;
         host.run("storage.set", json!({"document": document}))?;
         Ok(())
@@ -335,7 +353,11 @@ impl Store {
         // Each placement id with its component's name and bodies.
         let mut placed: BTreeMap<u64, (String, Vec<String>)> = BTreeMap::new();
         self.component_names.clear();
+        self.root_sketches.clear();
         for c in reply["components"].as_array().into_iter().flatten() {
+            if c["id"].as_u64() == Some(0) {
+                self.root_sketches = c["sketches"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+            }
             if let Some(name) = c["name"].as_str() {
                 self.component_names.insert(name.to_string());
                 let names: Vec<String> = c["bodies"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();

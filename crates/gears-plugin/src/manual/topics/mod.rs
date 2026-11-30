@@ -170,9 +170,16 @@ mod tests {
     #[test]
     fn manifest_topics_match_the_registry() {
         let topic = &entry("manual")["input_schema"]["properties"]["topic"];
-        let expected: Vec<Value> =
-            TOPICS.iter().map(|t| json!({"const": t.id, "title": t.title, "description": t.group.title()})).collect();
+        // every page by group, then Close the manual last, which is not a page
+        let expected: Vec<Value> = TOPICS
+            .iter()
+            .map(|t| json!({"const": t.id, "title": t.title, "description": t.group.title()}))
+            .chain(std::iter::once(json!({"const": super::super::CLOSE, "title": super::super::CLOSE_TITLE})))
+            .collect();
         assert_eq!(topic["oneOf"], Value::Array(expected));
+        assert!(find(super::super::CLOSE).is_none());
+        let schema = &entry("manual")["input_schema"];
+        assert_eq!((&schema["title"], &schema["description"]), (&json!("Manual"), &json!("Choose a topic and press Run; Close the manual removes the page.")));
         assert_eq!(topic["default"], DEFAULT_TOPIC);
         for (i, t) in TOPICS.iter().enumerate() {
             assert!(TOPICS[i + 1..].iter().all(|u| u.id != t.id), "{} twice", t.id);

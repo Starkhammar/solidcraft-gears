@@ -1,21 +1,21 @@
-//! Draws a laid-out page with host calls: one sketch for its geometry, one for its text, then one
-//! view command that turns the camera square onto the page.
+//! Draws a laid-out page with host calls: one sketch for its geometry, one for its short texts and
+//! one per explanation line; and gives the view command that turns the camera square onto the page.
 
 use serde_json::{json, Value};
 
-use super::page::{Align, Item, LINE_PITCH, P};
-use crate::host::{Host, HostError};
+use super::page::{Align, Item, LINE_PITCH, P, PAGE};
+use super::shown::DrawnSketch;
+use crate::host::{Host, HostError, HostErrorKind};
 
 /// How the page faces the reader.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PageView {
     /// The page lies on the world XY plane and the camera looks straight down at it
-    /// (`view.apply`): square on and filling the view, if the dialog applies a camera on its first
-    /// preview (plan Appendix V2).
+    /// (`view.apply`, [`page_camera`]): square on, clear of the app's panels. A kept plugin run's
+    /// `view.apply` moves the app's camera (0.52.0, commands.md).
     TopCamera,
-    /// The page stands square to the default Home direction and the preview asks for Home
-    /// (`view.home`, which the dialog applies on its first preview): square on unless the design
-    /// has its own Home.
+    /// The fallback: the page stands square to the default Home direction and the run asks for
+    /// Home (`view.home`): square on unless the design has its own Home.
     IsoHome,
 }
 
@@ -25,8 +25,40 @@ pub const PAGE_VIEW: PageView = PageView::TopCamera;
 pub const TOP_PITCH: f64 = 1.5707953267948966;
 /// The visible height of an orthographic view per mm of camera distance (measured, Appendix V5).
 pub const ORTHO_HEIGHT_PER_DISTANCE: f64 = 0.80;
-/// The page (360 x 225) with 8 % to spare in a view of 3:2 or wider: max(225, 360 / 1.5) · 1.08 / 0.80.
-pub const PAGE_CAMERA_DISTANCE: f64 = 324.0;
+
+/// Where the page must fall in the app's 3D view: the one set of constants the camera is made
+/// from. Measured on the owner's window (SolidCraft 0.52.0, 2692 x 1626 pixels, 2026-11-30): the
+/// ribbon covers about the top 20 % of the view, the Browser panel the left 19 % (down to about
+/// 85 % of the height when expanded), the History bar the bottom 7 % and the view cube the top
+/// right corner. The page frame is placed inside the rest, x 21 % to 97 % and y 22 % to 91 %
+/// (fractions of the view's width and height, y from the top), with [`FRAMING_SPARE`] to spare.
+pub mod framing {
+    /// The view's width over its height (2692 / 1626).
+    pub const VIEW_ASPECT: f64 = 2692.0 / 1626.0;
+    /// The free part of the view, as fractions of its width (x, from the left) and height (y,
+    /// from the top).
+    pub const FREE_X: [f64; 2] = [0.21, 0.97];
+    pub const FREE_Y: [f64; 2] = [0.22, 0.91];
+    /// How much larger than the page the camera's free part is: 4 %.
+    pub const FRAMING_SPARE: f64 = 1.04;
+}
+
+/// The top camera that puts the page frame, centred in the free part of the view, as large as
+/// it fits there with [`framing::FRAMING_SPARE`] to spare: the visible height H is the larger of
+/// what the page's height and its width need, the distance H / 0.80, and the target is moved off
+/// the page's centre by the free part's centre's offset from the view's centre (the target is
+/// what the view's centre shows; x right and y up on the page, as the top view shows it).
+pub fn page_camera() -> (f64, [f64; 2]) {
+    use framing::*;
+    let (w, h) = (PAGE.max[0] - PAGE.min[0], PAGE.max[1] - PAGE.min[1]);
+    let (fw, fh) = (FREE_X[1] - FREE_X[0], FREE_Y[1] - FREE_Y[0]);
+    let visible_h = (h / fh).max(w / (fw * VIEW_ASPECT)) * FRAMING_SPARE;
+    let visible_w = visible_h * VIEW_ASPECT;
+    let centre = [(PAGE.min[0] + PAGE.max[0]) / 2.0, (PAGE.min[1] + PAGE.max[1]) / 2.0];
+    let free_centre = [(FREE_X[0] + FREE_X[1]) / 2.0 - 0.5, (FREE_Y[0] + FREE_Y[1]) / 2.0 - 0.5];
+    let target = [centre[0] - free_centre[0] * visible_w, centre[1] + free_centre[1] * visible_h];
+    (r4(visible_h / ORTHO_HEIGHT_PER_DISTANCE), [r4(target[0]), r4(target[1])])
+}
 
 /// The plane the page is drawn on, in world coordinates (never a named plane, which is the active
 /// component's). The IsoHome directions are the ones checked in SolidCraft (Appendix V6), to 8 places.
@@ -45,10 +77,10 @@ pub fn page_plane(view: PageView) -> Value {
 /// The view command that faces the page.
 pub fn view_call(view: PageView) -> (&'static str, Value) {
     match view {
-        PageView::TopCamera => (
-            "view.apply",
-            json!({"camera": {"target": [0, 0, 0], "yaw": 0, "pitch": TOP_PITCH, "distance": PAGE_CAMERA_DISTANCE, "fov": 0}}),
-        ),
+        PageView::TopCamera => {
+            let (distance, [x, y]) = page_camera();
+            ("view.apply", json!({"camera": {"target": [x, y, 0.0], "yaw": 0, "pitch": TOP_PITCH, "distance": distance, "fov": 0}}))
+        }
         PageView::IsoHome => ("view.home", json!({})),
     }
 }
@@ -72,22 +104,30 @@ fn on_circle(centre: P, radius: f64, deg: f64) -> [f64; 2] {
 /// sketch "Manual Text" on the same plane with every one-line Text (sketch.text {text, at, height,
 /// align: "left"|"center"|"right", vertical_align: "top"}), finish; then each line of a text of
 /// several lines (the explanation) in a sketch of its own, "Manual Text 2", "Manual Text 3", …, set
-/// LINE_PITCH × height below the one before; then view_call(PAGE_VIEW).
+/// LINE_PITCH × height below the one before.
 /// Text costs SolidCraft more the more text its sketch already holds: a four-line explanation took
 /// 1.9 to 2.5 s in one sketch and 0.14 to 0.3 s a line in sketches of their own (2026-11-29, 0.52.0).
-/// Coordinates rounded to 1e-4 mm. Returns the number of host calls made.
-pub fn render(host: &mut dyn Host, items: &[Item]) -> Result<u32, HostError> {
+/// Coordinates rounded to 1e-4 mm. Returns the sketches made, with the timeline ids
+/// `sketch.create` gave them, in order (the view command is not called: [`view_call`]).
+pub fn render(host: &mut dyn Host, items: &[Item]) -> Result<Vec<DrawnSketch>, HostError> {
     render_as(host, items, PAGE_VIEW)
 }
 
+fn create(host: &mut dyn Host, view: PageView, name: String, made: &mut Vec<DrawnSketch>) -> Result<(), HostError> {
+    let reply = host.run("sketch.create", json!({"plane": page_plane(view), "name": name}))?;
+    let id = reply["sketch"].as_u64().ok_or_else(|| HostError {
+        kind: HostErrorKind::Other,
+        message: format!("sketch.create replied without the sketch's id: {reply}"),
+    })?;
+    made.push(DrawnSketch { id, name });
+    Ok(())
+}
+
 /// [`render`] for either way of facing the page.
-pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView) -> Result<u32, HostError> {
-    let mut calls = 0;
-    let mut call = |host: &mut dyn Host, command: &str, params: Value| -> Result<(), HostError> {
-        calls += 1;
-        host.run(command, params).map(|_| ())
-    };
-    call(host, "sketch.create", json!({"plane": page_plane(view), "name": "Manual Picture"}))?;
+pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView) -> Result<Vec<DrawnSketch>, HostError> {
+    let mut made = Vec::new();
+    let call = |host: &mut dyn Host, command: &str, params: Value| -> Result<(), HostError> { host.run(command, params).map(|_| ()) };
+    create(host, view, "Manual Picture".into(), &mut made)?;
     for item in items {
         match item {
             Item::Line { points, construction } => {
@@ -122,7 +162,7 @@ pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView) -> Result<
         };
         json!({"text": text, "at": pt(at), "height": height, "align": align, "vertical_align": "top"})
     };
-    call(host, "sketch.create", json!({"plane": page_plane(view), "name": "Manual Text"}))?;
+    create(host, view, "Manual Text".into(), &mut made)?;
     for item in items {
         if let Item::Text { text: t, at, height, align } = item {
             if !t.contains('\n') {
@@ -140,14 +180,12 @@ pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView) -> Result<
         for (k, line) in t.split('\n').enumerate() {
             sketch += 1;
             let at = [at[0], at[1] - k as f64 * LINE_PITCH * height];
-            call(host, "sketch.create", json!({"plane": page_plane(view), "name": format!("Manual Text {sketch}")}))?;
+            create(host, view, format!("Manual Text {sketch}"), &mut made)?;
             call(host, "sketch.text", text(line, at, *height, *align))?;
             call(host, "sketch.finish", json!({}))?;
         }
     }
-    let (command, params) = view_call(view);
-    call(host, command, params)?;
-    Ok(calls)
+    Ok(made)
 }
 
 #[cfg(test)]
@@ -201,10 +239,10 @@ mod tests {
                     "sketch.create",
                     "sketch.text",
                     "sketch.finish",
-                    view_call(view).0,
                 ]
             );
-            assert_eq!(n, 19);
+            let names: Vec<(u64, &str)> = n.iter().map(|s| (s.id, s.name.as_str())).collect();
+            assert_eq!(names, [(1, "Manual Picture"), (2, "Manual Text"), (3, "Manual Text 2"), (4, "Manual Text 3")]);
             let c = &host.calls;
             assert_eq!(c[0].1, json!({"plane": page_plane(view), "name": "Manual Picture"}));
             assert_eq!(c[7].1, json!({"plane": page_plane(view), "name": "Manual Text"}));
@@ -232,10 +270,9 @@ mod tests {
                 json!({"text": "Two.", "at": [0.0, -62.75], "height": 5.0, "align": "center", "vertical_align": "top"})
             );
             assert!(host.calls.iter().filter(|(c, _)| c == "sketch.text").all(|(_, p)| p["vertical_align"] == "top"));
-            assert_eq!(c[18].1, view_call(view).1);
         }
         let mut host = FakeHost::previewing();
-        assert_eq!(render(&mut host, &sample()).unwrap(), 19);
+        assert_eq!(render(&mut host, &sample()).unwrap().len(), 4);
         assert_eq!(host.calls[0].1["plane"], page_plane(PAGE_VIEW));
     }
 
@@ -253,7 +290,7 @@ mod tests {
             view_call(PageView::TopCamera),
             (
                 "view.apply",
-                json!({"camera": {"target": [0, 0, 0], "yaw": 0, "pitch": 1.5707953267948966, "distance": 324.0, "fov": 0}})
+                json!({"camera": {"target": [-50.5317, 22.0435, 0.0], "yaw": 0, "pitch": 1.5707953267948966, "distance": 423.913, "fov": 0}})
             )
         );
         assert_eq!(view_call(PageView::IsoHome), ("view.home", json!({})));
@@ -278,11 +315,29 @@ mod tests {
         assert!((dot(n, [s, -s, s]) - 1.0).abs() < 1e-7, "{n:?}");
     }
 
+    /// Where the page frame lands in a view of the window's aspect, as fractions of the view's
+    /// width (from the left) and height (from the top), for a top camera of this distance and
+    /// target: the visible height is 0.80 × the distance and the target shows at the centre.
+    fn frame_in_view(distance: f64, target: [f64; 2]) -> ([f64; 2], [f64; 2]) {
+        let h = ORTHO_HEIGHT_PER_DISTANCE * distance;
+        let w = h * framing::VIEW_ASPECT;
+        let x = |px: f64| 0.5 + (px - target[0]) / w;
+        let y = |py: f64| 0.5 - (py - target[1]) / h;
+        ([x(PAGE.min[0]), x(PAGE.max[0])], [y(PAGE.max[1]), y(PAGE.min[1])])
+    }
+
     #[test]
-    fn camera_frames_the_page() {
-        let visible = ORTHO_HEIGHT_PER_DISTANCE * PAGE_CAMERA_DISTANCE;
-        assert!(visible >= 1.05 * 225.0);
-        assert!(visible >= 1.05 * 360.0 / 1.5);
-        assert!(visible <= 1.15 * 240.0);
+    fn the_page_frame_lies_clear_of_the_apps_panels() {
+        let (distance, target) = page_camera();
+        let (x, y) = frame_in_view(distance, target);
+        // inside x 21 % to 97 %, y 22 % to 91 %: clear of the Browser, ribbon, History bar and cube
+        assert!(x[0] >= framing::FREE_X[0] && x[1] <= framing::FREE_X[1], "{x:?}");
+        assert!(y[0] >= framing::FREE_Y[0] && y[1] <= framing::FREE_Y[1], "{y:?}");
+        // centred there, and as large as fits with the 4 % spare: the height fills its band
+        assert!(((x[0] + x[1]) / 2.0 - 0.59).abs() < 1e-4 && ((y[0] + y[1]) / 2.0 - 0.565).abs() < 1e-4, "{x:?} {y:?}");
+        assert!(((y[1] - y[0]) * framing::FRAMING_SPARE - 0.69).abs() < 1e-4, "{y:?}");
+        // the old camera (distance 324 at the origin) put the frame under the ribbon and Browser
+        let (x, y) = frame_in_view(324.0, [0.0, 0.0]);
+        assert!(x[0] < framing::FREE_X[0] && y[0] < framing::FREE_Y[0]);
     }
 }

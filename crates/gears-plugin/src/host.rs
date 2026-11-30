@@ -55,6 +55,9 @@ pub struct FakeHost {
     /// `joint.rack_pinion`), as `joint.list` gives them.
     pub joints: Vec<FakeJoint>,
     pub motion_links: Vec<FakeLink>,
+    /// The sketches made in the root component (no component active), with their timeline ids
+    /// (`component.list` lists them on the root, id 0; `document.inspect` with their ids).
+    pub root_sketches: Vec<(u64, String)>,
     components: u64,
     sketches: u64,
     features: u64,
@@ -172,6 +175,9 @@ impl Host for FakeHost {
             "sketch.create" => {
                 self.made(true, &params);
                 self.sketches += 1;
+                if let (None, Some(name)) = (self.active, params["name"].as_str()) {
+                    self.root_sketches.push((self.sketches, name.to_string()));
+                }
                 self.curves.clear();
                 json!({"sketch": self.sketches, "name": params["name"]})
             }
@@ -206,6 +212,11 @@ impl Host for FakeHost {
             "storage.set" => {
                 self.document = params["document"].clone();
                 json!({})
+            }
+            "document.inspect" => {
+                // Only the root's sketches carry ids here; the plugin asks only for its own page's.
+                let sketches: Vec<Value> = self.root_sketches.iter().map(|(id, name)| json!({"id": id, "name": name})).collect();
+                json!({"sketches": sketches})
             }
             "component.create" => {
                 self.components += 1;
@@ -369,14 +380,26 @@ impl Host for FakeHost {
                             json!({"id": p.id, "name": p.name, "bodies": p.bodies, "features": p.features, "sketches": p.sketches, "occurrences": [occurrence]})
                         })
                         .collect();
-                json!({"components": parts})
+                let root_sketches: Vec<&str> = self.root_sketches.iter().map(|(_, n)| n.as_str()).collect();
+                let root = json!({"id": 0, "name": "Untitled", "bodies": [], "features": [], "sketches": root_sketches, "occurrences": []});
+                let parts: Vec<Value> = std::iter::once(root).chain(parts).collect();
+                let active = self.active.map_or(0, |i| self.parts[i].id);
+                json!({"active": active, "components": parts})
             }
             "timeline.delete" => {
-                let names: Vec<&str> = params["features"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                for part in &mut self.parts {
-                    part.features.retain(|f| !names.contains(&f.as_str()));
-                    part.sketches.retain(|f| !names.contains(&f.as_str()));
+                // An id SolidCraft does not hold fails the whole run (commands.md).
+                let ids: Vec<u64> = params["features"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+                if let Some(id) = ids.iter().find(|id| !self.root_sketches.iter().any(|(s, _)| s == *id)) {
+                    let message = format!("invalid parameters for `timeline.delete`: no feature `{id}`");
+                    return self.refuse(command, params, message);
                 }
+                self.root_sketches.retain(|(id, _)| !ids.contains(id));
+                let names: Vec<String> = params["features"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+                for part in &mut self.parts {
+                    part.features.retain(|f| !names.contains(f));
+                    part.sketches.retain(|f| !names.contains(f));
+                }
+                self.root_sketches.retain(|(_, n)| !names.contains(n));
                 json!({"deleted": names})
             }
             c if c.starts_with("solid.") => {

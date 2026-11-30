@@ -1,0 +1,9 @@
+{
+  "description": "Run pressed in the Manual dialog (a case runs as a kept run): the page is drawn in the design, sketches only, no body. A case's model has no sketches or timeline: what the run leaves is checked natively (a_kept_run_draws_exactly_the_page_and_records_it) and on SolidCraft by just manual-check (eval of kept runs: the page's sketches after a run, none after Close the manual).",
+  "entry": "manual",
+  "params": {"topic": "pressure_angle"},
+  "expect": {
+    "reply": {"result": {"topic": "pressure_angle", "shown": true}},
+    "model": {"body_count": 0, "bodies": []}
+  }
+}

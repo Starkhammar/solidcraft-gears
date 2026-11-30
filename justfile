@@ -30,7 +30,11 @@ test: build
 # heaviest accepted ring pair (the ring check again, then the pinion rebuilt). `edit-script` is there only because
 # `plugin test` runs an entry without a case with its defaults, which `edit` refuses. The copied
 # manifest also holds the `manual` entry, which has no case here either: `plugin test` runs it
-# with its defaults as a kept run, which adds nothing to the design (`manual (defaults)`). The other
+# with its defaults as a kept run, which draws the Start here page (`manual (defaults)`). Create,
+# Mate and Edit remove a manual page first: with none (as in these cases) that is no host call,
+# only a scan of the root's sketch names; with one, 2 host calls (Edit 3) and under 1e7 fuel
+# (edit-pinion-395-in-400-wider passes at 1.1225e10 alone and at 1.1230e10 after a manual run,
+# to 5e6; commands.md, "The manual"). The other
 # pinned cost cases (`mate-helical-m03-400-hx45-backlash-0`, `mate-ring-391-on-386-pa25`,
 # `mate-rack-helical-m03-400-backlash-0`, `mate-rack-m03-400-tall-backlash-0`,
 # `mate-m03-400-backlash-0-too-long-to-check`) pass at this fuel too, but take seven more
@@ -105,8 +109,8 @@ zip: build
     cd gears && zip -r ../gears.zip plugin.json gears.wasm icons
 
 # Scripts that run the manual entry as a preview, target/manual/<topic>.json, for the topics given
-# or for every topic of the manifest's manual entry. A plugin case cannot run a preview
-# (commands.md), so the pages are drawn and checked through these.
+# or for every page of the manifest's manual entry (a preview draws the page as Run does; the
+# session keeps it, so a snapshot of the script shows it).
 manual-scripts *topics:
     #!/bin/sh
     set -e
@@ -114,7 +118,7 @@ manual-scripts *topics:
     approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
     topics="{{topics}}"
     if [ -z "$topics" ]; then
-        topics=$(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const' gears/plugin.json)
+        topics=$(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const | select(. != "close")' gears/plugin.json)
     fi
     mkdir -p target/manual
     for t in $topics; do
@@ -124,58 +128,97 @@ manual-scripts *topics:
     done
 
 # Draw the manual's pages headless, target/manual/<topic>.png, seen as the entry's own view
-# command leaves the camera: the camera of its reply, or the iso view when it asks for Home.
+# command leaves the camera (the camera of its reply, or the iso view when it asks for Home), at
+# the aspect of the window the framing is made for (2692 x 1626, render.rs `framing`): with no
+# panels in a snapshot, the page sits right of and below the middle, where the app's panels leave
+# room for it.
 manual-pages *topics: build
     #!/bin/sh
     set -e
     just manual-scripts {{topics}}
     topics="{{topics}}"
     if [ -z "$topics" ]; then
-        topics=$(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const' gears/plugin.json)
+        topics=$(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const | select(. != "close")' gears/plugin.json)
     fi
     first=$(echo $topics | cut -d' ' -f1)
     reply=$(solidcraft-cli run "target/manual/$first.json" --results --quiet)
     cam=$(echo "$reply" | jq -c '.[0].view.camera // empty | {target, yaw, pitch, distance}')
     for t in $topics; do
         if [ -n "$cam" ]; then
-            solidcraft-cli snapshot "target/manual/$t.json" --out "target/manual/$t.png" --width 1600 --height 1000 --no-grid --no-axes --camera "$cam"
+            solidcraft-cli snapshot "target/manual/$t.json" --out "target/manual/$t.png" --width 1346 --height 813 --no-grid --no-axes --camera "$cam"
         elif [ "$(echo "$reply" | jq -r '.[0].view.kind')" = home ]; then
-            solidcraft-cli snapshot "target/manual/$t.json" --out "target/manual/$t.png" --width 1600 --height 1000 --no-grid --no-axes --view iso
+            solidcraft-cli snapshot "target/manual/$t.json" --out "target/manual/$t.png" --width 1346 --height 813 --no-grid --no-axes --view iso
         else
             echo "manual-pages: the entry left no camera and did not ask for Home"; exit 1
         fi
         echo "target/manual/$t.png"
     done
 
-# Run every topic's preview through the real plugin: it must draw (shown), stay under 200 host
-# calls (the manifest allows 256) and take under 3 s. Then Run pressed instead of Cancel: a kept
-# run must leave an empty design with no sketch and no timeline entry (a plugin case's model has
-# no sketches, so `manual-run-adds-nothing` can assert only the bodies). The same script as a
-# preview leaves the page's sketches, so the check can see one.
+# Run every topic through the real plugin as a kept run (Run pressed) into a design that already
+# holds a page (the busiest, Hub's), so each run removes that page and draws its own: it must draw
+# (shown), stay under 200 host calls (the manifest allows 256) and take under 3 s. Then, saved
+# designs evaluated (an erroring run fails the check, as `eval` then fails):
+# - a run, a second run and Close the manual on an empty design leave no sketch, no timeline entry,
+#   no body and no gears data; the same two runs without Close leave exactly the second page's
+#   sketches (the control: a missing page fails);
+# - a run and then Create on spur-pair.sc leave the same bodies, sketches, timeline and gears data
+#   as Create alone (the placement ids aside: the page took timeline ids).
 manual-check: build
     #!/bin/sh
     set -e
     just manual-scripts
     gears="$PWD/gears"
     approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
-    jq -n --arg path "$gears" --arg approval "$approval" \
-        '{commands: [{command: "plugin.run", params: {path: $path, approval: $approval, entry: "manual", preview: false, params: {topic: "pressure_angle"}}}]}' \
-        > target/manual/kept-run.json
-    solidcraft-cli eval target/manual/kept-run.json --json-out target/manual/kept-run.out --quiet
-    if jq -e '.body_count == 0 and .sketches == [] and .timeline == []' target/manual/kept-run.out > /dev/null; then
-        echo "kept run: no sketch, no timeline entry, no body"
+    run() { jq -n --arg path "$gears" --arg approval "$approval" --arg entry "$1" --argjson params "$2" \
+        '{command: "plugin.run", params: {path: $path, approval: $approval, entry: $entry, preview: false, params: $params}}'; }
+    script() { jq -s '{commands: (. + [{command: "storage.get", params: {plugin: "gears"}}])}'; }
+    out=target/manual/check
+    mkdir -p $out
+    # run, run again, close; and the control without close
+    { run manual '{"topic": "teeth"}'; run manual '{"topic": "backlash"}'; run manual '{"topic": "close"}'; } | script > $out/closed.json
+    { run manual '{"topic": "teeth"}'; run manual '{"topic": "backlash"}'; } | script > $out/open.json
+    solidcraft-cli run $out/closed.json --results --json-out $out/closed.results --save $out/closed.sc --quiet
+    solidcraft-cli eval $out/closed.sc --json-out $out/closed.out --quiet
+    if jq -e '.body_count == 0 and .sketches == [] and .timeline == []' $out/closed.out > /dev/null \
+        && jq -e '.[2].result.removed == true and .[3].document == null' $out/closed.results > /dev/null; then
+        echo "run, run, Close the manual: no sketch, no timeline entry, no body, no gears data"
     else
-        echo "kept run: FAILED, it left something in the design (target/manual/kept-run.out)"; exit 1
+        echo "Close the manual: FAILED, the design is not as before ($out/closed.out, $out/closed.results)"; exit 1
+    fi
+    solidcraft-cli run $out/open.json --results --json-out $out/open.results --save $out/open.sc --quiet
+    solidcraft-cli eval $out/open.sc --json-out $out/open.out --quiet
+    recorded=$(jq -c '[.[-1].document.manual_page.sketches[].name]' $out/open.results)
+    if jq -e --argjson recorded "$recorded" '[.sketches[].name] == $recorded and ([.sketches[] | select(.name == "Manual Picture")] | length) == 1 and ($recorded | length) > 2 and .body_count == 0' $out/open.out > /dev/null; then
+        echo "run, run (control): exactly the second page's sketches, as recorded: $recorded"
+    else
+        echo "run, run: FAILED, not exactly one page ($out/open.out)"; exit 1
+    fi
+    # Create after a page, against Create alone
+    { run manual '{"topic": "teeth"}'; run create '{"teeth": 24, "pos_x": 80}'; } | script > $out/page-create.json
+    run create '{"teeth": 24, "pos_x": 80}' | script > $out/create.json
+    for c in page-create create; do
+        solidcraft-cli run $out/$c.json --in gears/tests/spur-pair.sc --results --json-out $out/$c.results --save $out/$c.sc --quiet
+        solidcraft-cli eval $out/$c.sc --json-out $out/$c.out --quiet
+    done
+    # the gears data but for the new placement's id, which the page's sketches moved on
+    data='.[-1].document | del(.gears[].occurrence_id)'
+    same='{bodies: [.bodies[] | {name, volume_mm3, bbox}], sketches: [.sketches[].name], timeline: [.timeline[].name]}'
+    if [ "$(jq -c "$same" $out/page-create.out)" = "$(jq -c "$same" $out/create.out)" ] \
+        && [ "$(jq -c "$data" $out/page-create.results)" = "$(jq -c "$data" $out/create.results)" ]; then
+        echo "run, Create: the same bodies, sketches, timeline and gears data as Create alone, no page"
+    else
+        echo "run, Create: FAILED, it differs from Create alone ($out/page-create.out, $out/create.out)"; exit 1
     fi
     failed=""
-    for t in $(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const' gears/plugin.json); do
-        solidcraft-cli run "target/manual/$t.json" --results --timings --json-out "target/manual/$t.out" --quiet
-        calls=$(jq '.results[0].result.host_calls' "target/manual/$t.out")
-        ms=$(jq '.total_ms | floor' "target/manual/$t.out")
-        if jq -e '.results[0].result.shown == true and .results[0].result.host_calls < 200 and .total_ms < 3000' "target/manual/$t.out" > /dev/null; then
-            echo "$t: $calls calls, $ms ms"
+    for t in $(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const | select(. != "close")' gears/plugin.json); do
+        { run manual '{"topic": "hub"}'; run manual "{\"topic\": \"$t\"}"; } | jq -s '{commands: .}' > $out/kept-$t.json
+        solidcraft-cli run $out/kept-$t.json --results --timings --json-out "$out/kept-$t.out" --quiet
+        calls=$(jq '.results[1].result.host_calls' "$out/kept-$t.out")
+        ms=$(jq '.timings[1].ms | floor' "$out/kept-$t.out")
+        if jq -e '.results[1].result.shown == true and .results[1].result.host_calls < 200 and .timings[1].ms < 3000' "$out/kept-$t.out" > /dev/null; then
+            echo "$t: $calls calls, $ms ms (kept, replacing a page)"
         else
-            echo "$t: FAILED, $calls calls, $ms ms (target/manual/$t.out)"
+            echo "$t: FAILED, $calls calls, $ms ms ($out/kept-$t.out)"
             failed="$failed $t"
         fi
     done

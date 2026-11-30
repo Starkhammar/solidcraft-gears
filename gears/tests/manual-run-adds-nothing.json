@@ -1,9 +1,0 @@
-{
-  "description": "Run pressed in the Manual dialog instead of Cancel: a case runs as a kept run (no preview), so the entry draws nothing, adds nothing to an empty design and says why. A case's model has no sketches or timeline; that the run makes no sketch is checked natively (a_kept_run_draws_nothing: its only call is plugin.preview) and on SolidCraft by just manual-check (eval of the kept run: no sketch, no timeline entry).",
-  "entry": "manual",
-  "params": {"topic": "pressure_angle"},
-  "expect": {
-    "reply": {"result": {"topic": "pressure_angle", "shown": false, "message": "The manual is shown while its dialog is open and adds nothing to your design."}},
-    "model": {"body_count": 0, "bodies": []}
-  }
-}

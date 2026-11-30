@@ -61,6 +61,8 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let preview = host.is_preview()?;
     let mut store = Store::load(host)?;
     store.reconcile(host)?;
+    // The manual's page goes as soon as the user builds (the save drops its record).
+    crate::manual::shown::remove_page(host, &mut store)?;
     let joints = read_joints(host)?;
     store.check_links(&joints);
     let list = host.run("component.list", json!({}))?;

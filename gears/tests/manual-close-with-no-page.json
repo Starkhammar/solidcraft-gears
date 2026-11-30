@@ -1,0 +1,10 @@
+{
+  "description": "Close the manual in a design with two mated gears and no page: nothing to remove, the gears stay (2 bodies), and the reply says nothing was removed.",
+  "entry": "manual",
+  "design": "spur-pair.sc",
+  "params": {"topic": "close"},
+  "expect": {
+    "reply": {"result": {"topic": "close", "shown": false, "removed": false}},
+    "model": {"body_count": 2}
+  }
+}
