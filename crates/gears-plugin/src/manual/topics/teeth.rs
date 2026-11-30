@@ -175,7 +175,7 @@ pub fn teeth() -> Page {
             ),
             format!("The plugin accepts {TEETH_MIN} to {TEETH_MAX} teeth."),
         ],
-        see_also: vec!["module", "profile_shift"],
+        see_also: vec!["module", "profile_shift", "meshing"],
     }
 }
 
@@ -368,7 +368,7 @@ pub fn backlash() -> Page {
             ),
             format!("A ring gear and its pinion need at least {:.3} mm backlash at module 2.", stated_least_ring_backlash(2.0)),
         ],
-        see_also: vec!["module"],
+        see_also: vec!["pinion_in_ring", "module"],
     }
 }
 

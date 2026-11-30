@@ -186,9 +186,10 @@ pub fn herringbone() -> Result<Page, String> {
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "Two helical halves of opposite hand meet in the middle, so their pushes along the".into(),
-            "shaft cancel. The preview shows the two halves; the final build joins them into one".into(),
-            "body, which takes longer (about 20 s for the default gear).".into(),
+            "Two helical halves of opposite hand meet in the middle, so their pushes along the shaft".into(),
+            "cancel: the lower half has the chosen hand (right here), the upper the other. Choose it".into(),
+            "for heavy loads without end thrust. The preview shows the halves; the final build joins".into(),
+            "them, which takes longer: about 20 s for the dialog's herringbone, m2 z20 10 mm wide.".into(),
         ],
         see_also: vec!["double_helical"],
     })
@@ -254,20 +255,21 @@ pub fn ring_gear() -> Result<Page, String> {
     let rim = radial_dimension(ci, root * INSET, outside * INSET, 0.0, &format!("rim {} mm", num(spec.ring_rim)));
     picture.extend(relabelled(rim, [ci[0] + outside * INSET + 1.5, mark[1] + LABEL_HEIGHT / 2.0], Align::Left));
     picture.push(label(&format!("The ringed rim, {} times its size", num(INSET)), [x, inset.min[1] - CAPTION], Align::Centre));
-    // above it, from the side: the rim's outside, the teeth hidden inside it
-    let base = inset.max[1] + 3.0 * CAPTION + LABEL_HEIGHT;
-    let (x0, x1, top) = (x - outside, x + outside, base + spec.face_width);
+    // below it, from the side: the rim's outside, the teeth hidden inside it, its diameter below
+    let top = inset.min[1] - 3.0 * CAPTION - LABEL_HEIGHT;
+    let (x0, x1, base) = (x - outside, x + outside, top - spec.face_width);
     picture.push(line(vec![[x0, base], [x1, base], [x1, top], [x0, top], [x0, base]], false));
-    picture.extend(dimension([x0, top], [x1, top], 6.0, &format!("outside diameter {} mm", num(2.0 * outside))));
-    picture.push(label("Seen from the side; its teeth are inside", [x, base - CAPTION], Align::Centre));
+    let diameter = dimension([x0, base], [x1, base], -6.0, &format!("outside diameter {} mm", num(2.0 * outside)));
+    picture.extend(relabelled(diameter, [x, base - 6.0 - 3.5], Align::Centre));
+    picture.push(label("Seen from the side; its teeth are inside", [x, base - 6.0 - 3.5 - LABEL_HEIGHT - CAPTION], Align::Centre));
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "Teeth on the inside of a rim. A pinion inside turns the same way as the ring.".into(),
-            "Ring gears are used in planetary gear sets.".into(),
-            format!("A ring gear has {} to {} teeth, and no bore, hub or spokes.", RING_TEETH_MIN, TEETH_MAX),
+            "Teeth on the inside of a rim; a pinion inside turns the same way as the ring. Choose it".into(),
+            "for a compact reduction, or for a planetary set: planet gears that circle a central sun".into(),
+            format!("gear inside the ring. A ring gear has {} to {} teeth, and no bore, hub or spokes.", RING_TEETH_MIN, TEETH_MAX),
         ],
-        see_also: vec!["ring_rim"],
+        see_also: vec!["ring_rim", "pinion_in_ring"],
     })
 }
 
@@ -292,8 +294,10 @@ pub fn rack_gear() -> Result<Page, String> {
     let one = dimension(corner(0.0), corner(1.0), 6.0, &format!("pitch {} mm", num(rack_pitch(spec))));
     // the value above the extension lines' ends
     picture.extend(relabelled(one, [(corner(0.0)[0] + corner(1.0)[0]) / 2.0, tip_y + 10.0 + LABEL_HEIGHT], Align::Centre));
-    picture.push(label("Seen across its face width", [length / 2.0, back_y - CAPTION], Align::Centre));
-    picture.push(label(&format!("Rack m2 z{}, 1.5 times its size", spec.teeth), [length / 2.0, back_y - CAPTION - CAPTION_PITCH], Align::Centre));
+    // both views' captions in one row, below the end view's width
+    let captions = back_y - 6.0 - 3.5 - LABEL_HEIGHT - CAPTION;
+    picture.push(label("Seen across its face width", [length / 2.0, captions], Align::Centre));
+    picture.push(label(&format!("Rack m2 z{}, 1.5 times its size", spec.teeth), [length / 2.0, captions - CAPTION_PITCH], Align::Centre));
     // from its right end: the rack's end (its face at a space's middle, so up to the roots) and
     // the teeth behind it up to the tips; the pinion above the tips, the teeth facing the viewer
     let width = spec.face_width * RACK_SCALE;
@@ -303,20 +307,18 @@ pub fn rack_gear() -> Result<Page, String> {
     picture.push(line(vec![[x0, root_y], [x1, root_y]], false));
     let pinion_top = centre[1] + dp.tip_r * RACK_SCALE;
     picture.push(line(vec![[x0, tip_y], [x0, pinion_top], [x1, pinion_top], [x1, tip_y]], false));
-    for k in 0..pinion.teeth {
-        let a = pair.pinion_phase + k as f64 * TAU / pinion.teeth as f64;
-        let y = centre[1] + dp.pitch_r * RACK_SCALE * a.sin();
-        if a.cos() > 1e-9 && y > tip_y {
-            picture.push(line(vec![[x0, y], [x1, y]], false));
-        }
+    // what each band is, beside it
+    for (name, lo, hi) in [("pinion", tip_y, pinion_top), ("rack's teeth", root_y, tip_y), ("rack's back", back_y, root_y)] {
+        picture.push(label(name, [x1 + 3.0, (lo + hi) / 2.0 + LABEL_HEIGHT / 2.0], Align::Left));
     }
-    picture.push(label("Seen from its end,", [x, back_y - CAPTION], Align::Centre));
-    picture.push(label("the pinion above it", [x, back_y - CAPTION - CAPTION_PITCH], Align::Centre));
+    let width = dimension([x0, back_y], [x1, back_y], -6.0, &format!("face width {} mm", num(spec.face_width)));
+    picture.extend(relabelled(width, [x, back_y - 6.0 - 3.5], Align::Centre));
+    picture.push(label("Seen from its end", [x, captions], Align::Centre));
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
             "A gear of infinite size: a straight bar of teeth that turns rotation into straight motion.".into(),
-            "It rides on a slider joint. Its teeth are straight or helical.".into(),
+            "Choose it for straight travel. It rides on a slider joint; its teeth are straight or helical.".into(),
             format!(
                 "A rack has {} to {} teeth and is at most {} mm long.",
                 RACK_TEETH_MIN,
@@ -324,6 +326,6 @@ pub fn rack_gear() -> Result<Page, String> {
                 num(MAX_TIP_DIAMETER)
             ),
         ],
-        see_also: vec!["rack_size"],
+        see_also: vec!["rack_size", "pinion_on_rack"],
     })
 }

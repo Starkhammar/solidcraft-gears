@@ -120,7 +120,7 @@ pub fn helix() -> Page {
         }
     }
     picture.push(label(
-        "Helical m3 z20 seen from the side; each line is a tooth at the pitch circle",
+        "Helical m3 z20 seen from the side; each line is a tooth",
         [0.0, BASE - 18.0],
         Align::Centre,
     ));
@@ -136,7 +136,7 @@ pub fn helix() -> Page {
                 num(dialog(json!({"type": "helical"})).helix_angle_deg)
             ),
         ],
-        see_also: vec!["helical"],
+        see_also: vec!["helical", "crossed"],
     }
 }
 
@@ -331,7 +331,7 @@ pub fn position() -> Page {
             "A rebuild keeps where the gear stands and ignores these fields.".into(),
             "Mate places a partner by itself.".into(),
         ],
-        see_also: vec![],
+        see_also: vec!["meshing"],
     }
 }
 
