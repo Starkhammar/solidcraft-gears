@@ -6,34 +6,45 @@
 //! It never fails: SolidCraft fails a script's whole run when the hook errs, traps or runs out of
 //! fuel (commands.md, "The dialog hook"), so anything it cannot read gives an empty reply.
 
+use crate::entries::form_number;
+use crate::frame::{Axis, Frame};
 use crate::params::{read_target, Target};
 use crate::ratio::{join, pair_words, train_lines, Net, Wheel};
 use crate::store::{kinds, names_body};
 use gear_math::limits::{TEETH_MAX, TEETH_MIN};
 use gear_math::mesh::teeth_for_ratio;
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// The largest `storage.get` reply the hook reads, in bytes; above it the hook answers nothing
-/// (List still gives the trains). Reading costs about 50 fuel a byte and following the train
-/// about 14,000 a gear, so at this size the hook needs under half of its 10,000,000 fuel: a
-/// margin of 2, pinned by `just hook-check` (commands.md, "The dialog hook"). About 100 gears.
-pub const STORAGE_MAX: usize = 64_000;
+/// (List still gives the trains). Reading it and following the train costs up to about 75 fuel a
+/// byte (the smallest records, the most gears), so the hook stays under half of its 10,000,000
+/// fuel with Edit's placements read too: a margin of 2, pinned by `just hook-check` (commands.md,
+/// "The dialog hook"). About 65 to 75 gears.
+pub const STORAGE_MAX: usize = 40_000;
 
-/// The gears of the largest sample design ([`sample_store`]) whose gears data is under
-/// [`STORAGE_MAX`]: `just hook-check` runs it with half the hook's fuel.
-pub const HOOK_CHECK_GEARS: u32 = 106;
+/// The largest `component.list {compact: true}` reply the hook reads for Edit Gear's position, in
+/// bytes (about 290 a gear, about 100 fuel a byte with Edit's lines); above it the position is not
+/// given. About 55 gears.
+pub const COMPONENTS_MAX: usize = 16_000;
 
-/// What the hook reads of the gears data: only what a ratio needs, straight from the reply's
-/// text, its strings borrowed where they have no escapes (reading every record as `Store` does
-/// costs about 250,000 fuel a gear: a hook could read only 35 gears). Fields it does not name
-/// are skipped.
+/// At most this many pair lines in Edit Gear's hint (a gear meshing with many partners), then
+/// `and N more`, so the train lines after them always fit.
+pub const MAX_PAIR_LINES: usize = 3;
+
+/// What the hook reads of the gears data: only what a ratio and a position need, straight from
+/// the reply's text, its strings borrowed where they have no escapes (reading every record as
+/// `Store` does costs about 250,000 fuel a gear: a hook could read only 35 gears). Fields it does
+/// not name are skipped. Read in one pass first; when a record or link cannot be read, again
+/// one record at a time, as `Store::from_reply` does, leaving out what cannot be read (only for a
+/// reply of at most half [`STORAGE_MAX`]: that reads it twice).
 #[derive(Deserialize)]
-struct Reply<'a> {
+struct WholeReply<'a> {
     #[serde(default, borrow)]
-    document: Option<Document<'a>>,
+    document: Option<WholeDocument<'a>>,
     #[serde(default)]
     format: Option<u64>,
     #[serde(default)]
@@ -41,13 +52,33 @@ struct Reply<'a> {
 }
 
 #[derive(Deserialize)]
-struct Document<'a> {
+struct RawReply<'a> {
+    #[serde(default, borrow)]
+    document: Option<RawDocument<'a>>,
+    #[serde(default)]
+    format: Option<u64>,
+    #[serde(default)]
+    plugin_format: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct WholeDocument<'a> {
     #[serde(default = "first_id")]
     next_id: u32,
     #[serde(default, borrow)]
     gears: BTreeMap<Cow<'a, str>, Gear<'a>>,
     #[serde(default, borrow)]
     links: Vec<StoredLink<'a>>,
+}
+
+#[derive(Deserialize)]
+struct RawDocument<'a> {
+    #[serde(default = "first_id")]
+    next_id: u32,
+    #[serde(default, borrow)]
+    gears: BTreeMap<Cow<'a, str>, &'a RawValue>,
+    #[serde(default, borrow)]
+    links: Vec<&'a RawValue>,
 }
 
 fn first_id() -> u32 {
@@ -62,6 +93,10 @@ struct Gear<'a> {
     body: Cow<'a, str>,
     #[serde(default, borrow)]
     component: Cow<'a, str>,
+    #[serde(default, borrow)]
+    occurrence: Cow<'a, str>,
+    #[serde(default)]
+    occurrence_id: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -74,7 +109,7 @@ struct StoredLink<'a> {
     kind: Cow<'a, str>,
 }
 
-/// The keys of a stored spec (Create Gear's parameters) a ratio needs, with Create Gear's defaults.
+/// The keys of a stored spec (Create Gear's parameters) the hook needs, with Create Gear's defaults.
 #[derive(Deserialize)]
 struct Spec<'a> {
     #[serde(rename = "type", default = "spur", borrow)]
@@ -87,6 +122,14 @@ struct Spec<'a> {
     helix_angle: f64,
     #[serde(default = "straight", borrow)]
     form: Cow<'a, str>,
+    #[serde(default)]
+    pos_x: f64,
+    #[serde(default)]
+    pos_y: f64,
+    #[serde(default)]
+    pos_z: f64,
+    #[serde(default = "z_axis")]
+    axis: Axis,
 }
 
 fn spur() -> Cow<'static, str> {
@@ -104,6 +147,9 @@ fn twenty_f() -> f64 {
 fn two() -> f64 {
     2.0
 }
+fn z_axis() -> Axis {
+    Axis::Z
+}
 
 impl Spec<'_> {
     /// As `Wheel::of` gives it: the transverse module is the module over the cosine of the helix
@@ -119,19 +165,39 @@ impl Spec<'_> {
     }
 }
 
-impl<'a> Document<'a> {
+/// The design as the hook reads it.
+struct Design<'a> {
+    next_id: u32,
+    gears: BTreeMap<Cow<'a, str>, Gear<'a>>,
+    links: Vec<StoredLink<'a>>,
+}
+
+impl<'a> Design<'a> {
     /// None when the reply cannot be read, or holds data of a newer Gears.
-    fn read(storage: &'a str) -> Option<Document<'a>> {
-        let reply: Reply = serde_json::from_str(storage).ok()?;
-        if let (Some(data), Some(plugin)) = (reply.format, reply.plugin_format) {
-            if data > plugin {
+    fn read(storage: &'a str) -> Option<Design<'a>> {
+        let newer = |format: Option<u64>, plugin: Option<u64>| matches!((format, plugin), (Some(d), Some(p)) if d > p);
+        let empty = || Design { next_id: 1, gears: BTreeMap::new(), links: Vec::new() };
+        if let Ok(reply) = serde_json::from_str::<WholeReply>(storage) {
+            if newer(reply.format, reply.plugin_format) {
                 return None;
             }
+            return Some(reply.document.map_or_else(empty, |d| Design { next_id: d.next_id, gears: d.gears, links: d.links }));
         }
-        Some(reply.document.unwrap_or(Document { next_id: 1, gears: BTreeMap::new(), links: Vec::new() }))
+        if storage.len() > STORAGE_MAX / 2 {
+            return None;
+        }
+        let reply: RawReply = serde_json::from_str(storage).ok()?;
+        if newer(reply.format, reply.plugin_format) {
+            return None;
+        }
+        let Some(raw) = reply.document else { return Some(empty()) };
+        let gears = raw.gears.into_iter().filter_map(|(id, g)| Some((id, serde_json::from_str(g.get()).ok()?))).collect();
+        let links = raw.links.into_iter().filter_map(|l| serde_json::from_str(l.get()).ok()).collect();
+        Some(Design { next_id: raw.next_id, gears, links })
     }
 
-    /// The id the next gear gets ([`crate::store::Store::new_id`]).
+    /// The id the next gear gets ([`crate::store::Store::new_id`]; a record that cannot be read
+    /// here is skipped as if absent, so its id could come out: Mate's own run never reuses it).
     fn new_id(&self) -> String {
         (u64::from(self.next_id)..)
             .take(self.gears.len() + 1)
@@ -155,11 +221,61 @@ impl<'a> Document<'a> {
             .gears
             .iter()
             .map(|(id, g)| (&**id, g.spec.wheel()))
-            .filter(|(id, _)| changed.as_ref().map_or(true, |(c, _)| c != id))
+            .filter(|(id, _)| changed.as_ref().is_none_or(|(c, _)| c != id))
             .chain(changed.clone());
         let links = self.links.iter().map(|l| (&*l.a, &*l.b, &*l.kind)).chain(extra);
         Net::new(gears, links)
     }
+
+    /// Where gear `id` stands now, as Edit's form shows it ([`shown_placement`]): the centre of
+    /// its lower face moved by its placement's transform in `components` (a `component.list
+    /// {compact: true}` reply), rounded the same way, and its saved axis. None when its placement
+    /// cannot be found.
+    fn standing(&self, id: &str, components: &str) -> Option<([f64; 3], Axis)> {
+        let gear = self.gears.get(id)?;
+        let list: Components = serde_json::from_str(components).ok()?;
+        let mut found = list.components.iter().flat_map(|c| c.occurrences.iter().map(move |o| (c, o))).filter(|(c, o)| match gear.occurrence_id {
+            Some(oid) => o.id == Some(oid) && o.name == gear.occurrence,
+            None => c.name == gear.component && o.name == gear.occurrence,
+        });
+        let (_, occurrence) = found.next()?;
+        if found.next().is_some() {
+            return None;
+        }
+        let spec = &gear.spec;
+        let frame = Frame::new([spec.pos_x, spec.pos_y, spec.pos_z], spec.axis);
+        let frame = match &occurrence.transform {
+            Some(m) => frame.transformed(m),
+            None => frame,
+        };
+        Some((frame.origin.map(form_number), spec.axis))
+    }
+}
+
+/// What the hook reads of `component.list {compact: true}`: each placement's id, name and transform
+/// (left out when it is the identity).
+#[derive(Deserialize)]
+struct Components<'a> {
+    #[serde(default, borrow)]
+    components: Vec<Component<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Component<'a> {
+    #[serde(default, borrow)]
+    name: Cow<'a, str>,
+    #[serde(default, borrow)]
+    occurrences: Vec<Occurrence<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Occurrence<'a> {
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default, borrow)]
+    name: Cow<'a, str>,
+    #[serde(default)]
+    transform: Option<[[f64; 4]; 4]>,
 }
 
 /// Whether the hook has anything to say without reading the design: Mate Gear always, Create
@@ -168,40 +284,89 @@ impl<'a> Document<'a> {
 pub fn reads_design(entry: &str, values: &Value) -> bool {
     match entry {
         "mate" => values.is_object(),
-        "create" => values.get("gear_id").is_some_and(Value::is_string),
+        "create" => edit_id(values).is_some(),
         _ => false,
     }
 }
 
-/// The hook's reply for `entry` with the dialog's `values` and the text of the design's
-/// `storage.get` reply.
-pub fn update_fields(entry: &str, values: &Value, storage: &str) -> Value {
-    let Some(design) = Document::read(storage) else { return json!({}) };
-    let patch = match entry {
-        "mate" => mate_hint(&design, values),
-        "create" => edit_hint(&design, values),
-        _ => None,
-    };
-    match patch {
-        Some((field, lines)) => json!({ field: {"hint": join(&lines)} }),
-        None => json!({}),
+/// Whether the hook also reads where the gear stands (`component.list {compact: true}`): for
+/// Edit Gear, to give a script that leaves out the position the gear's own.
+pub fn reads_components(entry: &str, values: &Value) -> bool {
+    entry == "create" && edit_id(values).is_some()
+}
+
+fn edit_id(values: &Value) -> Option<&str> {
+    values.get("gear_id").and_then(Value::as_str)
+}
+
+/// The reply that says nothing: empty hints on the fields the hook writes, so a hint it gave
+/// before is cleared (Mate's Teeth and Ratio, Edit's Teeth), and nothing for any other entry.
+pub fn empty_reply(entry: &str, values: &Value) -> Value {
+    match entry {
+        "mate" => json!({"teeth": {"hint": ""}, "ratio": {"hint": ""}}),
+        "create" if edit_id(values).is_some() => json!({"teeth": {"hint": ""}}),
+        _ => json!({}),
     }
+}
+
+/// The hook's reply for `entry` with the dialog's `values`, the text of the design's
+/// `storage.get` reply and, for Edit Gear, of `component.list {compact: true}`.
+pub fn update_fields(entry: &str, values: &Value, storage: &str, components: Option<&str>) -> Value {
+    let mut reply = empty_reply(entry, values);
+    let Some(design) = Design::read(storage) else { return reply };
+    match entry {
+        "mate" => {
+            if let Some((field, lines)) = mate_hint(&design, values) {
+                reply[field]["hint"] = json!(join(&lines));
+            }
+        }
+        "create" => {
+            let Some(id) = edit_id(values) else { return reply };
+            if let Some(lines) = edit_hint(&design, id, values) {
+                reply["teeth"]["hint"] = json!(join(&lines));
+            }
+            // A script that leaves out the position gets where the gear stands, not the schema's
+            // 0 (SolidCraft applies a hook's default only to a key left out; commands.md, "The
+            // dialog hook"), so the rebuild's placement_ignored warns only on a position asked for.
+            if let Some((origin, axis)) = components.and_then(|c| design.standing(id, c)) {
+                for (key, v) in ["pos_x", "pos_y", "pos_z"].iter().zip(origin) {
+                    reply[*key] = json!({"default": v});
+                }
+                reply["axis"] = json!({"default": axis});
+            }
+        }
+        _ => {}
+    }
+    reply
 }
 
 fn text<'a>(values: &'a Value, key: &str, default: &'a str) -> &'a str {
     values.get(key).and_then(Value::as_str).unwrap_or(default)
 }
 
-/// A tooth count a field holds, when it is a whole number in range.
-fn teeth(values: &Value) -> Option<Option<u32>> {
-    match values.get("teeth") {
-        None | Some(Value::Null) => Some(None),
-        Some(v) => v.as_u64().filter(|z| (TEETH_MIN as u64..=TEETH_MAX as u64).contains(z)).map(|z| Some(z as u32)),
+/// What a Teeth field holds.
+enum Teeth {
+    /// Left out: the default.
+    Absent,
+    Valid(u32),
+    /// Cleared, not a whole number, or out of range: no hint.
+    Invalid,
+}
+
+/// The tooth count in `values`: a whole number in range, also as a number with no fraction (30.0).
+fn teeth(values: &Value) -> Teeth {
+    let Some(v) = values.get("teeth") else { return Teeth::Absent };
+    let whole = v.as_u64().or_else(|| v.as_f64().filter(|f| f.fract() == 0.0 && *f >= 0.0 && *f <= f64::from(u32::MAX)).map(|f| f as u64));
+    match whole.filter(|z| (u64::from(TEETH_MIN)..=u64::from(TEETH_MAX)).contains(z)) {
+        Some(z) => Teeth::Valid(z as u32),
+        None => Teeth::Invalid,
     }
 }
 
-/// Mate Gear: the pair of the picked gear and the partner being defined, and the train they make.
-fn mate_hint(design: &Document, values: &Value) -> Option<(&'static str, Vec<String>)> {
+/// Mate Gear: the pair of the picked gear and the partner being defined, and the train they make,
+/// for the field the partner is sized with; Mate's own refusal for a pair it would refuse, or no
+/// lines when it is refused another way.
+fn mate_hint(design: &Design, values: &Value) -> Option<(&'static str, Vec<String>)> {
     values.as_object()?;
     let picked_id: String = match read_target(values, "") {
         Ok(Target::Body(body)) => design.find_by_body(&body)?.to_string(),
@@ -211,15 +376,31 @@ fn mate_hint(design: &Document, values: &Value) -> Option<(&'static str, Vec<Str
     let picked_spec = &design.gears.get(picked_id.as_str())?.spec;
     let relation = text(values, "relation", "meshes");
     let same_shaft = relation == "same_shaft";
+    let crossed = relation == "crossed";
     let by_ratio = !same_shaft && text(values, "size_by", "teeth") == "ratio";
     let field = if by_ratio { "ratio" } else { "teeth" };
+    let refused = |reason: &str| Some((field, vec![capitalised(reason)]));
     let gear_type = text(values, "type", "same");
     let picked_ring = picked_spec.gear_type == "ring";
     let picked_rack = picked_spec.gear_type == "rack";
+    // the pairs Mate refuses before it sizes the partner, in Mate's words (mate.rs)
+    if crossed && (picked_ring || picked_rack) {
+        return refused("a ring gear or a rack meshes only on a parallel axis");
+    }
+    if crossed && !matches!(gear_type, "same" | "helical") {
+        return refused("crossed axes need two helical gears");
+    }
+    if !same_shaft && !crossed && picked_ring && gear_type == "ring" {
+        return refused("a ring gear meshes with a pinion inside it: choose its type or same");
+    }
+    // a ring for a picked rack, a rack for a picked ring or rack: Mate refuses it in its own words
+    if !same_shaft && ((picked_rack && matches!(gear_type, "ring" | "rack")) || (picked_ring && gear_type == "rack")) {
+        return Some((field, Vec::new()));
+    }
     let partner_rack = gear_type == "rack" && !picked_ring && !picked_rack;
     let kind = match () {
         _ if same_shaft => kinds::SHAFT,
-        _ if relation == "crossed" => kinds::CROSSED,
+        _ if crossed => kinds::CROSSED,
         _ if picked_ring || gear_type == "ring" => kinds::INTERNAL,
         _ if picked_rack || partner_rack => kinds::RACK,
         _ => kinds::GEAR,
@@ -228,7 +409,7 @@ fn mate_hint(design: &Document, values: &Value) -> Option<(&'static str, Vec<Str
     let mut lines = Vec::new();
     let partner_teeth = if by_ratio {
         if picked_rack || partner_rack {
-            return Some((field, vec!["A rack has no turning ratio: give its tooth count".into()]));
+            return refused("a rack has no turning ratio: give its tooth count");
         }
         let Some(r) = values.get("ratio").map_or(Some(1.0), Value::as_f64) else { return Some((field, Vec::new())) };
         match teeth_for_ratio(picked.teeth, r) {
@@ -236,12 +417,13 @@ fn mate_hint(design: &Document, values: &Value) -> Option<(&'static str, Vec<Str
                 lines.push(format!("Partner: {z} teeth"));
                 z
             }
-            Err(e) => return Some((field, vec![capitalised(&e.reason)])),
+            Err(e) => return refused(&e.reason),
         }
     } else {
         match teeth(values) {
-            Some(z) => z.unwrap_or(20),
-            None => return Some((field, Vec::new())),
+            Teeth::Absent => 20,
+            Teeth::Valid(z) => z,
+            Teeth::Invalid => return Some((field, Vec::new())),
         }
     };
     let partner = Wheel { teeth: partner_teeth, rack: partner_rack, m_t: picked.m_t };
@@ -254,25 +436,29 @@ fn mate_hint(design: &Document, values: &Value) -> Option<(&'static str, Vec<Str
     Some((field, lines))
 }
 
-/// Edit Gear (the Create Gear form with the gear's id): with the new teeth, each pair the gear
-/// meshes in and the train it is in; nothing for a new gear or one without a mesh.
-fn edit_hint(design: &Document, values: &Value) -> Option<(&'static str, Vec<String>)> {
-    let id = values.get("gear_id")?.as_str()?;
+/// Edit Gear (the Create Gear form with the gear's id): with the teeth in the dialog, each pair the
+/// gear meshes in (at most [`MAX_PAIR_LINES`]) and the train it is in; none for a gear without a
+/// mesh, an empty list for a tooth count that cannot be read.
+fn edit_hint(design: &Design, id: &str, values: &Value) -> Option<Vec<String>> {
     let mut edited = design.wheel(id)?;
-    let Some(z) = teeth(values) else { return Some(("teeth", Vec::new())) };
-    if let Some(z) = z {
-        edited.teeth = z;
+    match teeth(values) {
+        Teeth::Absent => {}
+        Teeth::Valid(z) => edited.teeth = z,
+        Teeth::Invalid => return Some(Vec::new()),
     }
     let wheel = |g: &str| if g == id { Some(edited.clone()) } else { design.wheel(g) };
     let train = design.net(Some((id, edited.clone())), None).train_of(id)?;
-    let mut lines: Vec<String> = design
-        .links
-        .iter()
-        .filter(|l| (l.a == id || l.b == id) && l.kind != kinds::SHAFT)
+    let pairs = || design.links.iter().filter(|l| (l.a == id || l.b == id) && l.kind != kinds::SHAFT && wheel(&l.a).is_some() && wheel(&l.b).is_some());
+    let mut lines: Vec<String> = pairs()
+        .take(MAX_PAIR_LINES)
         .filter_map(|l| Some(format!("Pair {} → {}: {}", l.a, l.b, pair_words(&l.a, &wheel(&l.a)?, &l.b, &wheel(&l.b)?, &l.kind))))
         .collect();
+    let more = pairs().count().saturating_sub(MAX_PAIR_LINES);
+    if more > 0 {
+        lines.push(format!("and {more} more"));
+    }
     lines.extend(train_lines(&train));
-    Some(("teeth", lines))
+    Some(lines)
 }
 
 fn capitalised(s: &str) -> String {
@@ -280,19 +466,36 @@ fn capitalised(s: &str) -> String {
     chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
 }
 
-/// A design's gears data of `n` gears in one train (z20 and z38 in turn, each meshing with the one
-/// before, every record as Create Gear saves it): the hook's worst case at a size, for
-/// `just hook-check` and the tests.
+/// The shapes of [`sample_store`]: a chain (each gear meshing with the one before) or a star (every
+/// gear meshing with g1).
 #[cfg(any(test, feature = "hook-echo"))]
-pub fn sample_store(n: u32) -> crate::store::Store {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Chain,
+    Star,
+}
+
+/// A design's gears data of `n` gears in one train (g1 z20, the others z20 and z38 in turn), every
+/// record as Create Gear saves it: the hook's worst cases at a size, for `just hook-check` and the
+/// tests. `small`: the smallest records (a spur without a bore), the most gears in a given number
+/// of bytes; else a round bore.
+#[cfg(any(test, feature = "hook-echo"))]
+pub fn sample_store(n: u32, shape: Shape, small: bool) -> crate::store::Store {
     use crate::store::{GearRecord, Link, Store};
     let mut store = Store::default();
     for i in 1..=n {
         let id = format!("g{i}");
         let teeth = if i % 2 == 1 { 20 } else { 38 };
-        let p = crate::params::read_create(&json!({"teeth": teeth, "pos_x": 60.0 * f64::from(i), "bore_type": "round", "bore_diameter": 5}))
-            .expect("a valid sample gear");
+        let bore = if small { json!({"bore_type": "none"}) } else { json!({"bore_type": "round", "bore_diameter": 5}) };
+        let mut params = json!({"teeth": teeth, "pos_x": 60.0 * f64::from(i)});
+        params.as_object_mut().into_iter().for_each(|m| m.extend(bore.as_object().cloned().unwrap_or_default()));
+        let p = crate::params::read_create(&params).expect("a valid sample gear");
         let name = format!("Spur m2 z{teeth} ({id})");
+        let (features, sketches) = if small {
+            (vec![format!("{id} Teeth")], vec![format!("{id} Profile")])
+        } else {
+            (vec![format!("{id} Teeth"), format!("{id} Bore")], vec![format!("{id} Profile"), format!("{id} Bore")])
+        };
         store.gears.insert(
             id.clone(),
             GearRecord {
@@ -302,50 +505,136 @@ pub fn sample_store(n: u32) -> crate::store::Store {
                 occurrence: format!("{name}:1"),
                 body: format!("{id} Gear"),
                 joint: format!("{id} Axis"),
-                features: vec![format!("{id} Teeth"), format!("{id} Bore")],
-                sketches: vec![format!("{id} Profile"), format!("{id} Bore")],
-                occurrence_id: Some(u64::from(i) * 7),
+                features,
+                sketches,
+                // found by its name, as the check places a copy of each
+                occurrence_id: None,
                 lock: None,
             },
         );
         if i > 1 {
-            store.links.push(Link { a: format!("g{}", i - 1), b: id, kind: kinds::GEAR.into() });
+            let a = match shape {
+                Shape::Chain => format!("g{}", i - 1),
+                Shape::Star => "g1".to_string(),
+            };
+            store.links.push(Link { a, b: id, kind: kinds::GEAR.into() });
         }
     }
     store.next_id = n + 1;
     store
 }
 
-/// `just hook-check`: `probe_seed: n` saves [`sample_store`]`(n)` as the design's gears data, and
-/// any other run with a `probe` key replies with it (what the hook put there) instead of building.
+/// The bytes of a `storage.get` reply holding `store`, as SolidCraft words it (the keys around the
+/// document included).
+#[cfg(any(test, feature = "hook-echo"))]
+pub fn reply_bytes(store: &crate::store::Store) -> usize {
+    use crate::host::{Host, HostError};
+    /// Keeps what `storage.set` is given.
+    struct Keep(Value);
+    impl Host for Keep {
+        fn run(&mut self, _: &str, params: Value) -> Result<Value, HostError> {
+            self.0 = params["document"].clone();
+            Ok(json!({}))
+        }
+        fn open_form(&mut self, _: &str, _: Value) -> Result<(), HostError> {
+            Ok(())
+        }
+    }
+    let mut keep = Keep(Value::Null);
+    if store.save(&mut keep).is_err() {
+        return usize::MAX;
+    }
+    json!({"blobs": [], "document": keep.0, "format": 1, "name": "Gears", "plugin": "gears", "plugin_format": 1,
+           "plugin_version": "0.3.0", "read_only": false})
+    .to_string()
+    .len()
+}
+
+/// About the bytes of a `component.list {compact: true}` reply for a design of `store`'s gears,
+/// each in its own placed component (as `just hook-check` places them), the root listing them.
+#[cfg(any(test, feature = "hook-echo"))]
+pub fn components_bytes(store: &crate::store::Store) -> usize {
+    let ids: Vec<u64> = (1..=store.gears.len() as u64).map(|i| 2 * i).collect();
+    let mut components = vec![json!({"bodies": 0, "children": ids, "construction": 0, "features": 0, "id": 0, "name": "design",
+                                     "occurrences": [], "parent": null, "sketches": 0})];
+    for (i, r) in store.gears.values().enumerate() {
+        let x = r.placement.origin[0];
+        let transform = json!([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, 0.0, 0.0, 1.0]]);
+        components.push(json!({"bodies": 1, "children": [], "construction": 0, "features": 2, "id": 2 * i + 1, "name": r.component,
+            "occurrences": [{"grounded": false, "id": 2 * i + 2, "name": r.occurrence, "parent": 0, "transform": transform}],
+            "parent": 0, "sketches": 2}));
+    }
+    json!({"active": 0, "active_path": [], "components": components}).to_string().len()
+}
+
+/// The most gears of a sample whose `storage.get` reply the hook reads (at most [`STORAGE_MAX`]),
+/// and with `edit`, whose placements it reads too (at most [`COMPONENTS_MAX`]).
+#[cfg(any(test, feature = "hook-echo"))]
+pub fn largest_sample(shape: Shape, small: bool, edit: bool) -> u32 {
+    let fits = |n: u32| {
+        let store = sample_store(n, shape, small);
+        reply_bytes(&store) <= STORAGE_MAX && (!edit || components_bytes(&store) <= COMPONENTS_MAX)
+    };
+    (1..1000).take_while(|&n| fits(n)).last().unwrap_or(0)
+}
+
+/// `just hook-check`: `probe_seed: "chain"` or `"star"` (with `probe_small`) saves the largest
+/// such sample the hook reads (with `probe_edit`, also its placements), plus `probe_extra` gears
+/// (default 0), or `probe_n` gears, as the design's gears data
+/// and replies with its gears' components and placements; any other run with a `probe` key
+/// replies with it (what the hook put there) instead of building.
 #[cfg(feature = "hook-echo")]
 pub fn echo(host: &mut dyn crate::host::Host, params: &Value) -> Option<Value> {
-    if let Some(n) = params.get("probe_seed").and_then(Value::as_u64) {
-        let result = sample_store(n as u32).save(host).map_err(|e| e.message);
-        return Some(json!({"seeded": n, "error": result.err()}));
+    if let Some(shape) = params.get("probe_seed").and_then(Value::as_str) {
+        let shape = if shape == "star" { Shape::Star } else { Shape::Chain };
+        let small = params.get("probe_small").and_then(Value::as_bool).unwrap_or(false);
+        let n = match params.get("probe_n").and_then(Value::as_u64) {
+            Some(n) => n as u32,
+            None => largest_sample(shape, small, params.get("probe_edit").and_then(Value::as_bool).unwrap_or(false)) + params.get("probe_extra").and_then(Value::as_u64).unwrap_or(0) as u32,
+        };
+        let store = sample_store(n, shape, small);
+        let result = store.save(host).map_err(|e| e.message);
+        let components: Vec<Value> = store.gears.values().map(|r| json!({"name": r.component, "x": r.placement.origin[0]})).collect();
+        return Some(json!({"seeded": n, "bytes": reply_bytes(&store), "components_bytes": components_bytes(&store), "error": result.err(),
+                           "components": components}));
     }
     params.get("probe").map(|p| json!({"probe": p}))
 }
 
 /// `just hook-check`: the hook's hint also as the default of the field `probe` (declared only in
-/// the check's copy of the manifest), so a script's run of the entry receives it.
+/// the check's copy of the manifest), so a script's run of the entry receives it: `<field>:
+/// <hint>`, `none` with no hint, and ` | at x, y, z, axis` when it gives Edit's position.
 #[cfg(feature = "hook-echo")]
 pub fn with_probe(mut reply: Value) -> Value {
-    let said = ["teeth", "ratio"].iter().find_map(|f| reply[*f]["hint"].as_str().map(|h| format!("{f}: {h}")));
-    reply["probe"] = json!({"default": said.unwrap_or_else(|| "none".into())});
+    let said = ["teeth", "ratio"].iter().find_map(|f| reply[*f]["hint"].as_str().filter(|h| !h.is_empty()).map(|h| format!("{f}: {h}")));
+    let mut probe = said.unwrap_or_else(|| "none".into());
+    if let Some(axis) = reply["axis"]["default"].as_str() {
+        let at: Vec<String> = ["pos_x", "pos_y", "pos_z"].iter().map(|k| reply[*k]["default"].to_string()).collect();
+        probe += &format!(" | at {}, {axis}", at.join(", "));
+    }
+    reply["probe"] = json!({"default": probe});
     reply
 }
 
 /// The values a hook reply may name: used by the tests to hold every reply to SolidCraft's rules.
+/// Holds a hook reply to SolidCraft's rules and to what the hook may say: hints on Teeth and
+/// Ratio (one printable line within the limit), position defaults for Edit.
 #[cfg(test)]
 fn check_reply(reply: &Value) {
     let map: &serde_json::Map<String, Value> = reply.as_object().unwrap();
     for (field, patch) in map {
-        assert!(["teeth", "ratio"].contains(&field.as_str()), "{field}");
-        let hint = patch["hint"].as_str().unwrap();
-        assert!(hint.len() <= crate::ratio::HINT_MAX);
-        assert!(!hint.chars().any(char::is_control), "{hint}");
-        assert_eq!(patch.as_object().unwrap().len(), 1);
+        let patch = patch.as_object().unwrap();
+        assert_eq!(patch.len(), 1, "{field}: {patch:?}");
+        match field.as_str() {
+            "teeth" | "ratio" => {
+                let hint = patch["hint"].as_str().unwrap();
+                assert!(hint.len() <= crate::ratio::HINT_MAX);
+                assert!(!hint.chars().any(char::is_control), "{hint}");
+            }
+            "pos_x" | "pos_y" | "pos_z" => assert!(patch["default"].is_f64(), "{field}: {patch:?}"),
+            "axis" => assert!(["X", "Y", "Z"].contains(&patch["default"].as_str().unwrap())),
+            _ => panic!("{field}"),
+        }
     }
 }
 
@@ -391,28 +680,72 @@ mod tests {
         )
     }
 
+    fn mate(values: Value, s: &str) -> Value {
+        let reply = update_fields("mate", &values, s, None);
+        check_reply(&reply);
+        reply
+    }
+
+    fn edit(values: Value, s: &str) -> Value {
+        let reply = update_fields("create", &values, s, None);
+        check_reply(&reply);
+        reply
+    }
+
     fn hint(reply: &Value, field: &str) -> String {
         check_reply(reply);
         reply[field]["hint"].as_str().unwrap_or_else(|| panic!("no hint on {field}: {reply}")).to_string()
     }
 
+    /// Mate's reply with `hint` on `field` and the other field's cleared.
+    fn mate_says(field: &str, hint: &str) -> Value {
+        let mut reply = json!({"teeth": {"hint": ""}, "ratio": {"hint": ""}});
+        reply[field]["hint"] = json!(hint);
+        reply
+    }
+
     #[test]
     fn edit_of_the_owners_train() {
         let s = owner();
-        let reply = update_fields("create", &json!({"gear_id": "g3", "teeth": 38}), &s);
         assert_eq!(
-            hint(&reply, "teeth"),
+            hint(&edit(json!({"gear_id": "g3", "teeth": 38}), &s), "teeth"),
             "Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3"
         );
-        // the new teeth in the dialog
-        let reply = update_fields("create", &json!({"gear_id": "g3", "teeth": 30}), &s);
-        assert!(hint(&reply, "teeth").starts_with("Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1"), "{reply}");
+        // the new teeth in the dialog, also as a number with no fraction
+        for teeth in [json!(30), json!(30.0)] {
+            let h = hint(&edit(json!({"gear_id": "g3", "teeth": teeth}), &s), "teeth");
+            assert!(h.starts_with("Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1"), "{h}");
+        }
         // the middle gear is an idler: both its pairs, the train unchanged
-        let reply = update_fields("create", &json!({"gear_id": "g2", "teeth": 40}), &s);
         assert_eq!(
-            hint(&reply, "teeth"),
+            hint(&edit(json!({"gear_id": "g2", "teeth": 40}), &s), "teeth"),
             "Pair g1 → g2: 40 : 20 = 2 : 1 · Pair g2 → g3: 38 : 40 = 1 : 1.053 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3"
         );
+        // a cleared field, or one that is not a whole tooth count: the hint cleared
+        for teeth in [Value::Null, json!(30.5), json!(2), json!("30")] {
+            assert_eq!(edit(json!({"gear_id": "g3", "teeth": teeth}), &s), json!({"teeth": {"hint": ""}}), "{teeth}");
+        }
+    }
+
+    #[test]
+    fn a_hub_with_many_partners_keeps_its_train_lines() {
+        // g1 z20 meshing with 9 partners of 38 teeth
+        let mut gears = vec![("g1".to_string(), json!({"teeth": 20}))];
+        let mut links = Vec::new();
+        for i in 2..=10 {
+            gears.push((format!("g{i}"), json!({"teeth": 38, "pos_x": 60 * i})));
+        }
+        for i in 2..=10 {
+            links.push(("g1".to_string(), format!("g{i}")));
+        }
+        let gears: Vec<(&str, Value)> = gears.iter().map(|(id, v)| (id.as_str(), v.clone())).collect();
+        let links: Vec<(&str, &str, &str)> = links.iter().map(|(a, b)| (a.as_str(), b.as_str(), "gear")).collect();
+        let h = hint(&edit(json!({"gear_id": "g1", "teeth": 20}), &storage(&gears, &links)), "teeth");
+        assert!(
+            h.starts_with("Pair g1 → g2: 38 : 20 = 1.9 : 1 · Pair g1 → g3: 38 : 20 = 1.9 : 1 · Pair g1 → g4: 38 : 20 = 1.9 : 1 · and 6 more · Whole train g1 → g2: 1.9 : 1"),
+            "{h}"
+        );
+        assert!(h.ends_with("Whole train g1 → g7: 1.9 : 1, g7 turns the opposite way to g1 · and 3 more"), "{h}");
     }
 
     #[test]
@@ -422,31 +755,75 @@ mod tests {
         assert!(!reads_design("create", &json!({"teeth": 30})));
         assert!(!reads_design("list", &json!({})));
         assert!(!reads_design("mate", &Value::Null));
+        assert!(reads_components("create", &json!({"gear_id": "g1"})));
+        assert!(!reads_components("mate", &json!({"gear_id": "g1"})));
+        assert_eq!(empty_reply("mate", &json!({})), mate_says("teeth", ""));
+        assert_eq!(empty_reply("create", &json!({"gear_id": "g1"})), json!({"teeth": {"hint": ""}}));
+        assert_eq!(empty_reply("create", &json!({})), json!({}));
+        assert_eq!(empty_reply("list", &json!({})), json!({}));
     }
 
     #[test]
     fn create_without_links_says_nothing() {
         let s = storage(&[("g1", json!({"teeth": 20}))], &[]);
-        assert_eq!(update_fields("create", &json!({"teeth": 30}), &s), json!({}));
-        assert_eq!(update_fields("create", &json!({"gear_id": "g1", "teeth": 30}), &s), json!({}));
-        assert_eq!(update_fields("create", &json!({"teeth": 30}), r#"{"document": null}"#), json!({}));
-        assert_eq!(update_fields("list", &json!({}), &owner()), json!({}));
+        assert_eq!(update_fields("create", &json!({"teeth": 30}), &s, None), json!({}));
+        assert_eq!(edit(json!({"gear_id": "g1", "teeth": 30}), &s), json!({"teeth": {"hint": ""}}));
+        assert_eq!(update_fields("create", &json!({"teeth": 30}), r#"{"document": null}"#, None), json!({}));
+        assert_eq!(update_fields("list", &json!({}), &owner(), None), json!({}));
+    }
+
+    #[test]
+    fn edit_gives_where_the_gear_stands_as_the_position_default() {
+        // g3 saved at x 98 on axis Y, its placement turned 90 deg about z and moved 5 along x
+        let s = storage(&[("g1", json!({"teeth": 20})), ("g3", json!({"teeth": 38, "pos_x": 98, "axis": "Y"}))], &[("g1", "g3", "gear")]);
+        let turned = json!([[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [5.0, 0.0, 0.0, 1.0]]);
+        let list = json!({"components": [
+            {"name": "C g1", "occurrences": [{"id": 2, "name": "C g1:1"}]},
+            {"name": "C g3", "occurrences": [{"id": 9, "name": "C g3:1", "transform": turned}]}
+        ]})
+        .to_string();
+        let reply = update_fields("create", &json!({"gear_id": "g3", "teeth": 38}), &s, Some(&list));
+        check_reply(&reply);
+        // (98, 0, 0) turned to (0, 98, 0), then moved to (5, 98, 0): as Edit's form shows it
+        assert_eq!((&reply["pos_x"], &reply["pos_y"], &reply["pos_z"], &reply["axis"]),
+                   (&json!({"default": 5.0}), &json!({"default": 98.0}), &json!({"default": 0.0}), &json!({"default": "Y"})));
+        let record = record("g3", json!({"teeth": 38, "pos_x": 98, "axis": "Y"}));
+        let frame = crate::frame::Frame::new([98.0, 0.0, 0.0], Axis::Y).transformed(&serde_json::from_value(turned).unwrap());
+        let shown = crate::entries::shown_placement(&record, Some(&frame));
+        assert_eq!(shown.origin, [5.0, 98.0, 0.0]);
+        // an identity placement leaves out its transform: the saved position
+        let list = json!({"components": [{"name": "C g3", "occurrences": [{"id": 9, "name": "C g3:1"}]}]}).to_string();
+        let reply = update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&list));
+        assert_eq!(reply["pos_x"], json!({"default": 98.0}));
+        // its placement not found, or found twice: no position default
+        for list in [json!({"components": []}), json!({"components": [
+            {"name": "C g3", "occurrences": [{"name": "C g3:1"}]}, {"name": "C g3", "occurrences": [{"name": "C g3:1"}]}]})]
+        {
+            let reply = update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&list.to_string()));
+            assert!(reply.get("pos_x").is_none(), "{reply}");
+        }
+        // a gear with no mesh still gets its position
+        let s = storage(&[("g1", json!({"teeth": 20, "pos_z": -4}))], &[]);
+        let list = json!({"components": [{"name": "C g1", "occurrences": [{"name": "C g1:1"}]}]}).to_string();
+        let reply = update_fields("create", &json!({"gear_id": "g1"}), &s, Some(&list));
+        assert_eq!((&reply["teeth"], &reply["pos_z"]), (&json!({"hint": ""}), &json!({"default": -4.0})));
     }
 
     #[test]
     fn mate_on_the_owners_train() {
         let s = owner();
         let pick = json!([{"type": "body", "name": "g3 Gear"}]);
-        let reply = update_fields("mate", &json!({"gear": pick, "teeth": 19}), &s);
         assert_eq!(
-            hint(&reply, "teeth"),
-            "This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1"
+            mate(json!({"gear": pick, "teeth": 19}), &s),
+            mate_says(
+                "teeth",
+                "This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1"
+            )
         );
         // the owner's own pair, as mate made it
         let s2 = storage(&[("g1", json!({"teeth": 20})), ("g2", json!({"teeth": 20, "pos_x": 40}))], &[("g1", "g2", "gear")]);
-        let reply = update_fields("mate", &json!({"gear_id": "g2", "teeth": 38}), &s2);
         assert_eq!(
-            hint(&reply, "teeth"),
+            hint(&mate(json!({"gear_id": "g2", "teeth": 38}), &s2), "teeth"),
             "This pair: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3"
         );
     }
@@ -454,17 +831,19 @@ mod tests {
     #[test]
     fn mate_by_ratio_rounds_to_whole_teeth() {
         let s = storage(&[("g1", json!({"teeth": 20}))], &[]);
-        let reply = update_fields("mate", &json!({"gear_id": "g1", "size_by": "ratio", "ratio": 1.9}), &s);
+        let reply = mate(json!({"gear_id": "g1", "size_by": "ratio", "ratio": 1.9}), &s);
         assert_eq!(
-            hint(&reply, "ratio"),
-            "Partner: 38 teeth · This pair: 38 : 20 = 1.9 : 1 · Whole train g1 → g2: 1.9 : 1, g2 turns the opposite way to g1 · g1 turns 1.9 times for each turn of g2"
+            reply,
+            mate_says(
+                "ratio",
+                "Partner: 38 teeth · This pair: 38 : 20 = 1.9 : 1 · Whole train g1 → g2: 1.9 : 1, g2 turns the opposite way to g1 · g1 turns 1.9 times for each turn of g2"
+            )
         );
         // near a whole number: rounded, the real ratio shown
-        let reply = update_fields("mate", &json!({"gear_id": "g1", "size_by": "ratio", "ratio": 1.9004}), &s);
+        let reply = mate(json!({"gear_id": "g1", "size_by": "ratio", "ratio": 1.9004}), &s);
         assert!(hint(&reply, "ratio").starts_with("Partner: 38 teeth · This pair: 38 : 20 = 1.9 : 1"), "{reply}");
         // not whole: Mate's refusal, with the nearest ratios
-        let reply = update_fields("mate", &json!({"gear_id": "g1", "size_by": "ratio", "ratio": 1.93}), &s);
-        let h = hint(&reply, "ratio");
+        let h = hint(&mate(json!({"gear_id": "g1", "size_by": "ratio", "ratio": 1.93}), &s), "ratio");
         assert!(h.starts_with("A ratio of 1.93 gives 38.6 teeth"), "{h}");
         assert!(h.contains("1.9 (38 teeth)") && h.contains("1.95 (39 teeth)"), "{h}");
     }
@@ -475,7 +854,7 @@ mod tests {
         let one = |extra: Value| {
             let mut v = json!({"gear_id": "g1"});
             v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            hint(&update_fields("mate", &v, &s), if v["size_by"] == "ratio" && v["relation"] != "same_shaft" { "ratio" } else { "teeth" })
+            hint(&mate(v.clone(), &s), if v["size_by"] == "ratio" && v["relation"] != "same_shaft" { "ratio" } else { "teeth" })
         };
         assert!(one(json!({"type": "ring", "teeth": 60})).contains("Whole train g1 → g2: 3 : 1, g2 turns the same way as g1"));
         assert_eq!(
@@ -485,8 +864,31 @@ mod tests {
         assert_eq!(one(json!({"type": "rack", "size_by": "ratio", "ratio": 2})), "A rack has no turning ratio: give its tooth count");
         assert_eq!(one(json!({"relation": "same_shaft", "teeth": 30})), "This pair: g2 turns with g1 on one shaft");
         assert_eq!(one(json!({"relation": "crossed", "teeth": 30})), "This pair: 30 : 20 = 1.5 : 1 · Whole train g1 → g2: 1.5 : 1 · g1 turns 1.5 times for each turn of g2");
-        // a tooth count out of range clears the hint
-        assert_eq!(one(json!({"teeth": 2})), "");
+        // a tooth count out of range, cleared, or with a fraction clears the hint
+        for teeth in [json!(2), Value::Null, json!(30.5)] {
+            assert_eq!(one(json!({"teeth": teeth})), "");
+        }
+        assert!(one(json!({"teeth": 30.0})).starts_with("This pair: 30 : 20"));
+    }
+
+    #[test]
+    fn mate_says_what_it_refuses() {
+        let s = storage(
+            &[("g1", json!({"teeth": 20})), ("g2", json!({"type": "ring", "teeth": 60})), ("g3", json!({"type": "rack", "teeth": 20}))],
+            &[],
+        );
+        let say = |values: Value| hint(&mate(values, &s), "teeth");
+        assert_eq!(say(json!({"gear_id": "g2", "relation": "crossed"})), "A ring gear or a rack meshes only on a parallel axis");
+        assert_eq!(say(json!({"gear_id": "g3", "relation": "crossed"})), "A ring gear or a rack meshes only on a parallel axis");
+        assert_eq!(say(json!({"gear_id": "g1", "relation": "crossed", "type": "spur"})), "Crossed axes need two helical gears");
+        assert_eq!(say(json!({"gear_id": "g2", "type": "ring"})), "A ring gear meshes with a pinion inside it: choose its type or same");
+        // refused by Mate in gear-math's words: nothing said here
+        for (gear, kind) in [("g3", "ring"), ("g3", "rack"), ("g2", "rack")] {
+            assert_eq!(say(json!({"gear_id": gear, "type": kind})), "", "{gear} {kind}");
+        }
+        // a pinion in the picked ring, on the picked rack
+        assert!(say(json!({"gear_id": "g2", "teeth": 20})).contains("Whole train g2 → g4: 1 : 3, g4 turns the same way as g2"));
+        assert!(say(json!({"gear_id": "g3", "teeth": 20})).starts_with("This pair: g3 moves 125.66 mm for each turn of g4"));
     }
 
     #[test]
@@ -496,36 +898,103 @@ mod tests {
             &[("g1", json!({"teeth": 20})), ("g2", json!({"teeth": 40, "pos_x": 60})), ("g3", json!({"teeth": 15, "pos_x": 60}))],
             &[("g1", "g2", "gear"), ("g2", "g3", "shaft")],
         );
-        let reply = update_fields("mate", &json!({"gear_id": "g3", "teeth": 45}), &s);
-        assert!(hint(&reply, "teeth").contains("Whole train g1 → g4: 6 : 1, g4 turns the same way as g1"), "{reply}");
+        assert!(hint(&mate(json!({"gear_id": "g3", "teeth": 45}), &s), "teeth").contains("Whole train g1 → g4: 6 : 1, g4 turns the same way as g1"));
     }
 
     #[test]
-    fn the_largest_design_read_is_within_the_cap() {
-        // the hook reads a design up to STORAGE_MAX bytes: just hook-check runs this many gears
-        // under the hook's fuel with a margin
-        let bytes = |n: u32| {
+    fn an_unreadable_record_leaves_the_others() {
+        let mut doc: Value = serde_json::from_str(&owner()).unwrap();
+        // g1's teeth as text, and a link without a kind
+        doc["document"]["gears"]["g1"]["spec"]["teeth"] = json!("twenty");
+        doc["document"]["links"].as_array_mut().unwrap().push(json!({"a": "g2"}));
+        let s = doc.to_string();
+        // g1 is left out: g2 is the train's root
+        assert_eq!(
+            hint(&edit(json!({"gear_id": "g3", "teeth": 38}), &s), "teeth"),
+            "Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g2 → g3: 1.9 : 1, g3 turns the opposite way to g2 · g2 turns 1.9 times for each turn of g3"
+        );
+        // and Store reads it the same way: one unreadable record, the others kept
+        let store = crate::store::Store::from_reply(&doc).unwrap();
+        assert_eq!((store.gears.len(), store.unreadable.len()), (2, 1));
+    }
+
+    #[test]
+    fn the_largest_designs_read_are_within_the_cap() {
+        for (shape, small) in [(Shape::Chain, false), (Shape::Chain, true), (Shape::Star, true)] {
+            let n = largest_sample(shape, small, false);
+            let (at, above) = (reply_bytes(&sample_store(n, shape, small)), reply_bytes(&sample_store(n + 1, shape, small)));
+            assert!(at <= STORAGE_MAX && above > STORAGE_MAX, "{shape:?} {small}: {n} gears, {at} {above}");
             let mut host = crate::host::FakeHost::default();
-            sample_store(n).save(&mut host).unwrap();
-            json!({"document": host.document}).to_string().len()
-        };
-        let (at, above) = (bytes(HOOK_CHECK_GEARS), bytes(HOOK_CHECK_GEARS + 1));
-        assert!(at <= STORAGE_MAX && above > STORAGE_MAX, "{at} {above}");
-        let mut host = crate::host::FakeHost::default();
-        sample_store(HOOK_CHECK_GEARS).save(&mut host).unwrap();
-        let s = json!({"document": host.document, "format": 1, "plugin_format": 1}).to_string();
-        let reply = update_fields("mate", &json!({"gear_id": format!("g{HOOK_CHECK_GEARS}"), "teeth": 20}), &s);
-        assert!(hint(&reply, "teeth").starts_with("This pair: 20 : 38"), "{reply}");
+            sample_store(n, shape, small).save(&mut host).unwrap();
+            let s = json!({"document": host.document, "format": 1, "plugin_format": 1}).to_string();
+            let h = hint(&mate(json!({"gear_id": format!("g{n}"), "teeth": 20}), &s), "teeth");
+            assert!(h.starts_with("This pair: 20 : "), "{h}");
+        }
+        // a spur without a bore is the smallest record: the most gears under the cap
+        assert!(largest_sample(Shape::Chain, true, false) > largest_sample(Shape::Chain, false, false));
+        // Edit reads the placements too: fewer gears
+        let n = largest_sample(Shape::Star, true, true);
+        assert!(n < largest_sample(Shape::Star, true, false));
+        let (at, above) = (components_bytes(&sample_store(n, Shape::Star, true)), components_bytes(&sample_store(n + 1, Shape::Star, true)));
+        assert!(at <= COMPONENTS_MAX && above > COMPONENTS_MAX, "{n}: {at} {above}");
+    }
+
+    /// `40000` as `40,000`.
+    fn thousands(n: usize) -> String {
+        let digits = n.to_string();
+        let mut out = String::new();
+        for (i, c) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                out.push(',');
+            }
+            out.push(c);
+        }
+        out
+    }
+
+    #[test]
+    fn the_documents_quote_the_limits() {
+        use crate::ratio::{HINT_MAX, MAX_TRAIN_LINES};
+        assert_eq!(thousands(40000), "40,000");
+        let (storage, components) = (thousands(STORAGE_MAX), thousands(COMPONENTS_MAX));
+        for (doc, text, quoted) in [
+            (
+                "docs/usage.md",
+                include_str!("../../../docs/usage.md"),
+                vec![
+                    format!("larger than {storage} bytes"),
+                    format!("over {components} bytes of placements"),
+                    format!("at most {MAX_TRAIN_LINES}, then `and N more`"),
+                    format!("at most {MAX_PAIR_LINES}, then `and N more`"),
+                    format!("one line of at most {HINT_MAX} bytes"),
+                ],
+            ),
+            (
+                "docs/reference/commands.md",
+                include_str!("../../../docs/reference/commands.md"),
+                vec![
+                    format!("at most {storage} bytes of gears data (`dialog::STORAGE_MAX`"),
+                    format!("{components} bytes of placements (`dialog::COMPONENTS_MAX`"),
+                    format!("cut to {HINT_MAX}"),
+                ],
+            ),
+        ] {
+            for q in quoted {
+                assert!(text.contains(&q), "{doc} does not say {q:?}");
+            }
+        }
     }
 
     #[test]
     fn unreadable_input_gives_an_empty_reply() {
         let s = owner();
-        assert_eq!(update_fields("mate", &json!({"gear_id": "g9"}), &s), json!({}));
-        assert_eq!(update_fields("mate", &json!([1, 2]), &s), json!({}));
-        assert_eq!(update_fields("mate", &json!({"gear": [{"type": "body", "name": "Body1"}]}), &s), json!({}));
-        assert_eq!(update_fields("mate", &json!({"gear_id": "g1"}), r#"{"document": "x"}"#), json!({}));
-        assert_eq!(update_fields("mate", &json!({"gear_id": "g1"}), r#"{"format": 9, "plugin_format": 1}"#), json!({}));
-        assert_eq!(update_fields("mate", &json!({"gear_id": "g1", "ratio": "x", "size_by": "ratio"}), &s), json!({"ratio": {"hint": ""}}));
+        let empty = mate_says("teeth", "");
+        assert_eq!(mate(json!({"gear_id": "g9"}), &s), empty);
+        assert_eq!(update_fields("mate", &json!([1, 2]), &s, None), empty);
+        assert_eq!(mate(json!({"gear": [{"type": "body", "name": "Body1"}]}), &s), empty);
+        assert_eq!(update_fields("mate", &json!({"gear_id": "g1"}), r#"{"document": "x"}"#, None), empty);
+        assert_eq!(update_fields("mate", &json!({"gear_id": "g1"}), r#"{"format": 9, "plugin_format": 1}"#, None), empty);
+        assert_eq!(mate(json!({"gear_id": "g1", "ratio": "x", "size_by": "ratio"}), &s), empty);
+        assert_eq!(update_fields("create", &json!({"gear_id": "g1"}), "not json", Some("not json")), json!({"teeth": {"hint": ""}}));
     }
 }

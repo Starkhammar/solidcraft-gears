@@ -1583,10 +1583,19 @@ and then with Gears itself (`just hook-check`).
   reaches no reply.
 - **The entry gets the defaults too.** Once an entry has a hook, the params it receives hold the
   schema default of every visible field the script left out, as the hook's `values` do; without a
-  hook a left-out key stayed out. Adding the hook to `create` made 8 plugin cases of edits that
-  send no position (`edit-follow-last`, `edit-rack-longer`, ...) warn `placement_ignored`: the
-  filled `pos_x: 0, pos_y: 0, pos_z: 0, axis: "Z"` differed from where the gear stands. So a
-  rebuild takes a position or axis at its default as not asked for (`moves_the_gear`).
+  hook a left-out key stayed out. Adding the hook to `create` first made 8 plugin cases of edits
+  that send no position (`edit-follow-last`, `edit-rack-longer`, ...) warn `placement_ignored`:
+  the filled `pos_x: 0, pos_y: 0, pos_z: 0, axis: "Z"` differed from where the gear stands. So
+  for Edit (`create` with `gear_id`) the hook gives where the gear stands as the `default` of
+  `pos_x`, `pos_y`, `pos_z` and `axis` (read from `component.list {compact: true}`, rounded as
+  Edit's form rounds it): a left-out key arrives as that, an explicit `pos_x: 0` arrives as 0 and
+  warns. With the hook's defaults those 8 cases pass again unchanged, and a new case
+  (`edit-explicit-origin-warns`) pins the warning. In the app the Edit form opens with that same
+  position, so a default the hook gives there is the value already in the field. A design too large
+  for the hook (`dialog::STORAGE_MAX`, `dialog::COMPONENTS_MAX`) gets no default: a scripted edit
+  that leaves the position out then warns although it asked for nothing.
+- **Hidden fields.** A hint on a field hidden by its `x-solidcraft-visible-when` is taken (the
+  reply is not refused); a `default` on one is not applied (the key stays out).
 - **What a hook may do.** It ran as a read entry: `storage.get {}` answered with the plugin's
   document, `joint.list {}` answered; `selection.get` was refused (`permission denied: edit
   command selection.get from read entry`).
@@ -1606,16 +1615,28 @@ and then with Gears itself (`just hook-check`).
   bytes.
 - **Gears' cost.** Reading the gears data as `Store::from_reply` does (every record through
   `read_create`) cost about 250,000 fuel a gear: a hook could read 35 gears. The hook reads only
-  what a ratio needs (type, teeth, module, helix angle, form, body and component names, links),
-  borrowing strings from the reply: about 31,000 fuel a gear (about 50 a byte) to read, and with
-  the train worked out about 45,000. A train of 106 gears (62,336 bytes of data, z20 and z38 in
-  turn, `dialog::sample_store`) needs between 4,000,000 and 4,500,000 fuel: it fails at
-  4,000,000 and answers at 4,500,000 and 5,000,000. The hook reads no reply above 64,000 bytes
-  (`dialog::STORAGE_MAX`); 107 such gears give no hint.
+  what it needs (type, teeth, module, helix angle, form, position and axis, body, component and
+  placement names, links), borrowing strings from the reply, in one pass; only when a record or a
+  link cannot be read does it read the records again one at a time (and only for a reply of at
+  most half its size limit, since that reads it twice). Measured by `just hook-check`'s
+  placements (each gear in its own placed component) with the fuel bisected to 100,000:
+  - Mate on the last of 76 gears of the smallest records (a spur without a bore, about 520 bytes
+    each: 39,701 bytes of gears data) needs 2,860,000 fuel (about 75 a byte), on 40 of them
+    1,570,000;
+  - Edit of the hub of a star of 54 such gears (28,173 bytes, placements 44,650 bytes as
+    `solidcraft-cli exec` prints them, 15,884 as the compact text the hook gets) needs 3,390,000;
+    of a star of 80 gears 5,530,000.
+  So the hook reads at most 40,000 bytes of gears data (`dialog::STORAGE_MAX`, about 65 to 75
+  gears) and 16,000 bytes of placements (`dialog::COMPONENTS_MAX`, about 55 gears), and `just
+  hook-check` runs the largest of each under 5,000,000 fuel (a margin of 2); one gear more gives
+  no hint, or no position. The compact `component.list` is about 290 bytes a gear.
 - **Time.** In a script the hook adds about 50 to 75 ms to a `create` or `mate` run (a kept
   rebuild of g3 on `owner-train.sc`: 564 and 574 ms with the hook, 514 and 511 ms with the same
-  package without `dialog_hook`; a `mate`, 1156 against 1083 ms). The 250 ms deadline was never
-  reached.
+  package without `dialog_hook`; a `mate`, 1156 against 1083 ms). At the largest designs it reads
+  a whole `plugin.run` whose entry does nothing took 130 to 140 ms for Mate and 86 to 91 ms for
+  Edit (`target/hook-check/hook-times.txt`), so the hook itself stays well under its 250 ms; that
+  deadline was never reached. A hook that ran over it would fail a scripted create or mate, as
+  any hook failure does.
 - **Not verified (no app here).** How the app's dialog shows a hint; whether its `values` hold
   the selection field (`gear`, which Mate's hint needs) and the undeclared `gear_id` the Edit
   form is opened with (which Edit's hint needs), as `plugin.run` does; and the 120 ms debounce.

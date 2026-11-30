@@ -101,16 +101,24 @@ mod wasm {
     }
 
     impl exports::craft::plugin::dialog_provider::Guest for Plugin {
-        /// The dialog hook: hints only, and an empty reply for anything it cannot read, never an
-        /// error (SolidCraft fails a script's whole run on one; `crate::dialog`).
+        /// The dialog hook: hints, and for Edit Gear the position where the gear stands as the
+        /// position's default; an empty reply for anything it cannot read, never an error
+        /// (SolidCraft fails a script's whole run on one; `crate::dialog`).
         fn update_fields(entry: String, values: String) -> Result<String, PluginError> {
             let values = serde_json::from_str::<Value>(&values).unwrap_or(Value::Null);
-            let reply = match crate::dialog::reads_design(&entry, &values).then(|| commands::run("storage.get", "{}")) {
-                // a design too large to read within the hook's fuel gets no hint
-                Some(Ok(storage)) if storage.len() <= crate::dialog::STORAGE_MAX => {
-                    crate::dialog::update_fields(&entry, &values, &storage)
+            // a design too large to read within the hook's fuel gets no hint
+            let read = |command: &str, args: &str, max: usize| commands::run(command, args).ok().filter(|r| r.len() <= max);
+            let storage = crate::dialog::reads_design(&entry, &values)
+                .then(|| read("storage.get", "{}", crate::dialog::STORAGE_MAX))
+                .flatten();
+            let reply = match storage {
+                Some(storage) => {
+                    let components = crate::dialog::reads_components(&entry, &values)
+                        .then(|| read("component.list", r#"{"compact": true}"#, crate::dialog::COMPONENTS_MAX))
+                        .flatten();
+                    crate::dialog::update_fields(&entry, &values, &storage, components.as_deref())
                 }
-                _ => serde_json::json!({}),
+                None => crate::dialog::empty_reply(&entry, &values),
             };
             #[cfg(feature = "hook-echo")]
             let reply = crate::dialog::with_probe(reply);

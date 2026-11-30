@@ -131,12 +131,16 @@ ring-hand-check: build
 # an entry's hook once before the entry, with the params given and the schema defaults; its hints
 # reach no reply, so this check builds a copy of Gears with the `hook-echo` feature, whose create
 # and mate declare one more field, `probe`: the hook also sets its default to the hint it gives
-# (`teeth: ...` or `ratio: ...`, `none` with no hint), and the entries reply with it instead of
-# building. On owner-train.sc: Mate on a picked g3 and on g3 by ratio, Edit (create with gear_id)
-# of g3 with its own 38 teeth and with 30, a new gear (no hint). Then the fuel: a design of
-# HOOK_CHECK_GEARS gears in one train (crate::dialog::sample_store, the largest under the hook's
-# STORAGE_MAX) seeded by one copy and Mate on its last gear run by a copy with fuel 5,000,000, half
-# of the 10,000,000 a hook may use: the margin of 2; and one gear more gives no hint at all.
+# (`teeth: ...` or `ratio: ...`, `none` with no hint, then ` | at x, y, z, axis` when it gives
+# Edit's position), and the entries reply with it instead of building. On owner-train.sc: Mate on
+# a picked g3 and on g3 by ratio, Edit (create with gear_id) of g3 with its own 38 teeth and with
+# 30, a new gear (no hint). Then the fuel, on the largest designs the hook reads (under
+# dialog::STORAGE_MAX; crate::dialog::sample_store), seeded by one copy with each gear's component
+# placed by occurrence.move, the hook run by a copy with fuel 5,000,000, half of the 10,000,000 a
+# hook may use (the margin of 2): a chain of full records and one of the smallest (a spur without
+# a bore, the most gears), Mate on the last gear and Edit of it; a star of the smallest, Edit of
+# its hub (every gear its partner). One gear more than the largest gives no hint. hook-times.txt
+# keeps each run's time.
 hook-check:
     #!/bin/sh
     set -e
@@ -155,41 +159,72 @@ hook-check:
     as=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$seed\"}" | jq -r .approval)
     run() { jq -n --arg path "$1" --arg approval "$2" --arg entry "$3" --argjson params "$4" \
         '{command: "plugin.run", params: {path: $path, approval: $approval, entry: $entry, preview: false, params: $params}}'; }
+    cd target/hook-check
     { run "$half" "$ah" mate '{"gear": [{"type": "body", "name": "g3 Gear"}], "teeth": 19}'
       run "$half" "$ah" mate '{"gear_id": "g3", "size_by": "ratio", "ratio": 0.5}'
       run "$half" "$ah" create '{"gear_id": "g3", "teeth": 38}'
       run "$half" "$ah" create '{"gear_id": "g3", "teeth": 30}'
-      run "$half" "$ah" create '{"teeth": 30}'; } | jq -s '{commands: .}' > target/hook-check/owner.json
-    solidcraft-cli run target/hook-check/owner.json --in gears/tests/owner-train.sc --results --json-out target/hook-check/owner.out --quiet
-    jq -r '.[].result.probe' target/hook-check/owner.out > target/hook-check/owner.txt
+      run "$half" "$ah" create '{"teeth": 30}'; } | jq -s '{commands: .}' > owner.json
+    solidcraft-cli run owner.json --in ../../gears/tests/owner-train.sc --results --json-out owner.out --quiet
+    jq -r '.[].result.probe' owner.out > owner.txt
     printf '%s\n' \
         'teeth: This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1' \
         'ratio: Partner: 19 teeth · This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1' \
-        'teeth: Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3' \
-        'teeth: Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1, g3 turns the same way as g1 · g1 turns 1.5 times for each turn of g3' \
-        'none' > target/hook-check/owner.expected
-    if diff target/hook-check/owner.expected target/hook-check/owner.txt; then
-        echo "hook: Mate (picked and by ratio) and Edit on the owner's train give the expected hints, a new gear none"
+        'teeth: Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3 | at 98.0, 0.0, 0.0, Z' \
+        'teeth: Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1, g3 turns the same way as g1 · g1 turns 1.5 times for each turn of g3 | at 98.0, 0.0, 0.0, Z' \
+        'none' > owner.expected
+    if diff owner.expected owner.txt; then
+        echo "hook: Mate (picked and by ratio) and Edit on the owner's train give the expected hints, Edit g3's position, a new gear none"
     else
         echo "hook: FAILED on the owner's train (target/hook-check/owner.out)"
         exit 1
     fi
-    n=$(sed -n 's/^pub const HOOK_CHECK_GEARS: u32 = \([0-9]*\);/\1/p' crates/gears-plugin/src/dialog.rs)
-    for gears in $n $((n + 1)); do
-        { run "$seed" "$as" create "{\"probe_seed\": $gears}"; run "$half" "$ah" mate "{\"gear_id\": \"g$gears\", \"teeth\": 20}"; } \
-            | jq -s '{commands: .}' > target/hook-check/large-$gears.json
-        if ! solidcraft-cli run target/hook-check/large-$gears.json --results --json-out target/hook-check/large-$gears.out --quiet; then
-            echo "hook: FAILED with $gears gears and fuel 5,000,000 (target/hook-check/large-$gears.out)"
+    : > hook-times.txt
+    storage_max=$(sed -n 's/^pub const STORAGE_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
+    components_max=$(sed -n 's/^pub const COMPONENTS_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
+    # $1 shape, $2 small records, $3 sized for Edit (placements under COMPONENTS_MAX), $4 extra gears,
+    # $5 the gear to edit or "last": seed, place each gear's component, then Mate on the last gear
+    # and Edit of the gear named; sets n, mate, edit and placed (whether the placements fit)
+    large() {
+        name="$1-$2-$3-$4"
+        run "$seed" "$as" create "{\"probe_seed\": \"$1\", \"probe_small\": $2, \"probe_edit\": $3, \"probe_extra\": $4}" | jq -s '{commands: .}' > seed-$name.json
+        solidcraft-cli run seed-$name.json --results --json-out seed-$name.out --save seed-$name.sc --quiet
+        n=$(jq '.[0].result.seeded' seed-$name.out)
+        jq -c '{commands: [.[0].result.components[] | {command: "component.create", params: {name: .name, parent: "root"}},
+            {command: "occurrence.ground", params: {occurrence: "\(.name):1", grounded: false}},
+            {command: "occurrence.move", params: {occurrence: "\(.name):1", to_matrix: [1, 0, 0, .x, 0, 1, 0, 0, 0, 0, 1, 0]}}]}' seed-$name.out > place-$name.json
+        solidcraft-cli run place-$name.json --in seed-$name.sc --save placed-$name.sc --quiet
+        bytes=$(solidcraft-cli exec --in placed-$name.sc storage.get '{"plugin": "gears"}' | jq -c . | wc -c | tr -d ' ')
+        cbytes=$(solidcraft-cli exec --in placed-$name.sc component.list '{"compact": true}' | jq -c . | wc -c | tr -d ' ')
+        placed=$([ "$cbytes" -le "$components_max" ] && echo yes || echo no)
+        edited=$([ "$5" = last ] && echo "g$n" || echo "$5")
+        x=$(jq -r --arg g "$edited" '.[0].result.components[] | select(.name | endswith("(\($g))")) | .x * 2 | tostring | if test("[.]") then . else . + ".0" end' seed-$name.out)
+        { run "$half" "$ah" mate "{\"gear_id\": \"g$n\", \"teeth\": 20}"
+          run "$half" "$ah" create "{\"gear_id\": \"$edited\", \"teeth\": 20}"; } | jq -s '{commands: .}' > $name.json
+        if ! solidcraft-cli run $name.json --in placed-$name.sc --results --timings --json-out $name.out --quiet > /dev/null; then
+            echo "hook: FAILED with $name ($n gears) and fuel 5,000,000 (target/hook-check/$name.out)"
             exit 1
         fi
+        echo "$name: $n gears, gears data $bytes bytes, placements $cbytes bytes: $(jq -r '"mate \(.timings[0].ms) ms, edit \(.timings[1].ms) ms"' $name.out)" >> hook-times.txt
+        mate=$(jq -r '.results[0].result.probe' $name.out); edit=$(jq -r '.results[1].result.probe' $name.out)
+    }
+    for case in "chain false false last" "chain true false last" "chain true true last" "star true true g1"; do
+        set -- $case
+        large $1 $2 $3 0 $4
+        case "$mate" in "teeth: This pair: 20 : "*) ;; *) echo "hook: FAILED, Mate on $name says $mate"; exit 1;; esac
+        if [ "$placed" = yes ]; then at=" | at $x, 0.0, 0.0, Z"; else at=""; fi
+        case "$edit" in "teeth: Pair "*"$at") ;; *) echo "hook: FAILED, Edit on $name says $edit (expected to end with \"$at\")"; exit 1;; esac
+        case "$edit" in *" | at "*) [ "$placed" = yes ] || { echo "hook: FAILED, Edit on $name gave a position from $cbytes bytes"; exit 1; } ;; esac
+        if [ "$3" = true ] && [ "$placed" != yes ]; then echo "hook: FAILED, $name: the placements ($cbytes bytes) are over $components_max"; exit 1; fi
+        echo "hook: $name, $n gears, answered within fuel 5,000,000 (half the hook's)$([ "$placed" = yes ] && echo ", Edit with the position")"
     done
-    if jq -e '.[1].result.probe | startswith("teeth: This pair: 20 : 38 = 1 : 1.9 · Whole train g1 → ")' target/hook-check/large-$n.out > /dev/null \
-        && jq -e '.[1].result.probe == "none"' target/hook-check/large-$((n + 1)).out > /dev/null; then
-        echo "hook: $n gears answered within fuel 5,000,000 (half the hook's); $((n + 1)) gears, above the size it reads, no hint"
-    else
-        echo "hook: FAILED on the large designs (target/hook-check/large-$n.out, large-$((n + 1)).out)"
-        exit 1
-    fi
+    # one gear more than the largest: Mate says nothing; Edit says its lines but not the position
+    large chain true false 1 last
+    if [ "$mate" != none ] || [ "$edit" != none ]; then echo "hook: FAILED, $name says $mate / $edit"; exit 1; fi
+    large star true true 1 g1
+    case "$edit" in "teeth: Pair "*" | at "*) echo "hook: FAILED, $name gave a position: $edit"; exit 1;; "teeth: Pair "*) ;; *) echo "hook: FAILED, $name says $edit"; exit 1;; esac
+    echo "hook: one gear more gives no hint (gears data over $storage_max bytes) or no position (placements over $components_max bytes)"
+    cat hook-times.txt
 
 # Draw every icon in gears/icons/ (tools/icons/icons.py); gear.svg comes out as committed.
 icons:

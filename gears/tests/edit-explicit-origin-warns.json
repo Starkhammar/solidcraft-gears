@@ -1,0 +1,14 @@
+{
+  "description": "owner-train.sc: g3 (z38, standing at x 98) rebuilt with its own teeth and an explicit pos_x 0. The dialog hook gives the position left out (pos_y, pos_z, axis) as where g3 stands, so only pos_x asks for something: it differs from x 98, the reply warns placement_ignored and g3 stays at x 98 (edit-follow-last, which sends no position, warns nothing).",
+  "entry": "create",
+  "params": {"gear_id": "g3", "teeth": 38, "pos_x": 0},
+  "design": "owner-train.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g3", "warnings": [{"code": "placement_ignored"}]}},
+    "model": {"body_count": 3, "bodies": [
+      {"name": "g1 Gear"},
+      {"name": "g2 Gear"},
+      {"name": "g3 Gear", "center_of_mass": [98, 0, 5]}]},
+    "tolerance": 0.01
+  }
+}

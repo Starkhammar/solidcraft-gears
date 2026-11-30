@@ -228,7 +228,8 @@ impl<'a> Net<'a> {
         }
         let ends = members
             .iter()
-            .filter(|&&g| g != root && !is_a(g))
+            // a gear on a shaft with nothing mated on it is a passenger, not an end
+            .filter(|&&g| g != root && !is_a(g) && self.adj[g].iter().any(|(_, k, _)| *k != Kind::Shaft))
             .filter_map(|&e| motion[e].map(|m| (self.ids[e].to_string(), m)))
             .collect();
         Some(Train { root: self.ids[root].to_string(), root_linear, ends })
@@ -272,11 +273,6 @@ pub fn ratio_text(r: f64) -> String {
     }
 }
 
-/// Close enough to one to call two speeds equal.
-fn is_one(r: f64) -> bool {
-    (r - 1.0).abs() < 1e-9
-}
-
 /// How `end` moves for the root's motion, after `<label> root → end: `.
 fn motion_words(root: &str, root_linear: bool, end: &str, m: &Motion) -> String {
     match (root_linear, m.linear) {
@@ -301,12 +297,11 @@ fn plain_line(root: &str, end: &str, m: &Motion) -> Option<String> {
         return None;
     }
     let r = 1.0 / m.amount;
-    Some(if is_one(r) {
-        format!("{root} and {end} turn at the same speed")
-    } else if r > 1.0 {
-        format!("{root} turns {} times for each turn of {end}", number(r, 3))
-    } else {
-        format!("{end} turns {} times for each turn of {root}", number(1.0 / r, 3))
+    let (faster, slower, times) = if r >= 1.0 { (root, end, r) } else { (end, root, 1.0 / r) };
+    // a ratio that rounds to one reads as the same speed, never "turns 1 times"
+    Some(match number(times, 3).as_str() {
+        "1" => format!("{root} and {end} turn at the same speed"),
+        n => format!("{faster} turns {n} times for each turn of {slower}"),
     })
 }
 
@@ -346,11 +341,15 @@ pub fn pair_words(a_id: &str, a: &Wheel, b_id: &str, b: &Wheel, kind: &str) -> S
 /// The lines joined into one hint of at most [`HINT_MAX`] bytes: lines that do not fit are left
 /// out, the last one kept saying how many.
 pub fn join(lines: &[String]) -> String {
+    // how many lines a line stands for: an `and N more` line its N, any other one
+    let weight = |line: &String| {
+        line.strip_prefix("and ").and_then(|r| r.strip_suffix(" more")).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1)
+    };
     let mut out = String::new();
     for (i, line) in lines.iter().enumerate() {
         let piece = if out.is_empty() { line.clone() } else { format!("{SEPARATOR}{line}") };
         let rest = lines.len() - i;
-        let tail = format!("{SEPARATOR}and {rest} more lines");
+        let tail = format!("{SEPARATOR}and {} more", lines[i..].iter().map(weight).sum::<usize>());
         if out.len() + piece.len() + if rest > 1 { tail.len() } else { 0 } > HINT_MAX {
             if out.len() + tail.len() <= HINT_MAX {
                 out += &tail;
@@ -505,6 +504,25 @@ mod tests {
     }
 
     #[test]
+    fn a_shaft_passenger_is_no_end() {
+        // g2 on g1's shaft with nothing mated on it; g1 drives g3
+        let g = gears(&[("g1", wheel(20)), ("g2", wheel(30)), ("g3", wheel(40))]);
+        let t = train_of(&g, &[link("g1", "g2", "shaft"), link("g1", "g3", "gear")], "g2").unwrap();
+        assert_eq!(t.ends.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(), ["g3"]);
+    }
+
+    #[test]
+    fn nearly_one_is_the_same_speed() {
+        // 2001 : 2000 rounds to one at three decimals
+        let m = Motion { amount: 2000.0 / 2001.0, linear: false, same_way: Some(true) };
+        assert_eq!(plain_line("g1", "g2", &m).unwrap(), "g1 and g2 turn at the same speed");
+        let m = Motion { amount: 1.0 / 1.9, linear: false, same_way: Some(true) };
+        assert_eq!(plain_line("g1", "g2", &m).unwrap(), "g1 turns 1.9 times for each turn of g2");
+        let m = Motion { amount: 1.9, linear: false, same_way: Some(true) };
+        assert_eq!(plain_line("g1", "g2", &m).unwrap(), "g2 turns 1.9 times for each turn of g1");
+    }
+
+    #[test]
     fn no_train_without_a_mesh() {
         let g = gears(&[("g1", wheel(20)), ("g2", wheel(30))]);
         assert_eq!(train_of(&g, &[], "g1"), None);
@@ -543,7 +561,15 @@ mod tests {
         let lines: Vec<String> = (0..40).map(|i| format!("Whole train g{i} → g{}: {}", i + 1, "x".repeat(40))).collect();
         let hint = join(&lines);
         assert!(hint.len() <= HINT_MAX, "{}", hint.len());
-        assert!(hint.ends_with("more lines"), "{hint}");
+        assert!(hint.ends_with("more"), "{hint}");
+        // the lines left out, an `and N more` among them counting its N
+        let kept = hint.split(SEPARATOR).count() - 1;
+        assert!(hint.ends_with(&format!("and {} more", 40 - kept)), "{hint}");
+        let mut lines = lines.clone();
+        lines.push("and 5 more".into());
+        let hint = join(&lines);
+        let kept = hint.split(SEPARATOR).count() - 1;
+        assert!(hint.ends_with(&format!("and {} more", 40 - kept + 5)), "{hint}");
         assert!(!hint.contains('\n'));
         assert_eq!(join(&["a".into(), "b".into()]), "a · b");
     }

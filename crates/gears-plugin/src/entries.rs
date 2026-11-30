@@ -219,17 +219,23 @@ const PLACEMENT_IGNORED: &str =
 
 /// Whether the create params `raw` ask for a placement other than `shown` (where the gear stands,
 /// [`shown_placement`]): a key left out asks for nothing; a position within 1e-6 mm of it is the
-/// same. Nor does a key at its schema default (0 mm, axis Z): `create` has a dialog hook, and
-/// SolidCraft then fills every key a script leaves out with its schema default before the entry
-/// runs (commands.md, "The dialog hook"), so such a value cannot be told from a key left out.
+/// same. (A script's run of `create` gets every key it leaves out filled in by SolidCraft: with
+/// where the gear stands, by the dialog hook, `crate::dialog`; commands.md, "The dialog hook".)
 fn moves_the_gear(raw: &Value, asked: &Placement, shown: &Placement) -> bool {
-    let given = |key: &str| match raw.get(key) {
-        None => false,
-        Some(v) if key == "axis" => v != "Z",
-        Some(v) => v.as_f64() != Some(0.0),
-    };
+    let given = |key: &str| raw.get(key).is_some();
     (0..3).any(|i| given(["pos_x", "pos_y", "pos_z"][i]) && (asked.origin[i] - shown.origin[i]).abs() > 1e-6)
         || (given("axis") && asked.axis != shown.axis)
+}
+
+/// A position as a form shows it: rounded to 1e-9 mm, never -0. The dialog hook gives the same
+/// numbers as Edit's form (`crate::dialog`).
+pub(crate) fn form_number(v: f64) -> f64 {
+    let r = (v * 1e9).round() / 1e9;
+    if r == 0.0 {
+        0.0
+    } else {
+        r
+    }
 }
 
 /// The placement Edit shows for a gear and an edit compares with: the centre of its lower face
@@ -237,13 +243,8 @@ fn moves_the_gear(raw: &Value, asked: &Placement, shown: &Placement) -> bool {
 /// moved to fit new teeth keeps its saved position, which is where its teeth sit in its component
 /// (its joint moved it), so the saved one would be stale; without a frame, the saved one.
 pub(crate) fn shown_placement(record: &GearRecord, now: Option<&Frame>) -> Placement {
-    let round = |v: f64| {
-        let r = (v * 1e9).round() / 1e9;
-        // no -0 in a form
-        if r == 0.0 { 0.0 } else { r }
-    };
     match now {
-        Some(f) => Placement { origin: f.origin.map(round), axis: record.placement.axis },
+        Some(f) => Placement { origin: f.origin.map(form_number), axis: record.placement.axis },
         None => record.placement.clone(),
     }
 }
@@ -1035,13 +1036,11 @@ pub(crate) mod tests {
         // left out, or the same as stored: no warning
         assert!(codes(&mut host, json!({"gear_id": "g1"})).is_empty());
         assert!(codes(&mut host, json!({"gear_id": "g1", "pos_x": 30, "pos_y": 0, "pos_z": 0, "axis": "Y"})).is_empty());
-        for moved in [json!({"pos_x": 31}), json!({"pos_y": 1}), json!({"pos_z": -1}), json!({"axis": "X"})] {
+        for moved in [json!({"pos_x": 31}), json!({"pos_y": 1}), json!({"pos_z": -1}), json!({"axis": "X"}), json!({"axis": "Z"}), json!({"pos_x": 0})] {
             let mut params = moved.clone();
             params["gear_id"] = json!("g1");
             assert_eq!(codes(&mut host, params), [json!("placement_ignored")], "{moved}");
         }
-        // the schema defaults, as SolidCraft fills them into a script's run (the hook): no warning
-        assert!(codes(&mut host, json!({"gear_id": "g1", "pos_x": 0, "pos_y": 0, "pos_z": 0, "axis": "Z"})).is_empty());
         let mut params = json!({"gear_id": "g1", "pos_x": 99});
         let reply = execute(&mut host, "create", &params).unwrap();
         assert!(reply["warnings"][0]["message"].as_str().unwrap().contains("cannot be moved by editing"));
