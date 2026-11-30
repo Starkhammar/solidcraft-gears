@@ -1478,6 +1478,82 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   "ring"` pass the schema and reach the plugin. So a script that asks for a herringbone rack gets
   this unnamed refusal, never the plugin's own `form` refusal ("a rack is straight or helical").
 
+## The manual (sketch text, preview, view)
+
+Verified with the app and `solidcraft-cli` 0.52.0 (2026-11-29, headless, a scratch copy of the
+package; the manual plan's Appendix V0 to V8, and what its tasks measured). The repository's
+0.51.2 reference documents lack only `view.apply` in a plugin run.
+
+- **`sketch.text`.** Parameters: `text` (`\n` breaks lines) or `text_expression`, `at`, `height`
+  (capital height, default 5), `angle`, `font`, `bold`, `italic`, `align` (left, center, right),
+  `vertical_align` (baseline, top, middle, bottom), `letter_spacing`, `line_spacing`, `path`,
+  `reverse`. There is no fill or stroke: text is outline curves. `bold: true` with the built-in
+  font is refused (`invalid parameters for sketch.text: invalid value: the built-in font has no
+  bold face: choose an installed font, or its bold file`); the manual uses only the built-in font,
+  as an installed one may be missing on another machine. Glyphs drawn and checked: `×`, `°`, `·`,
+  `β`, `≥`, `–`, `½`, `é` (each adds curves: `"a×b"` 72 curves against `"ab"` 60).
+- **Its cost** (`run --timings`): about 3.5 ms a character in an empty sketch (a 14-character
+  title at height 16: 36 ms; a 300-character paragraph of four lines: 1.0 to 1.1 s), and more the
+  more text the sketch already holds (a 56-character line: 0.10 to 0.14 s alone, 0.44 s after a
+  title and paragraph in the same sketch; see also "Sketch commands"). So the manual puts the
+  picture in one sketch and each text line in a sketch of its own, and caps a page at 520
+  characters.
+- **How text reads.** Measured in snapshots: an advance of 0.64 (lower case) to 0.70 (capitals)
+  × height a character, and a line pitch of about 1.74 × height. At the page's scale, outline
+  text of 4 to 5 mm reads as solid (its outlines run together), and 7 mm and above draws hollow
+  (the 12 mm titles are outlined letters).
+- **Lines.** `sketch.line`, `sketch.arc.center_point` and `sketch.circle.center` take only
+  `construction` (and `connect`, ids): no colour, weight or dash. Normal geometry is drawn dark
+  and construction geometry orange in snapshots, which gives one accent colour. A long closed
+  polyline is one cheap call: 400 / 1200 / 3000 points in 3.7 / 14.5 / 61 ms, one profile each, so a
+  whole gear outline is one call. `sketch.dimension` exists but constrains or annotates sketch
+  geometry; the pages draw their own dimension lines.
+- **Preview and kept runs.** `plugin.preview` answers `{"preview": true}` in `plugin.run {...,
+  "preview": true}` and `false` otherwise. An `effect: "edit"` entry that changes nothing
+  succeeds in a kept run (`[{"result": ...}]`, no error), so Run in the manual's dialog needs no
+  refusal: the entry replies with a message and adds nothing. `solidcraft-cli eval` of that kept
+  run gives `{"body_count": 0, "sketches": [], "timeline": []}` (`just manual-check` asserts it);
+  the same script as a preview leaves the page's sketches. A plugin case cannot run a preview, so
+  `just manual-check` draws every page through scripts.
+- **Turning the camera from a run.** With `view.*` listed in the manifest's `runtime.commands`
+  (no command group needed), a preview may call `view.front`, `view.top`, `view.isometric`,
+  `view.apply`, `view.home`, `view.fit` and `view.list`. The reply's `view` is the last view
+  command called: `{"kind": "fit"}`, `{"kind": "home"}`, `{"kind": "camera", "camera": {target,
+  yaw, pitch, distance, fov, roll, up}}` (`view.apply`, `view.front`, `view.top` and the others
+  that store a camera) or `{"kind": "navigate", ...}`. `view.top` gives pitch
+  1.5707953267948966, yaw 0; `view.isometric` yaw −0.7853981633974483, pitch 0.6154797086703874
+  (the default Home direction). A run's session starts at the default camera (distance 150,
+  target the origin), so **a preview cannot read the user's camera**. plugins.md (0.51.2) says
+  the dialog applies the first successful preview's last view command once if it is `view.fit`
+  or `view.home`; whether 0.52.0 also applies a `camera` kind there is not documented and cannot
+  be seen headless (the manual uses `view.apply`, with `view.home` as its fallback,
+  `PageView::IsoHome` in `render.rs`).
+- **Planes.** A sketch on `{"origin": [0,0,0], "x_dir": [1,0,0], "y_dir": [0,1,0]}` reads upright
+  in `--view top` (x right, y up). On `"XZ"` sketch y runs along −Z, so text there reads upside
+  down from the front. The plane `x_dir [0.70710678, 0.70710678, 0]`, `y_dir [-0.40824829,
+  0.40824829, 0.81649658]` is square to the default Home direction and reads upright in
+  `--view iso`.
+- **Snapshots of a page.** `solidcraft-cli snapshot <script.json> --out <png> --width W --height
+  H --camera '{"target": [x,y,z], "yaw": ..., "pitch": ..., "distance": ...}' --no-grid
+  --no-axes` (or `--view top|iso|...`); a script whose step is `plugin.run {..., "preview": true}`
+  keeps the page in the session, so the snapshot shows it. The visible height is about 0.80 ×
+  `distance`, whatever the aspect (a 300 mm rectangle spans 938 px of a 1000 px image at distance
+  400). `--body NAME:color=#rrggbb` colours a body and `opacity` below 1 makes it see-through,
+  but opacity 0 still draws its edges: to leave a body out, build a scene without it.
+- **What a page costs** (`just manual-check`, `run --timings`, 0.3.0 with the manual): the
+  busiest page, Hub, set screw and nut trap, about 119 host calls; the slowest, Bore, about
+  1.4 s. The check's margins are 200 calls (the manifest allows 256) and 3 s a page.
+- **The centre pages draw the builder's own shapes.** Bore, Keyway, Hub and Body run the
+  plugin's real `build_centre` against a host that only records its calls, and draw those calls.
+  A call they cannot read (another command, a sketch or cylinder of an unknown name, a line
+  without points, a pattern of another sketch's entity, a count past what the builder makes) is
+  an error, which the entry gives as its refusal, never a panic.
+- **The camera after the dialog closes.** plugins.md says Cancel "discards" the preview and leaves
+  the design as it was, and that a run with no view command leaves the camera unchanged; it says
+  nothing about restoring the camera after a preview. Nothing of a plugin runs on Cancel and a
+  preview cannot read the camera, so the plugin cannot put the camera back: if SolidCraft does
+  not, the view stays where the page was, and Home (or a saved view) returns to the design.
+
 ## Icons and the package
 
 - `plugin check` reads every `x-solidcraft-icon` and warns (not errors) about an image the app would
@@ -1487,7 +1563,8 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   `plugin check` reports no problems for them. Fill and stroke attributes on the `<svg>` root are
   not drawn by the app although `plugin check` passes them: every element carries its own `fill`,
   and its own `stroke` and `stroke-width` when it has an outline (the test
-  `icons_follow_the_app_rules` holds every icon to this).
+  `icons_follow_the_app_rules` holds every icon to this). An element with only a `fill` and no
+  stroke is drawn as it should be (verified with 0.52.0).
   The `type` pictures only show when all three options name an image that passes.
 - The manifest's top-level `description` takes at most 240 printable characters: a longer one
   makes `plugin.inspect` fail with "plugin: invalid manifest field description: requires at most
