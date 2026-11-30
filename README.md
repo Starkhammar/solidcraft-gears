@@ -94,7 +94,7 @@ You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `j
 ```
 just build         # compile and make gears/gears.wasm
 just check         # solidcraft-cli plugin check gears
-just test          # the Rust tests, the plugin's test cases and the scripted checks (about 16 minutes)
+just test          # the Rust tests, the plugin's test cases and the scripted checks
 just mesh-check    # turn a sample of mated pairs through a pitch on real solids (run it alone: about 40 minutes)
 just manual-check  # draw every manual page through the plugin: under 200 host calls and 3 s each
 just manual-pages  # draw the manual's pages to target/manual/<topic>.png

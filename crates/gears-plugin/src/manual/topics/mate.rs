@@ -465,8 +465,8 @@ pub fn editing_linked() -> Result<Page, String> {
         picture: centred(picture, PICTURE),
         explanation: vec![
             "Edit never moves the partners. A rack may change its length, but herringbone and double".into(),
-            "helical gears keep their face width. Checked: pairs must mesh, helical ones overlap enough,".into(),
-            "shaft gears not overlap; big gears without backlash may be too slow to check.".into(),
+            "helical gears keep their face width. Checked: pairs mesh, helical ones overlap enough,".into(),
+            "shaft gears do not overlap; big gears without backlash may be too slow to check.".into(),
         ],
         see_also: vec!["meshing"],
     })

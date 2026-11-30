@@ -24,11 +24,11 @@ snap() {
     echo "docs/images/$name.png"
 }
 scene showcase
-snap showcase 1600 1000 "{\"target\": [23, 14, 5], $iso, \"distance\": 290}" \
+snap showcase 1600 1000 "{\"target\": [20, 16, 5], $iso, \"distance\": 262}" \
     --body "g1 Gear:$blue" --body "g2 Gear:$grey" --body "g3 Gear:$blue" --body "g4 Gear:$grey" --body "g5 Gear:$dark" \
     --body "g6 Gear:$blue" --body "g7 Gear:$grey" --body "g8 Gear:$grey" --body "g9 Gear:$blue"
 scene types
-snap types 1600 1000 "{\"target\": [0, 0, 5], $iso, \"distance\": 215}" \
+snap types 1600 1000 "{\"target\": [0, 0, 5], $iso, \"distance\": 186}" \
     --body "g1 Gear:$blue" --body "g2 Gear:$blue" --body "g3 Gear:$blue" --body "g4 Gear:$blue" --body "g5 Gear:$grey" --body "g6 Gear:$grey"
 scene ring-pair
 snap ring-pair 1200 750 "{\"target\": [36, 0, 5], $iso, \"distance\": 160}" --body "g1 Gear:$blue" --body "g2 Gear:$grey"

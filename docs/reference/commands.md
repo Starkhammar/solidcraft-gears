@@ -1432,7 +1432,7 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
     g2, so its teeth cannot change; ...` (0.2.0 takes the unknown kind as a mesh).
   - `create {"gear_id": "g1", "face_width": 12}` on `ring-pair.sc`: built (`gear: "g1"`, no
     warnings): 0.2.0 knows no overlap rule for these kinds. So a 0.3.0 design opens and keeps its
-    rings, racks and links in 0.2.0, but 0.2.0 must not be used to edit it (README, "Versions").
+    rings, racks and links in 0.2.0, but 0.2.0 must not be used to edit it ([docs/versions.md](../versions.md)).
 - **Same-named components.** A record with an `occurrence_id` is checked against the component
   holding that placement only, while it still has the stored name (a stale id, or one whose
   component was renamed, drops the gear). For a record without one (stage 1), reconcile takes the bodies of all components sharing a gear's

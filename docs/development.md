@@ -17,6 +17,7 @@ just manual-check  # draw every manual page through the plugin: under 200 host c
 just manual-pages  # draw the manual's pages headless to target/manual/<topic>.png (all, or the topics named)
 just icons         # draw every icon in gears/icons/ with tools/icons/icons.py (isometric, the app's palette)
 just zip           # build, then make gears.zip for Install plugin...
+```
 
 ## Checks
 
