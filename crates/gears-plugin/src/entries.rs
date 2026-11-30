@@ -132,7 +132,7 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         "body": record.body,
         "joint": record.joint,
         "dims": reply_dims(spec),
-        "warnings": warnings_reply(spec, &dims, notes),
+        "warnings": warnings_reply(spec, &dims, notes.into_iter().chain(store.page_warning.take()).collect()),
     });
     store.gears.insert(id, record);
     store.save(host)?;
@@ -357,7 +357,7 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let mut store = Store::load(host)?;
     let reconciled = store.reconcile(host)?;
     let lost = store.check_links(&read_joints(host)?);
-    let page_removed = crate::manual::shown::remove_page(host, &mut store)?;
+    let page = crate::manual::shown::remove_page(host, &mut store)?;
     let id = match &target {
         Target::Body(body) => match (store.find_by_body(body), store.find_unreadable_by_body(body)) {
             (Some(id), _) => id,
@@ -372,14 +372,21 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let record = &store.gears[id];
     let form = to_params(&record.spec, &record.placement, Some(id));
     let id = id.to_string();
-    if reconciled.changed() || !lost.is_empty() || page_removed {
+    if reconciled.changed() || !lost.is_empty() || page.changed {
         store.save(host)?;
     }
+    // the manual's page left in the design is said, only then
+    let with_warning = |mut reply: Value| {
+        if let Some(warning) = &page.warning {
+            reply["warnings"] = json!([warning]);
+        }
+        reply
+    };
     if matches!(target, Target::Id(_)) {
-        return Ok(json!({"gear": id, "params": form, "note": EDIT_NOTE}));
+        return Ok(with_warning(json!({"gear": id, "params": form, "note": EDIT_NOTE})));
     }
     host.open_form("create", form)?;
-    Ok(json!({"gear": id}))
+    Ok(with_warning(json!({"gear": id})))
 }
 
 /// [`component_name`], or, when the design already has a component of that name (the user's),
@@ -1818,6 +1825,48 @@ pub(crate) mod tests {
         let before = (host.root_sketches.clone(), host.document.clone());
         execute(&mut host, "list", &json!({})).unwrap();
         assert_eq!((host.root_sketches.clone(), host.document.clone()), before);
+    }
+
+    /// The user built on the page: Create, Mate and Edit leave it (and its record) where it is,
+    /// build as usual and say so in a warning; the user's feature stays.
+    #[test]
+    fn create_mate_and_edit_leave_a_page_the_user_built_on_and_warn() {
+        let cases: Vec<Vec<(&str, Value)>> = vec![
+            vec![("create", json!({"teeth": 24}))],
+            vec![("create", json!({})), ("mate", json!({"gear_id": "g1", "teeth": 40}))],
+            vec![("create", json!({})), ("edit", json!({"gear_id": "g1"}))],
+        ];
+        for steps in cases {
+            let (last, before) = steps.split_last().unwrap();
+            let mut host = after(before);
+            execute(&mut host, "manual", &json!({"topic": "teeth"})).unwrap();
+            host.build_on("Manual Picture", "My Plate");
+            let page = (host.root_sketches.clone(), host.document[crate::manual::shown::RECORD_KEY].clone());
+            let reply = execute(&mut host, last.0, &last.1).unwrap();
+            let warnings = reply["warnings"].as_array().unwrap_or_else(|| panic!("{}: {reply}", last.0));
+            let kept = warnings.iter().find(|w| w["code"] == crate::manual::shown::PAGE_KEPT).unwrap_or_else(|| panic!("{reply}"));
+            assert!(kept["message"].as_str().unwrap().contains("\"My Plate\" is built on its sketch \"Manual Picture\""), "{kept}");
+            assert_eq!((host.root_sketches.clone(), host.document[crate::manual::shown::RECORD_KEY].clone()), page, "{}", last.0);
+            assert_eq!(host.built_on.len(), 1);
+            if last.0 != "edit" {
+                assert!(!host.document["gears"].as_object().unwrap().is_empty());
+            }
+        }
+    }
+
+    /// A design saved with a page holds its record: Create after reopening it removes the page
+    /// (here the stored document is all a reopened design gives the plugin).
+    #[test]
+    fn create_removes_the_page_of_a_reopened_design() {
+        let mut first = after(&[("create", json!({})), ("manual", json!({"topic": "teeth"}))]);
+        let mut reopened = FakeHost::default();
+        reopened.document = first.document.clone();
+        reopened.root_sketches = std::mem::take(&mut first.root_sketches);
+        reopened.parts = first.parts.clone();
+        reopened.joints = first.joints.clone();
+        execute(&mut reopened, "create", &json!({"pos_x": 60})).unwrap();
+        assert!(reopened.root_sketches.is_empty());
+        assert!(reopened.document.get(crate::manual::shown::RECORD_KEY).is_none());
     }
 }
 

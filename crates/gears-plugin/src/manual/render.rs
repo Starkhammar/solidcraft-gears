@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 
 use super::page::{Align, Item, LINE_PITCH, P, PAGE};
-use super::shown::DrawnSketch;
+use super::shown::{DrawnSketch, PageNames};
 use crate::host::{Host, HostError, HostErrorKind};
 
 /// How the page faces the reader.
@@ -30,15 +30,16 @@ pub const ORTHO_HEIGHT_PER_DISTANCE: f64 = 0.80;
 /// from. Measured on the owner's window (SolidCraft 0.52.0, 2692 x 1626 pixels, 2026-11-30): the
 /// ribbon covers about the top 20 % of the view, the Browser panel the left 19 % (down to about
 /// 85 % of the height when expanded), the History bar the bottom 7 % and the view cube the top
-/// right corner. The page frame is placed inside the rest, x 21 % to 97 % and y 22 % to 91 %
-/// (fractions of the view's width and height, y from the top), with [`FRAMING_SPARE`] to spare.
+/// right corner (from about x 91 %), and a floating view toolbar sits at the bottom centre (about
+/// y 89 % to 93 %). The page frame is placed inside x 22 % to 90 % and y 23 % to 87 % (fractions
+/// of the view's width and height, y from the top), with [`FRAMING_SPARE`] to spare.
 pub mod framing {
     /// The view's width over its height (2692 / 1626).
     pub const VIEW_ASPECT: f64 = 2692.0 / 1626.0;
     /// The free part of the view, as fractions of its width (x, from the left) and height (y,
     /// from the top).
-    pub const FREE_X: [f64; 2] = [0.21, 0.97];
-    pub const FREE_Y: [f64; 2] = [0.22, 0.91];
+    pub const FREE_X: [f64; 2] = [0.22, 0.90];
+    pub const FREE_Y: [f64; 2] = [0.23, 0.87];
     /// How much larger than the page the camera's free part is: 4 %.
     pub const FRAMING_SPARE: f64 = 1.04;
 }
@@ -109,8 +110,20 @@ fn on_circle(centre: P, radius: f64, deg: f64) -> [f64; 2] {
 /// 1.9 to 2.5 s in one sketch and 0.14 to 0.3 s a line in sketches of their own (2026-11-29, 0.52.0).
 /// Coordinates rounded to 1e-4 mm. Returns the sketches made, with the timeline ids
 /// `sketch.create` gave them, in order (the view command is not called: [`view_call`]).
-pub fn render(host: &mut dyn Host, items: &[Item]) -> Result<Vec<DrawnSketch>, HostError> {
-    render_as(host, items, PAGE_VIEW)
+pub fn render(host: &mut dyn Host, items: &[Item], names: PageNames) -> Result<Vec<DrawnSketch>, HostError> {
+    render_as(host, items, PAGE_VIEW, names)
+}
+
+/// How many sketches [`render`] makes of `items`: the picture, the short texts, and one per line
+/// of each text of several lines.
+pub fn sketch_count(items: &[Item]) -> usize {
+    2 + items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Text { text, .. } if text.contains('\n') => Some(text.split('\n').count()),
+            _ => None,
+        })
+        .sum::<usize>()
 }
 
 fn create(host: &mut dyn Host, view: PageView, name: String, made: &mut Vec<DrawnSketch>) -> Result<(), HostError> {
@@ -124,10 +137,10 @@ fn create(host: &mut dyn Host, view: PageView, name: String, made: &mut Vec<Draw
 }
 
 /// [`render`] for either way of facing the page.
-pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView) -> Result<Vec<DrawnSketch>, HostError> {
+pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView, names: PageNames) -> Result<Vec<DrawnSketch>, HostError> {
     let mut made = Vec::new();
     let call = |host: &mut dyn Host, command: &str, params: Value| -> Result<(), HostError> { host.run(command, params).map(|_| ()) };
-    create(host, view, "Manual Picture".into(), &mut made)?;
+    create(host, view, names.picture(), &mut made)?;
     for item in items {
         match item {
             Item::Line { points, construction } => {
@@ -162,7 +175,7 @@ pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView) -> Result<
         };
         json!({"text": text, "at": pt(at), "height": height, "align": align, "vertical_align": "top"})
     };
-    create(host, view, "Manual Text".into(), &mut made)?;
+    create(host, view, names.text(1), &mut made)?;
     for item in items {
         if let Item::Text { text: t, at, height, align } = item {
             if !t.contains('\n') {
@@ -180,7 +193,7 @@ pub fn render_as(host: &mut dyn Host, items: &[Item], view: PageView) -> Result<
         for (k, line) in t.split('\n').enumerate() {
             sketch += 1;
             let at = [at[0], at[1] - k as f64 * LINE_PITCH * height];
-            create(host, view, format!("Manual Text {sketch}"), &mut made)?;
+            create(host, view, names.text(sketch), &mut made)?;
             call(host, "sketch.text", text(line, at, *height, *align))?;
             call(host, "sketch.finish", json!({}))?;
         }
@@ -217,7 +230,7 @@ mod tests {
     fn render_issues_one_call_per_item_and_a_sketch_per_explanation_line() {
         for view in [PageView::TopCamera, PageView::IsoHome] {
             let mut host = FakeHost::previewing();
-            let n = render_as(&mut host, &sample(), view).unwrap();
+            let n = render_as(&mut host, &sample(), view, PageNames { series: 1 }).unwrap();
             assert_eq!(
                 names(&host),
                 [
@@ -272,14 +285,14 @@ mod tests {
             assert!(host.calls.iter().filter(|(c, _)| c == "sketch.text").all(|(_, p)| p["vertical_align"] == "top"));
         }
         let mut host = FakeHost::previewing();
-        assert_eq!(render(&mut host, &sample()).unwrap().len(), 4);
+        assert_eq!(render(&mut host, &sample(), PageNames { series: 1 }).unwrap().len(), 4);
         assert_eq!(host.calls[0].1["plane"], page_plane(PAGE_VIEW));
     }
 
     #[test]
     fn coordinates_are_rounded_to_a_tenth_of_a_micrometre() {
         let mut host = FakeHost::previewing();
-        render(&mut host, &[Item::Line { points: vec![[1.000049, 2.00005], [1.0 / 3.0, 0.0]], construction: false }]).unwrap();
+        render(&mut host, &[Item::Line { points: vec![[1.000049, 2.00005], [1.0 / 3.0, 0.0]], construction: false }], PageNames { series: 1 }).unwrap();
         assert_eq!(host.calls[1].1["points"], json!([[1.0, 2.0001], [0.3333, 0.0]]));
     }
 
@@ -290,7 +303,7 @@ mod tests {
             view_call(PageView::TopCamera),
             (
                 "view.apply",
-                json!({"camera": {"target": [-50.5317, 22.0435, 0.0], "yaw": 0, "pitch": 1.5707953267948966, "distance": 423.913, "fov": 0}})
+                json!({"camera": {"target": [-36.3196, 18.2813, 0.0], "yaw": 0, "pitch": 1.5707953267948966, "distance": 457.0313, "fov": 0}})
             )
         );
         assert_eq!(view_call(PageView::IsoHome), ("view.home", json!({})));
@@ -330,12 +343,13 @@ mod tests {
     fn the_page_frame_lies_clear_of_the_apps_panels() {
         let (distance, target) = page_camera();
         let (x, y) = frame_in_view(distance, target);
-        // inside x 21 % to 97 %, y 22 % to 91 %: clear of the Browser, ribbon, History bar and cube
+        // inside x 22 % to 90 %, y 23 % to 87 %: clear of the Browser, ribbon, History bar, view
+        // toolbar and cube
         assert!(x[0] >= framing::FREE_X[0] && x[1] <= framing::FREE_X[1], "{x:?}");
         assert!(y[0] >= framing::FREE_Y[0] && y[1] <= framing::FREE_Y[1], "{y:?}");
         // centred there, and as large as fits with the 4 % spare: the height fills its band
-        assert!(((x[0] + x[1]) / 2.0 - 0.59).abs() < 1e-4 && ((y[0] + y[1]) / 2.0 - 0.565).abs() < 1e-4, "{x:?} {y:?}");
-        assert!(((y[1] - y[0]) * framing::FRAMING_SPARE - 0.69).abs() < 1e-4, "{y:?}");
+        assert!(((x[0] + x[1]) / 2.0 - 0.56).abs() < 1e-4 && ((y[0] + y[1]) / 2.0 - 0.55).abs() < 1e-4, "{x:?} {y:?}");
+        assert!(((y[1] - y[0]) * framing::FRAMING_SPARE - 0.64).abs() < 1e-4, "{y:?}");
         // the old camera (distance 324 at the origin) put the frame under the ribbon and Browser
         let (x, y) = frame_in_view(324.0, [0.0, 0.0]);
         assert!(x[0] < framing::FREE_X[0] && y[0] < framing::FREE_Y[0]);

@@ -121,6 +121,8 @@ pub fn read_joints(host: &mut dyn Host) -> Result<Joints, HostError> {
 pub struct Formats {
     pub data: Option<u64>,
     pub plugin: Option<u64>,
+    /// `storage.get` says the plugin's data in this design cannot be written.
+    pub read_only: bool,
 }
 
 /// The plugin's main document.
@@ -150,6 +152,9 @@ pub struct Store {
     /// The names of the sketches in the design's root component, as [`Store::reconcile`] saw
     /// them (where the manual draws its page). Not part of the document.
     pub root_sketches: Vec<String>,
+    /// A warning for the reply when the manual's page was left in the design
+    /// ([`crate::manual::shown::remove_page`]). Not part of the document.
+    pub page_warning: Option<Value>,
 }
 
 /// A stored record that cannot be read: its JSON as saved, and why.
@@ -170,6 +175,7 @@ impl Default for Store {
             untracked: Vec::new(),
             manual_page: None,
             root_sketches: Vec::new(),
+            page_warning: None,
         }
     }
 }
@@ -245,7 +251,12 @@ impl Store {
     /// (`format` above `plugin_format`) is refused.
     pub fn load(host: &mut dyn Host) -> Result<Store, HostError> {
         let reply = host.run("storage.get", json!({}))?;
-        let formats = Formats { data: reply["format"].as_u64(), plugin: reply["plugin_format"].as_u64() };
+        Store::from_reply(&reply)
+    }
+
+    /// [`Store::load`] from a `storage.get` reply already made.
+    pub fn from_reply(reply: &Value) -> Result<Store, HostError> {
+        let formats = Formats { data: reply["format"].as_u64(), plugin: reply["plugin_format"].as_u64(), read_only: reply["read_only"] == true };
         if let (Some(data), Some(plugin)) = (formats.data, formats.plugin) {
             if data > plugin {
                 return Err(failed(format!(
@@ -639,7 +650,7 @@ mod tests {
         assert!(host.document.is_object());
         let back = Store::load(&mut host).unwrap();
         assert_eq!((back.next_id, &back.gears, &back.links), (store.next_id, &store.gears, &store.links));
-        assert_eq!(back.formats, Formats { data: Some(1), plugin: Some(1) });
+        assert_eq!(back.formats, Formats { data: Some(1), plugin: Some(1), read_only: false });
         assert_eq!(host.calls[1].0, "storage.get");
     }
 
@@ -900,7 +911,7 @@ mod tests {
         let mut host = FakeHost::default();
         assert_eq!(host.document, Value::Null);
         let mut store = Store::load(&mut host).unwrap();
-        assert_eq!(store, Store { formats: Formats { data: None, plugin: Some(1) }, ..Store::default() });
+        assert_eq!(store, Store { formats: Formats { data: None, plugin: Some(1), read_only: false }, ..Store::default() });
         assert_eq!((store.next_id, store.gears.len(), store.links.len()), (1, 0, 0));
         assert_eq!(store.new_id(), "g1");
         assert_eq!(store.new_id(), "g2");

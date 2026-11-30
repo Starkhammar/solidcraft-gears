@@ -139,7 +139,10 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
 
 /// Saves the new gear `id` and its link, fits the view and returns `reply`: the end of every
 /// relation.
-fn finish(host: &mut dyn Host, mut store: Store, id: String, record: GearRecord, link: Link, reply: Value) -> Result<Value, EntryError> {
+fn finish(host: &mut dyn Host, mut store: Store, id: String, record: GearRecord, link: Link, mut reply: Value) -> Result<Value, EntryError> {
+    if let (Some(warning), Some(warnings)) = (store.page_warning.take(), reply["warnings"].as_array_mut()) {
+        warnings.push(warning);
+    }
     store.gears.insert(id, record);
     store.links.push(link);
     store.save(host)?;

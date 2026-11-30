@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use crate::entries::EntryError;
 use crate::host::{Host, HostError};
+use crate::store::Store;
 
 pub const DEFAULT_TOPIC: &str = "start_here";
 /// The Topic option that removes the page and draws none; it is not a page.
@@ -41,13 +42,18 @@ impl Host for Counted<'_> {
 }
 
 /// Reads `topic` and lays its page out (refused naming `topic` when it is neither a topic of
-/// TOPICS nor `close`, before any host call). Then: `storage.get` and `component.list`; removes
-/// a page already in the design ([`shown::page_in_design`]); for a topic draws the page in the
-/// root component (activating the root for the drawing and the user's active component again
-/// after it), records it in the plugin's document and turns the camera onto it, replying
-/// {"topic", "shown": true, "host_calls"}; for `close` writes the document back without the
-/// record (none at all when the record was all it held) and asks for Home, replying {"topic":
-/// "close", "shown": false, "removed", "host_calls"}. The gears data is written back as read.
+/// TOPICS nor `close`, before any host call). Then `storage.get`, read as every entry reads it (a
+/// document this version cannot read, or one saved by a newer version, fails the run before
+/// anything changes; a read-only one is refused, naming `topic`), `component.list` and
+/// `document.inspect`. A page already in the design is removed ([`shown::remove`]); one the user
+/// built on is refused, naming the user's feature, before anything changes. For a topic: the page
+/// is drawn in the root component under the first free series of names
+/// ([`shown::PageNames::free`]), with the root activated for the drawing and the user's active
+/// component (at its exact placement) again after it; the record is written into the document as
+/// read and the camera turned onto the page: {"topic", "shown": true, "host_calls"}. For `close`:
+/// the document is written back without the record, exactly as it was before the first page
+/// (`null` when the record was all it held), and Home is asked for: {"topic": "close", "shown":
+/// false, "removed", "host_calls"}. The gears data is never parsed into anything written back.
 pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
     let topic = match params.get("topic") {
         None | Some(Value::Null) => Some(topics::find(DEFAULT_TOPIC).ok_or_else(|| refuse(format!("the default topic {DEFAULT_TOPIC} is not in the manual")))?),
@@ -64,10 +70,23 @@ pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> 
         None => None,
     };
     let mut host = Counted { host, calls: 0 };
-    let mut document = host.run("storage.get", json!({}))?["document"].clone();
+    let stored = host.run("storage.get", json!({}))?;
+    // as every entry reads it: what cannot be read, or was saved by a newer version, is refused
+    let store = Store::from_reply(&stored)?;
+    if store.formats.read_only {
+        return Err(refuse("the Gears data in this design is read-only, so the manual cannot record its page here".into()));
+    }
+    let mut document = stored["document"].clone();
     let list = host.run("component.list", json!({}))?;
-    let targets = shown::page_in_design(&mut host, document.get(shown::RECORD_KEY), &shown::root_sketches(&list))?;
-    let removed = shown::delete(&mut host, targets)?;
+    let root = shown::root_sketches(&list);
+    let held = shown::Inspected::read(&mut host)?;
+    let removal = shown::remove(&mut host, store.manual_page.as_ref(), &root, &held)?;
+    if !removal.kept_by.is_empty() {
+        return Err(refuse(format!(
+            "the manual's page cannot be replaced or removed: {}; delete that or build it on a sketch of your own, then run the manual again",
+            shown::built_on_words(&removal.kept_by)
+        )));
+    }
     let recorded = document.as_object_mut().and_then(|d| d.remove(shown::RECORD_KEY)).is_some();
     let (Some(topic), Some(items)) = (topic, items) else {
         if recorded {
@@ -75,17 +94,26 @@ pub fn manual(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> 
             host.run("storage.set", json!({"document": if empty { Value::Null } else { document }}))?;
         }
         host.run("view.home", json!({}))?;
-        return Ok(json!({"topic": CLOSE, "shown": false, "removed": removed, "host_calls": host.calls}));
+        return Ok(json!({"topic": CLOSE, "shown": false, "removed": removal.removed, "host_calls": host.calls}));
     };
+    // the names the page may take: none another sketch or feature still holds
+    let gone: Vec<String> = if removal.removed { shown::page_sketches(store.manual_page.as_ref(), &root, &held).into_iter().map(|s| s.name).collect() } else { Vec::new() };
+    let taken: Vec<String> = held.names().into_iter().filter(|n| !gone.contains(n)).collect();
+    let names = shown::PageNames::free(&taken, render::sketch_count(&items));
     let active = list["active"].as_u64().filter(|id| *id != 0);
     if active.is_some() {
-        host.run("component.activate.parent", json!({}))?;
+        host.run("component.activate", json!({"component": 0}))?;
     }
-    let drawn = render::render(&mut host, &items)?;
+    let drawn = render::render(&mut host, &items, names)?;
     if let Some(id) = active {
-        host.run("component.activate", json!({"component": id}))?;
+        // back to the user's component at the exact placement they had active
+        let mut again = json!({"component": id});
+        if let Some(occurrence) = list["active_path"].as_array().and_then(|p| p.last()) {
+            again["occurrence"] = occurrence.clone();
+        }
+        host.run("component.activate", again)?;
     }
-    if !document.is_object() {
+    if document.is_null() {
         document = json!({});
     }
     document[shown::RECORD_KEY] = shown::record(&drawn);
@@ -174,7 +202,7 @@ mod tests {
             host.calls.clear();
             let reply = manual(&mut host, &json!({"topic": CLOSE})).unwrap();
             assert_eq!(reply["removed"], false);
-            assert_eq!(commands(&host), ["storage.get", "component.list", "view.home"]);
+            assert_eq!(commands(&host), ["storage.get", "component.list", "document.inspect", "view.home"]);
         }
     }
 
@@ -182,16 +210,99 @@ mod tests {
     fn a_page_drawn_without_a_record_is_closed_by_its_names_and_a_lookalike_survives() {
         let mut host = FakeHost::default();
         manual(&mut host, &json!({"topic": "teeth"})).unwrap();
+        // the record lost (an older Gears saved over it)
         host.document = Value::Null;
         host.run("sketch.create", json!({"name": "Manual Text notes"})).unwrap();
-        manual(&mut host, &json!({"topic": CLOSE})).unwrap();
+        let reply = manual(&mut host, &json!({"topic": CLOSE})).unwrap();
+        assert_eq!(reply["removed"], true);
         assert_eq!(root(&host), ["Manual Text notes"]);
-        // a lone sketch of a page's name is the user's
-        manual(&mut host, &json!({"topic": CLOSE})).unwrap();
+        assert_eq!(host.document, Value::Null);
+    }
+
+    /// A sketch's name is unique in the design: with a user's sketch of a page's name, the page
+    /// takes the next free series of names, and removal goes by the record.
+    #[test]
+    fn a_page_is_drawn_under_free_names_beside_a_users_sketch_of_a_page_name() {
+        let mut host = FakeHost::default();
         host.run("sketch.create", json!({"name": "Manual Text"})).unwrap();
         manual(&mut host, &json!({"topic": "teeth"})).unwrap();
+        let names = root(&host);
+        assert_eq!(names[..3], ["Manual Text", "Manual Picture (2)", "Manual Text (2)"]);
+        assert!(names[3..].iter().all(|n| n.starts_with("Manual Text ") && n.ends_with(" (2)")), "{names:?}");
+        // a second page replaces it, back under the same free series
+        manual(&mut host, &json!({"topic": "backlash"})).unwrap();
+        assert_eq!(root(&host)[..3], ["Manual Text", "Manual Picture (2)", "Manual Text (2)"]);
         manual(&mut host, &json!({"topic": CLOSE})).unwrap();
-        assert_eq!(root(&host), ["Manual Text notes", "Manual Text"]);
+        assert_eq!(root(&host), ["Manual Text"]);
+        assert_eq!(host.document, Value::Null);
+    }
+
+    /// The user built on the page: the manual refuses, naming the feature, and changes nothing.
+    #[test]
+    fn a_page_the_user_built_on_is_neither_replaced_nor_closed() {
+        let mut host = FakeHost::default();
+        manual(&mut host, &json!({"topic": "teeth"})).unwrap();
+        host.build_on("Manual Picture", "My Plate");
+        let before = (host.root_sketches.clone(), host.built_on.clone(), host.document.clone());
+        for topic in ["backlash", CLOSE] {
+            let Err(EntryError::Invalid(e)) = manual(&mut host, &json!({"topic": topic})) else { panic!("{topic}") };
+            assert_eq!(e.field, "topic");
+            assert!(e.reason.contains("\"My Plate\" is built on its sketch \"Manual Picture\""), "{}", e.reason);
+            assert_eq!((host.root_sketches.clone(), host.built_on.clone(), host.document.clone()), before);
+        }
+        // once the user's feature is gone, Close removes the page
+        host.built_on.clear();
+        assert_eq!(manual(&mut host, &json!({"topic": CLOSE})).unwrap()["removed"], true);
+        assert!(host.root_sketches.is_empty());
+    }
+
+    /// Data the plugin cannot read, saved by a newer Gears, or read-only: refused before any
+    /// change; the stored data stays as it was.
+    #[test]
+    fn stored_data_it_cannot_write_is_refused_and_left_alone() {
+        for document in [json!(5), json!({"gears": 5})] {
+            let mut host = FakeHost::default();
+            host.document = document.clone();
+            assert!(matches!(manual(&mut host, &json!({"topic": "teeth"})), Err(EntryError::Host(_))), "{document}");
+            assert_eq!(host.document, document);
+            assert!(host.root_sketches.is_empty());
+        }
+        struct ReadOnly(FakeHost);
+        impl Host for ReadOnly {
+            fn run(&mut self, command: &str, params: Value) -> Result<Value, HostError> {
+                let mut reply = self.0.run(command, params)?;
+                if command == "storage.get" {
+                    reply["read_only"] = json!(true);
+                }
+                Ok(reply)
+            }
+            fn open_form(&mut self, entry: &str, params: Value) -> Result<(), HostError> {
+                self.0.open_form(entry, params)
+            }
+        }
+        let mut host = ReadOnly(FakeHost::default());
+        let Err(EntryError::Invalid(e)) = manual(&mut host, &json!({"topic": "teeth"})) else { panic!() };
+        assert!(e.field == "topic" && e.reason.contains("read-only"), "{}", e.reason);
+        assert_eq!(host.0.calls.len(), 1);
+    }
+
+    /// A component two levels down is active: the page is drawn in the root (activated by id 0,
+    /// not one level up) and the user's component is activated again at its exact placement.
+    #[test]
+    fn a_nested_active_component_is_put_back_exactly() {
+        let mut host = FakeHost::default();
+        host.parts = vec![
+            FakeComponent { name: "A".into(), id: 1, occurrence_id: 2, ..FakeComponent::default() },
+            FakeComponent { name: "B".into(), id: 3, occurrence_id: 4, ..FakeComponent::default() },
+        ];
+        host.active = Some(1);
+        host.active_path = vec![2, 4];
+        manual(&mut host, &json!({"topic": "teeth"})).unwrap();
+        assert_eq!(host.active, Some(1));
+        assert!(host.parts.iter().all(|p| p.sketches.is_empty()));
+        assert!(!host.root_sketches.is_empty());
+        let activations: Vec<&Value> = host.calls.iter().filter(|(c, _)| c.starts_with("component.activate")).map(|(_, p)| p).collect();
+        assert_eq!(activations, [&json!({"component": 0}), &json!({"component": 3, "occurrence": 4})]);
     }
 
     #[test]
@@ -241,9 +352,12 @@ mod tests {
             if active.is_some() {
                 let order = commands(&host);
                 let at = |c: &str| order.iter().position(|o| *o == c).unwrap();
-                assert!(at("component.activate.parent") < at("sketch.create"));
-                assert!(order.iter().rposition(|o| *o == "sketch.finish").unwrap() < at("component.activate"));
-                assert_eq!(host.calls[at("component.activate")].1, json!({"component": 2}));
+                let activations: Vec<usize> = order.iter().enumerate().filter(|(_, o)| **o == "component.activate").map(|(i, _)| i).collect();
+                assert_eq!(activations.len(), 2);
+                assert_eq!(host.calls[activations[0]].1, json!({"component": 0}));
+                assert!(activations[0] < at("sketch.create"));
+                assert!(order.iter().rposition(|o| *o == "sketch.finish").unwrap() < activations[1]);
+                assert_eq!(host.calls[activations[1]].1, json!({"component": 2}));
             } else {
                 assert!(!commands(&host).iter().any(|c| c.starts_with("component.activate")));
             }

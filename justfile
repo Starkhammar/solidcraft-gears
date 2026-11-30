@@ -162,7 +162,11 @@ manual-pages *topics: build
 #   no body and no gears data; the same two runs without Close leave exactly the second page's
 #   sketches (the control: a missing page fails);
 # - a run and then Create on spur-pair.sc leave the same bodies, sketches, timeline and gears data
-#   as Create alone (the placement ids aside: the page took timeline ids).
+#   as Create alone (the placement ids aside: the page took timeline ids);
+# - a design saved with a page and opened again: Create removes it, Undo brings it back, Redo
+#   removes it again;
+# - a page the user extruded: Create leaves it with a warning and the extrude stays; Close is
+#   refused, naming the extrude.
 manual-check: build
     #!/bin/sh
     set -e
@@ -208,6 +212,35 @@ manual-check: build
         echo "run, Create: the same bodies, sketches, timeline and gears data as Create alone, no page"
     else
         echo "run, Create: FAILED, it differs from Create alone ($out/page-create.out, $out/create.out)"; exit 1
+    fi
+    # a design saved with a page and opened again: Create removes the page; Undo brings page and
+    # record back, Redo removes them again
+    run manual '{"topic": "teeth"}' | jq -s '{commands: .}' > $out/page.json
+    rm -f $out/page.sc
+    solidcraft-cli run $out/page.json --in gears/tests/spur-pair.sc --save $out/page.sc --quiet
+    inspect='{"command": "document.inspect", "params": {"timeline": "summary", "bodies": false}}'
+    stored='{"command": "storage.get", "params": {"plugin": "gears"}}'
+    { run create '{"pos_x": 120}'; echo "$inspect"; echo "$stored"; echo '{"command": "edit.undo", "params": {}}'; echo "$inspect"; echo "$stored"; \
+      echo '{"command": "edit.redo", "params": {}}'; echo "$inspect"; echo "$stored"; } | jq -s '{commands: .}' > $out/reopened.json
+    solidcraft-cli run $out/reopened.json --in $out/page.sc --results --json-out $out/reopened.results --quiet
+    page='[.timeline[].name | select(startswith("Manual "))] | length'
+    if jq -e "(.[1] | $page) == 0 and (.[2].document | has(\"manual_page\") | not) and (.[4] | $page) > 2 and (.[5].document | has(\"manual_page\")) and (.[7] | $page) == 0 and (.[8].document | has(\"manual_page\") | not) and (.[8].document.gears | length) == 3" $out/reopened.results > /dev/null; then
+        echo "saved with a page, reopened, Create: no page; Undo: page and record back; Redo: gone again"
+    else
+        echo "reopened design: FAILED ($out/reopened.results)"; exit 1
+    fi
+    # the user built on the page: Create leaves it, warns and keeps the user's feature; Close is refused
+    { run manual '{"topic": "teeth"}'; echo '{"command": "solid.extrude", "params": {"sketch": "Manual Picture", "distance": 3, "operation": "new", "name": "My Extrude", "body_name": "My Plate"}}'; \
+      run create '{"pos_x": 120}'; echo "$inspect"; } | jq -s '{commands: .}' > $out/built-on.json
+    rm -f $out/built-on.sc
+    solidcraft-cli run $out/built-on.json --results --json-out $out/built-on.results --save $out/built-on.sc --quiet
+    run manual '{"topic": "close"}' | jq -s '{commands: .}' > $out/built-on-close.json
+    if jq -e '(.[2].result.warnings | map(.code) | index("manual_page_kept")) != null and ([.[3].timeline[].name] | index("My Extrude")) != null and ([.[3].timeline[].name] | index("Manual Picture")) != null' $out/built-on.results > /dev/null \
+        && ! solidcraft-cli run $out/built-on-close.json --in $out/built-on.sc --quiet 2> $out/built-on-close.err \
+        && grep -q 'your feature "My Extrude" is built on its sketch "Manual Picture"' $out/built-on-close.err; then
+        echo "built on the page: Create leaves it and warns, the user's extrude stays; Close is refused, naming it"
+    else
+        echo "built on the page: FAILED ($out/built-on.results, $out/built-on-close.err)"; exit 1
     fi
     failed=""
     for t in $(jq -r '.runtime.entries[] | select(.name == "manual") | .input_schema.properties.topic.oneOf[].const | select(. != "close")' gears/plugin.json); do

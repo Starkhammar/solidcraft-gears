@@ -16,7 +16,7 @@
       "component.create", "component.activate", "component.activate.parent", "component.rename", "occurrence.ground", "occurrence.move",
       "joint.as_built", "joint.gear", "joint.rack_pinion", "joint.list",
       "timeline.delete", "component.list",
-      "storage.get", "storage.set", "document.inspect", "view.fit", "view.apply", "view.home"
+      "storage.get", "storage.set", "document.inspect", "timeline.dependents", "view.fit", "view.apply", "view.home"
     ],
     "entries": [{
       "name": "create",
