@@ -2,7 +2,7 @@
   "id": "gears",
   "name": "Gears",
   "version": "0.3.0",
-  "description": "Make spur, helical, herringbone and double helical gears, ring gears and racks for 3D printing; mate partners on parallel or crossed axes, in a ring, on a rack or on one shaft, linked to turn together; edit them; a manual shows each field.",
+  "description": "Make spur, helical, herringbone and double helical gears, ring gears and racks for 3D printing; mate partners on parallel or crossed axes, in a ring, on a rack or on a shaft, linked to turn together; edit them; a manual explains the fields.",
   "capabilities": ["commands@0.2", "storage@0.1", "forms@0.1"],
   "runtime": {
     "module": "gears.wasm",
