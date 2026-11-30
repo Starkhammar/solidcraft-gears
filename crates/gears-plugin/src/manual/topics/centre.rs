@@ -18,7 +18,7 @@ use crate::build::teeth::Built;
 use crate::frame::{Axis, Frame};
 use crate::host::{Host, HostError};
 use crate::manual::draw::{arc, arrowhead, circle, dialog, dialog_default, dimension, gear, label, narrow_dimension};
-use crate::manual::draw::{cleared, hatch, radial_dimension, transform};
+use crate::manual::draw::{cleared, hatch, radial_dimension, relabelled, transform};
 use crate::manual::page::{item_extent, num, Align, Item, Page, Rect, P, LABEL_HEIGHT};
 
 /// Where two variants stand side by side.
@@ -31,17 +31,6 @@ fn line(points: Vec<P>) -> Item {
 fn on(centre: P, radius: f64, deg: f64) -> P {
     let a = deg.to_radians();
     [centre[0] + radius * a.cos(), centre[1] + radius * a.sin()]
-}
-
-/// A dimension's items with its label moved: its top at `to`, aligned by `how`.
-fn relabelled(items: Vec<Item>, to: P, how: Align) -> Vec<Item> {
-    items
-        .into_iter()
-        .map(|item| match item {
-            Item::Text { text, height, .. } => Item::Text { text, at: to, height, align: how },
-            other => other,
-        })
-        .collect()
 }
 
 /// A host that keeps every call and answers each with one new curve, as SolidCraft's sketch

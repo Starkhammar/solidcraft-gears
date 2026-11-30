@@ -35,6 +35,30 @@ pub fn dialog(params: serde_json::Value) -> GearSpec {
     crate::params::read_create(&params).expect("the page's gear is readable").spec
 }
 
+/// The gear the Create dialog makes with `params` and its defaults for the rest, or why it cannot
+/// be read: for a page that must not panic in a preview.
+pub fn read_gear(params: serde_json::Value) -> Result<GearSpec, String> {
+    crate::params::read_create(&params).map(|p| p.spec).map_err(|e| format!("{}: {}", e.field, e.reason))
+}
+
+/// A dimension's items with its label moved: its top at `to`, aligned by `how`.
+pub fn relabelled(items: Vec<Item>, to: P, how: Align) -> Vec<Item> {
+    items
+        .into_iter()
+        .map(|item| match item {
+            Item::Text { text, height, .. } => Item::Text { text, at: to, height, align: how },
+            other => other,
+        })
+        .collect()
+}
+
+/// The items moved together so that the rectangle they take is centred in `frame`.
+pub fn centred(items: Vec<Item>, frame: Rect) -> Vec<Item> {
+    let Some(all) = items.iter().map(super::page::item_extent).reduce(|a, b| a.union(&b)) else { return items };
+    let by = [0, 1].map(|i| (frame.min[i] + frame.max[i]) / 2.0 - (all.min[i] + all.max[i]) / 2.0);
+    items.into_iter().map(|i| moved(i, by)).collect()
+}
+
 /// An item moved by `by`.
 pub fn moved(item: Item, by: P) -> Item {
     match item {

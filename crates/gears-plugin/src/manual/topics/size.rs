@@ -9,23 +9,12 @@ use gear_math::spec::{GearSpec, Hand, MAX_TIP_DIAMETER, MAX_TWIST_TURNS};
 use serde_json::json;
 
 use crate::manual::draw::{angle_dimension, arrowhead, dialog, dialog_default, dimension, gap_dimension, gear, label, leader};
-use crate::manual::draw::{arc, moved, teeth_row};
+use crate::manual::draw::{arc, moved, relabelled, teeth_row};
 use crate::manual::draw::{radial_dimension, rack, ring, side_view, ARROW_LENGTH};
 use crate::manual::page::{item_extent, num, Align, Item, Page, P, LABEL_HEIGHT};
 
 fn line(points: Vec<P>, construction: bool) -> Item {
     Item::Line { points, construction }
-}
-
-/// A dimension's items with its label moved: its top at `to`, aligned by `how`.
-fn relabelled(items: Vec<Item>, to: P, how: Align) -> Vec<Item> {
-    items
-        .into_iter()
-        .map(|item| match item {
-            Item::Text { text, height, .. } => Item::Text { text, at: to, height, align: how },
-            other => other,
-        })
-        .collect()
 }
 
 fn face_width_gears() -> [GearSpec; 3] {
