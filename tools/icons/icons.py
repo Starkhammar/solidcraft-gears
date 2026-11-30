@@ -221,6 +221,7 @@ def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE), fill_of=None
     of the sides and of a blue end face."""
     faces = []
     along = dot(frame.w, VIEW)                  # how far a section at w lies towards the viewer
+    base = dot(frame.o, frame.w)                # where w = 0 lies along the axis line
     for pts in contours:
         n = len(pts)
         ring = [[frame.world(*p, w) for p in rot(pts, t)] for w, t in sections]
@@ -236,7 +237,7 @@ def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE), fill_of=None
                     q, normal = q[::-1], tuple(-c for c in normal)
                 fill = (fill_of(contours.index(pts), i) if fill_of else None) or shade(normal, sides)
                 face = Face(q, fill, edge, normal)
-                face.layer = along * (sections[j][0] + sections[j + 1][0]) / 2
+                face.layer = along * (base + (sections[j][0] + sections[j + 1][0]) / 2)
                 faces.append(face)
     for (w, t), fill, sign in ((sections[0], caps[0], -1), (sections[-1], caps[1], 1)):
         if fill is None:
@@ -249,7 +250,7 @@ def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE), fill_of=None
             if dot(newell(poly), normal) < 0:
                 poly = poly[::-1]
             face = Face(poly, fill, bold if fill == FACE else edge, normal)
-            face.layer = along * w + sign * abs(along) * 1e-3   # just outside the end slab
+            face.layer = along * (base + w) + sign * abs(along) * 1e-3   # just outside the end slab
             faces.append(face)
     return faces
 
@@ -371,11 +372,126 @@ def scene(faces, project=None):
     an end face just outside it), measured towards the viewer: slabs are parted by planes across
     the axis, so they are drawn in layer order, and only the faces within a slab need the BSP tree."""
     mark_lines(faces)
+    return drawn(ordered_faces(faces), project)
+
+
+def ordered_faces(faces):
+    """The faces turned to the viewer, back to front (one axis: slabs, a BSP tree within each)."""
     seen = [f for f in faces if dot(f.n, VIEW) > EPS]
     layers = {}
     for f in seen:
         layers.setdefault(round(f.layer, 6), []).append(f)
-    ordered = [g for layer in sorted(layers) for g in bsp_order(layers[layer])]
+    return [g for layer in sorted(layers) for g in bsp_order(layers[layer])]
+
+
+def bodies_scene(bodies, project):
+    """Shapes for solids on different axes: each body ordered on its own axis, then the two
+    orders merged so that wherever faces of different bodies overlap on screen the farther is
+    drawn first (the depth of their planes at a point of the overlap decides), and faces of one
+    body that overlap keep their order. Raises if no such order exists."""
+    for faces in bodies:
+        mark_lines(faces)
+    lists = [ordered_faces(faces) for faces in bodies]
+    hulls = {id(f): pieces(f, project) for l in lists for f in l}
+    after = {id(f): set() for l in lists for f in l}          # faces that must come after f
+    before = {id(f): 0 for l in lists for f in l}
+    def must(a, b):
+        if id(b) not in after[id(a)]:
+            after[id(a)].add(id(b))
+            before[id(b)] += 1
+    for l in lists:                     # within a body: overlapping faces keep their order
+        for k, a in enumerate(l):
+            for b in l[k + 1:]:
+                if overlap(hulls[id(a)], hulls[id(b)]):
+                    must(a, b)
+    for i in range(len(lists)):
+        for j in range(i + 1, len(lists)):
+            for a in lists[i]:
+                for b in lists[j]:
+                    point = overlap(hulls[id(a)], hulls[id(b)])
+                    if point is None:
+                        continue
+                    if depth_at(a, point) < depth_at(b, point):
+                        must(a, b)
+                    else:
+                        must(b, a)
+    faces = {id(f): f for l in lists for f in l}
+    rank = {id(f): k for l in lists for k, f in enumerate(l)}
+    ready = sorted((k for k in faces if before[k] == 0), key=lambda k: rank[k])
+    out = []
+    while ready:
+        k = ready.pop(0)
+        out.append(faces[k])
+        for m in after[k]:
+            before[m] -= 1
+            if before[m] == 0:
+                ready.append(m)
+        ready.sort(key=lambda k: rank[k])
+    if len(out) != len(faces):
+        raise ValueError("the bodies' faces overlap in a cycle")
+    return drawn(out, project)
+
+
+def pieces(face, project):
+    """The face on screen as convex pieces: itself when convex, else (an end face of a gear,
+    star-shaped about its centre) the fan of triangles from its centre."""
+    pts = [project(*p) for p in face.pts]
+    n = len(pts)
+    turns = [(pts[(k + 1) % n][0] - pts[k][0]) * (pts[(k + 2) % n][1] - pts[k][1])
+             - (pts[(k + 1) % n][1] - pts[k][1]) * (pts[(k + 2) % n][0] - pts[k][0]) for k in range(n)]
+    if all(t >= -1e-9 for t in turns) or all(t <= 1e-9 for t in turns):
+        return [hull(pts)]
+    c = (sum(x for x, _ in pts) / n, sum(y for _, y in pts) / n)
+    return [hull([c, pts[k], pts[(k + 1) % n]]) for k in range(n)]
+
+
+def overlap(a, b):
+    """A point where two faces' convex pieces overlap on screen, or None."""
+    for pa in a:
+        for pb in b:
+            if len(pa) < 3 or len(pb) < 3 or apart(pa, pb, 0.0):
+                continue
+            point = inside_both(pa, pb)
+            if point is not None:
+                return point
+    return None
+
+
+def inside_both(a, b):
+    """A point inside two convex polygons that overlap (the centre of their intersection)."""
+    poly = a
+    for k in range(len(b)):
+        (x1, y1), (x2, y2) = b[k], b[(k + 1) % len(b)]
+        side = lambda p: (x2 - x1) * (p[1] - y1) - (y2 - y1) * (p[0] - x1)
+        cut = []
+        for m in range(len(poly)):
+            p, q = poly[m], poly[(m + 1) % len(poly)]
+            sp, sq = side(p), side(q)
+            if sp >= 0:
+                cut.append(p)
+            if (sp >= 0) != (sq >= 0):
+                t = sp / (sp - sq)
+                cut.append((p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])))
+        poly = cut
+        if len(poly) < 3:
+            return None
+    area = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1])) / 2
+    if abs(area) < 1e-6:
+        return None
+    return (sum(x for x, _ in poly) / len(poly), sum(y for _, y in poly) / len(poly))
+
+
+def depth_at(face, point):
+    """How far towards the viewer the face's plane lies at a point of the screen (view())."""
+    sx, sy = point
+    x = (2 * sy / 3 - sx / C30) / 2
+    y = (2 * sy / 3 + sx / C30) / 2
+    p0 = (x, y, -2 * sy / 3)                # on the screen point's line of sight
+    return (face.d - dot(face.n, p0)) / dot(face.n, VIEW)
+
+
+def drawn(ordered, project):
+    """The shapes of ordered faces: each filled, then its outlined edges."""
     shapes = []
     for f in ordered:
         pts = [(project or iso)(*p) for p in f.pts]
@@ -471,6 +587,7 @@ def icon_gear():
 
 MESHES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "meshes")
 TIP_FILL, FLANK_FILL, ROOT_FILL = MID, LIGHT, DARK
+GROOVE_FILL = OUT                       # a double helical gear's groove: dark, it reads as a gap
 SIDE_LINE, TOP_LINE = 1.3, 1.8
 
 
@@ -511,10 +628,28 @@ def chosen(secs, most=math.radians(16)):
     return keep + [secs[-1]]
 
 
-def plugin_gear(name, tol=0.3):
-    """The faces of a plugin gear (tools/icons/meshes/<name>.json), centred on the origin, and
-    its bore radius and top height."""
-    data = json.load(open(os.path.join(MESHES, name + ".json")))
+AZIMUTH = math.radians(float(os.environ.get("ICON_AZIMUTH", "105")))
+
+
+def standing(height, centre=(0.0, 0.0, 0.0), azimuth=None):
+    """The frame that stands a plugin gear on edge: its axis (the plugin's z) horizontal at the
+    azimuth (from +x towards +y), its blue upper face out along it, its first face up; the gear's
+    middle at centre. A rotation, so a right hand stays a right hand."""
+    a = AZIMUTH if azimuth is None else azimuth
+    w = (math.cos(a), math.sin(a), 0.0)
+    u = (0.0, 0.0, 1.0)
+    v = (math.sin(a), -math.cos(a), 0.0)
+    origin = tuple(centre[k] - w[k] * height / 2 for k in range(3))
+    return Frame(origin, u, v, w)
+
+
+def load(name):
+    return json.load(open(os.path.join(MESHES, name + ".json")))
+
+
+def plugin_gear(data, frame, tol=0.3, most=math.radians(16)):
+    """The faces of a plugin gear (data from tools/icons/meshes/<name>.json) in the frame (its
+    origin the centre of the gear's lower face, w its axis), and the shapes of its bore."""
     pts = simplified([tuple(p) for p in data["outline"]], tol)
     radii = [math.hypot(*p) for p in pts]
     tip, root = max(radii), min(radii)
@@ -522,26 +657,24 @@ def plugin_gear(name, tol=0.3):
         (x1, y1), (x2, y2) = pts[i], pts[(i + 1) % len(pts)]
         r = math.hypot((x1 + x2) / 2, (y1 + y2) / 2)
         return TIP_FILL if r > tip - 0.3 else ROOT_FILL if r < root + 0.3 else FLANK_FILL
-    h = data["height"]
-    frame = Frame((0.0, 0.0, -h / 2), (1, 0, 0), (0, 1, 0), (0, 0, 1))
     faces = []
     rows = data["rows"]
     for k, (a, b) in enumerate(rows):
-        secs = [s for s in data["sections"] if a - 1e-6 <= s[0] <= b + 1e-6]
-        secs = chosen(secs)
-        caps = (None, FACE if k == len(rows) - 1 else ROOT_FILL)
+        secs = chosen([s for s in data["sections"] if a - 1e-6 <= s[0] <= b + 1e-6], most)
+        caps = (None, FACE if k == len(rows) - 1 else GROOVE_FILL)
         faces += solid([pts], frame, [tuple(s) for s in secs], caps=caps, fill_of=fill_of,
                        edge=SIDE_LINE, bold=TOP_LINE)
     if len(rows) == 2:                  # the groove between the rows
         faces += solid([circle(data["groove_radius"], 52)], frame, [(rows[0][1], 0.0), (rows[1][0], 0.0)],
-                       caps=(None, None), fill_of=lambda c, i: ROOT_FILL, edge=SIDE_LINE)
-    return faces, data["bore"], h / 2
+                       caps=(None, None), fill_of=lambda c, i: GROOVE_FILL, edge=SIDE_LINE)
+    rb, h = data["bore"], data["height"]
+    rim = [view(*frame.world(rb * math.cos(t), rb * math.sin(t), h)) for t in (2 * math.pi * k / 40 for k in range(40))]
+    return faces, [(HOLE, None, rim), ("none", TOP_LINE, rim)]
 
 
 def plugin_icon(title, name):
-    faces, rb, top = plugin_gear(name)
-    rim = [view(rb * math.cos(a), rb * math.sin(a), top) for a in (2 * math.pi * k / 40 for k in range(40))]
-    bore_shapes = [(HOLE, None, rim), ("none", TOP_LINE, rim)]
+    data = load(name)
+    faces, bore_shapes = plugin_gear(data, standing(data["height"]))
     return title, scene(faces, view) + bore_shapes, 1
 
 
@@ -578,44 +711,88 @@ def icon_rack():
     return "Rack", prism([ccw(outline)], AXIS_X, -6.5, 6.5)
 
 
-def pair(r1, z1, r2, z2, t=12.0, rb1=5.0, rb2=4.0):
-    """Two gears on parallel axes (x), side by side on the screen, teeth interleaved."""
-    d = r1 + r2                                       # pitch radii touch
-    dirn = (-1 / math.sqrt(1.25), -0.5 / math.sqrt(1.25))   # (y, z) that runs to the right on screen
-    c2 = (dirn[0] * d, dirn[1] * d)
-    toward = math.atan2(dirn[1], dirn[0])
-    g1 = gear(AXIS_X, z=z1, ro=r1 + 3.5, ri=r1 - 3.5, t=t, rb=rb1, phase=toward)
-    g2 = gear(moved(AXIS_X, (0.0, c2[0], c2[1])), z=z2, ro=r2 + 3.5, ri=r2 - 3.5, t=t, rb=rb2,
-              phase=toward + math.pi + math.pi / z2)
-    # the nearer one (larger y + z) last
-    return (g1 + g2) if (c2[0] + c2[1]) > 0 else (g2 + g1)
+def pair_icon(title, name, tol=0.3):
+    """A pair of the plugin's gears on parallel axes, one placed by mate (meshes with) from the
+    other, from one mesh (tools/icons/meshes/<name>.json): stood up like the type icons and turned
+    about their axis so that the partner sits to the right on screen. On parallel axes the slabs
+    of both order them together."""
+    data = load(name)
+    first, second = data["gears"]
+    stand = standing(first["height"])
+    toward = second["frame"]["origin"]                # the partner's centre, from the first's
+    def screen_angle(t):
+        c, s_ = math.cos(t), math.sin(t)
+        d = tuple(toward[0] * (c * stand.u[k] + s_ * stand.v[k]) + toward[1] * (-s_ * stand.u[k] + c * stand.v[k])
+                  for k in range(3))
+        sx, sy = view(*d)
+        return math.atan2(sy, sx)
+    t = min((math.radians(k) for k in range(360)), key=lambda t: abs(screen_angle(t) - math.radians(12)))
+    c, s_ = math.cos(t), math.sin(t)
+    u = tuple(c * stand.u[k] + s_ * stand.v[k] for k in range(3))
+    v = tuple(-s_ * stand.u[k] + c * stand.v[k] for k in range(3))
+    place = Frame(stand.o, u, v, stand.w)            # a rotation about the axis: still a true mesh
+    faces, bores = [], []
+    for g in data["gears"]:
+        f = g["frame"]
+        frame = Frame(place.world(*f["origin"]), place.vec(*f["u"]), place.vec(*f["v"]), place.vec(*f["w"]))
+        body, bore_shapes = plugin_gear(g, frame, tol=tol)
+        faces += body
+        bores += bore_shapes
+    return title, scene(faces, view) + bores, 1
 
 
 def icon_mesh():
-    return "Meshes with", pair(20.0, 9, 20.0, 9)
+    # the plugin's spur gear (module 2, 13 teeth, 8 wide, bore 5) and its mate partner of 13 teeth
+    return pair_icon("Meshes with", "mesh")
 
 
 def icon_mate():
-    return "Mate", pair(24.0, 11, 13.0, 6, rb2=3.5)
+    # the plugin's spur gear of 20 teeth and its mate partner of 11 teeth (module 2, 8 wide)
+    return pair_icon("Mate", "mate")
 
 
 def icon_crossed():
-    # one gear standing (axis x, blue face right-front), its partner lying flat (axis z, blue face
-    # up) to its upper right: their axes cross at right angles, the line between them along y
-    ra, rb = 18.0, 13.0
-    d = ra + rb
-    standing = gear(AXIS_X, z=9, ro=ra + 3.5, ri=ra - 3.5, t=11.0, rb=5.0, phase=math.pi)
-    lying = gear(moved(AXIS_Z, (0.0, -d, 0.0)), z=7, ro=rb + 3.5, ri=rb - 3.5, t=9.0, rb=4.0,
-                 phase=math.pi / 2 + math.pi / 7)
-    return "Meshes with, crossed axes", lying + standing
+    # The plugin's crossed pair: a right-hand helical gear (module 2, 12 teeth, helix 45, 12 wide,
+    # bore 5) and the partner mate places on crossed axes (the same gear; shaft angle 90), from one
+    # mesh (tools/icons/meshes/crossed.json). The pair is turned as one so that the first gear
+    # stands like the type icons; the partner then lies above it, its axis across.
+    data = load("crossed")
+    first = data["gears"][0]
+    place = standing(first["height"], centre=(0.0, 0.0, -12.0))     # the plugin's world, stood up
+    shapes, bodies = [], []
+    for g in data["gears"]:
+        f = g["frame"]
+        frame = Frame(place.world(*f["origin"]), place.vec(*f["u"]), place.vec(*f["v"]), place.vec(*f["w"]))
+        faces, bore_shapes = plugin_gear(g, frame, tol=0.45, most=math.radians(21))   # drawn smaller
+        bodies.append(faces)
+        shapes += bore_shapes
+    drawn_bodies = bodies_scene(bodies, view)
+    return "Meshes with, crossed axes", drawn_bodies + shapes, 1
 
 
 def icon_shaft():
-    # two gears lying flat, stacked on one upright shaft that shows between and above them
-    shaft = lambda w0, w1, cap: prism([circle(4.5, 32)], AXIS_Z, w0, w1, cap=cap, smooth=(0,))
-    big = gear(moved(AXIS_Z, (0.0, 0.0, -11.0)), z=10, ro=26.0, ri=20.0, t=7.0, rb=0)
-    small = gear(moved(AXIS_Z, (0.0, 0.0, 11.0)), z=7, ro=15.0, ri=10.5, t=7.0, rb=0)
-    return "On the same shaft", big + shaft(-7.5, 7.5, None) + small + shaft(14.5, 26.0, WHITE)
+    # two of the plugin's spur gears (module 2: 22 teeth 10 wide, 13 teeth 14 wide) standing side
+    # by side on one shaft, the shaft showing between and beyond them; on one axis, so the slabs
+    # of all three order them
+    big, small = load("spur-22"), load("spur")
+    gap, out = 12.0, 9.0
+    hb, hs = big["height"], small["height"]
+    centre_b = -(hb + gap + hs) / 2 + hb / 2
+    centre_s = centre_b + hb / 2 + gap + hs / 2
+    a = AZIMUTH
+    axis = (math.cos(a), math.sin(a), 0.0)
+    at = lambda c: tuple(axis[k] * c for k in range(3))
+    fb, fs = standing(hb, at(centre_b)), standing(hs, at(centre_s))
+    faces_b, _ = plugin_gear(big, fb, tol=0.45)
+    faces_s, bore_s = plugin_gear(small, fs)
+    rod = standing(1.0, at(0.0))                      # its w measured from the middle
+    r = big["bore"]
+    start, end = centre_b - hb / 2 - 3.0, centre_s + hs / 2 + out
+    shaft = solid([circle(r, 32)], Frame(rod.world(0, 0, 0.5), rod.u, rod.v, rod.w),
+                  [(start, 0.0), (centre_b - hb / 2, 0.0), (centre_b + hb / 2, 0.0),
+                   (centre_s - hs / 2, 0.0), (centre_s + hs / 2, 0.0), (end, 0.0)],
+                  caps=(None, WHITE), fill_of=lambda c, i: None, edge=SIDE_LINE)
+    return "On the same shaft", scene(faces_b + faces_s + shaft, view), 1
 
 
 def icon_edit():
