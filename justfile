@@ -7,8 +7,11 @@ build:
 check:
     solidcraft-cli plugin check gears
 
+# gear-math's tests run optimised: about 15 s in release against two to three minutes in debug
+# (the 2D checks against their brute-force references). gears-plugin's take seconds in debug.
 test: build
-    cargo test --workspace
+    cargo test --release -p gear-math
+    cargo test -p gears-plugin
     solidcraft-cli plugin test gears --require-cases
     just stage1-check
     just ring-hand-check
