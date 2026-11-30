@@ -22,7 +22,8 @@
 
 use crate::bounds::shapes_overlap;
 use crate::frame::{cross, dot, reference_frame, rotation_in, Frame};
-use crate::host::{Host, HostError, HostErrorKind};
+use crate::entries::EntryError;
+use crate::host::{Host, HostError};
 use crate::store::{kinds, Joints, Link, Store};
 use gear_math::dims::cyl_dims;
 use gear_math::internal::{internal_geometry, internal_phase, pinion_phase_in_ring};
@@ -35,11 +36,18 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
-/// The most axis joints one edit moves or turns. Each costs one host call; with the rebuild of the
-/// gear itself (at most about 60 calls for the busiest gear), the joints read, the links of the
-/// gear made again and the saves, an edit stays well under the 256 host calls of a plugin run
-/// (`an_edit_moving_the_most_joints_stays_within_the_host_calls`).
-pub const MAX_JOINTS_MOVED: usize = 100;
+/// The most SolidCraft calls one edit may spend on following: one per axis joint moved or turned,
+/// and one per link of the edited gear made again (one more reads the joints). The rest of the
+/// edit's calls (reading the design, the rebuild of the busiest gear the dialog makes with its
+/// component renamed, removing a manual page, the save) are about 60, so the worst shape (a star of
+/// partners round a busy gear, each moved and relinked, or a long chain) stays under the 200 calls
+/// the project keeps as its margin below the 256 a plugin run may make
+/// (`the_worst_shapes_stay_within_the_host_call_margin`).
+pub const MAX_FOLLOW_CALLS: usize = 130;
+
+/// The host calls the project allows one run, below the manifest's 256.
+#[cfg(test)]
+const HOST_CALL_MARGIN: usize = 200;
 
 /// How one axis joint (a rack's slider) is moved: by `translation` (world, mm; a rack's slide
 /// along its length included) and, for a revolute joint, turned by `turn` (radians, counter-
@@ -62,6 +70,8 @@ pub struct Follow {
     pub links: Vec<Link>,
     /// Every gear of `frames` where it stands after the edit (the moved ones changed).
     pub after: BTreeMap<String, Frame>,
+    /// The field a refusal of the follow names (`teeth`, `profile_shift` or `profile_shift_mode`).
+    pub field: &'static str,
 }
 
 fn refuse(field: &'static str, reason: String) -> SpecError {
@@ -233,7 +243,7 @@ fn driven(kind: &str, a: &GearSpec, b: &GearSpec, turn: f64) -> f64 {
 /// loop (a node reachable from the edited gear's by two paths, or one meshed from two parents), a
 /// gear that must move but cannot (its lock is lost, its saved data cannot be read, its placement
 /// cannot be found, or its link is of a kind this version does not know), and more joints to move
-/// than [`MAX_JOINTS_MOVED`].
+/// than [`MAX_FOLLOW_CALLS`] joints to move and links to make again.
 pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, Frame>) -> Result<Option<Follow>, SpecError> {
     let Some(old) = store.gears.get(id).map(|r| &r.spec) else { return Ok(None) };
     let meshing = |l: &&Link| l.kind != kinds::SHAFT;
@@ -384,11 +394,12 @@ pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, F
         };
         moves.push(JointMove { joint: n.clone(), translation, turn, slider, gears });
     }
-    if moves.len() > MAX_JOINTS_MOVED {
+    if moves.len() + own.len() > MAX_FOLLOW_CALLS {
         let reason = format!(
-            "this change of gear {id} would move or turn {} gears' axes, more than the {MAX_JOINTS_MOVED} one edit may: \
-             delete some of the gears beyond it (they can be mated again), or leave its teeth as they were",
-            moves.len()
+            "this change of gear {id} would move or turn {} gears' axes and make its {} links again, more than the {MAX_FOLLOW_CALLS} \
+             one edit may (each is a SolidCraft call): delete some of the gears beyond it (they can be mated again), or leave its teeth as they were",
+            moves.len(),
+            own.len()
         );
         return Err(refuse(field, reason));
     }
@@ -400,7 +411,7 @@ pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, F
             }
         }
     }
-    Ok(Some(Follow { moves, links: own, after }))
+    Ok(Some(Follow { moves, links: own, after, field }))
 }
 
 impl Follow {
@@ -441,12 +452,16 @@ impl Follow {
         warnings
     }
 
-    /// Moves the joints (`joint.edit` of side `a`: the point where it meets the design's origin,
-    /// and a revolute joint's angle), after reading them all (`joint.inspect`), then makes each
-    /// link of gear `id` again at its new ratio where the gears now stand (`joint.gear` or
-    /// `joint.rack_pinion` with the link's index in `joints`). `new` is gear `id`'s new spec.
-    pub fn apply(&self, host: &mut dyn Host, store: &Store, joints: &Joints, id: &str, new: &GearSpec) -> Result<(), HostError> {
-        let failed = |message: String| HostError { kind: HostErrorKind::CommandFailed, message };
+    /// The SolidCraft calls that make the move, worked out before any is made: every joint read
+    /// once (`joint.inspect`) and checked, then a `joint.edit` of side `a` per joint (the point
+    /// where it meets the design's origin, and a revolute joint's angle), then each link of gear
+    /// `id` made again at its new ratio where the gears will stand (`joint.gear` or
+    /// `joint.rack_pinion` with the link's index in `joints`). `new` is gear `id`'s new spec. A
+    /// joint not held at a point of the design's origin as Gears made it (changed by hand), or a
+    /// link SolidCraft does not hold, is refused here, so that nothing has moved.
+    pub fn prepare(&self, host: &mut dyn Host, store: &Store, joints: &Joints, id: &str, new: &GearSpec) -> Result<Vec<(&'static str, Value)>, EntryError> {
+        let refuse = |reason: String| EntryError::Invalid(SpecError { field: self.field, reason });
+        let mut calls = Vec::new();
         if !self.moves.is_empty() {
             let inspect = host.run("joint.inspect", json!({}))?;
             let listed = inspect["joints"].as_array().cloned().unwrap_or_default();
@@ -460,9 +475,11 @@ impl Follow {
                 let point = read("origin").or_else(|| read("point"));
                 let at_origin = side.is_some_and(|a| a["occurrence"] == 0);
                 let (Some(point), Some(axis), true) = (point, read("z"), at_origin) else {
-                    return Err(failed(format!(
-                        "gear {} cannot be moved: its joint {} is not held at a point of the design's origin as Gears made it (it was changed by hand)",
-                        m.gears.join(", "),
+                    let gears = m.gears.join(" and ");
+                    return Err(refuse(format!(
+                        "gear {gears} would have to move to fit this change of gear {id}, but its joint {} is not held at a point of the design's origin \
+                         as Gears made it (it was changed by hand): put the joint back, or delete gear {gears}'s component and mate again, \
+                         or leave gear {id}'s teeth as they were",
                         m.joint
                     )));
                 };
@@ -475,7 +492,7 @@ impl Follow {
                     let angle = joint.and_then(|j| j["angle"].as_f64()).unwrap_or(0.0);
                     params["angle"] = json!(angle + m.turn.to_degrees());
                 }
-                host.run("joint.edit", params)?;
+                calls.push(("joint.edit", params));
             }
         }
         for link in &self.links {
@@ -484,24 +501,32 @@ impl Follow {
             let (ia, ib) = (joints.ids.get(a), joints.ids.get(b));
             let found = joints.links.iter().position(|(x, y, _)| (Some(x), Some(y)) == (ia, ib) || (Some(x), Some(y)) == (ib, ia));
             let Some(index) = found else {
-                return Err(failed(format!("the link of gear {} and gear {} is not among the design's joints", link.a, link.b)));
+                return Err(refuse(format!("the link of gear {} and gear {} is not among the design's joints, so it cannot take the new ratio", link.a, link.b)));
             };
             // SolidCraft's link keeps its own order of the two joints
             let swapped = (Some(&joints.links[index].0), Some(&joints.links[index].1)) == (ib, ia);
             let ((ja, ga), (jb, gb)) = if swapped { ((b, &link.b), (a, &link.a)) } else { ((a, &link.a), (b, &link.b)) };
             if link.kind == kinds::RACK {
                 let pinion = if spec(ga).gear_type == GearType::Rack { spec(gb) } else { spec(ga) };
-                host.run("joint.rack_pinion", json!({"a": ja, "b": jb, "radius": cyl_dims(pinion).pitch_r, "link": index}))?;
+                calls.push(("joint.rack_pinion", json!({"a": ja, "b": jb, "radius": cyl_dims(pinion).pitch_r, "link": index})));
             } else {
                 let mut params = json!({"a": ja, "b": jb, "ra": spec(ga).teeth, "rb": spec(gb).teeth, "link": index});
                 if link.kind == kinds::INTERNAL {
                     params["internal"] = json!(true);
                 }
-                host.run("joint.gear", params)?;
+                calls.push(("joint.gear", params));
             }
         }
-        Ok(())
+        Ok(calls)
     }
+}
+
+/// Makes the calls [`Follow::prepare`] worked out, in order.
+pub fn apply(host: &mut dyn Host, calls: Vec<(&'static str, Value)>) -> Result<(), HostError> {
+    for (command, params) in calls {
+        host.run(command, params)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -825,7 +850,8 @@ mod tests {
         assert_eq!(e.field, "profile_shift");
     }
 
-    /// A gear with a crossed partner below the edited one is carried and driven like any other.
+    /// A gear with a crossed partner below the edited one is carried and driven like any other
+    /// (the move is checked here; the turn on real solids, `mesh/edit-follow-crossed-below.json`).
     #[test]
     fn a_crossed_partner_below_is_carried() {
         let mut host = FakeHost::default();
@@ -858,52 +884,117 @@ mod tests {
         }
     }
 
-    /// A chain of `n` gears after g1 (each mated to the last, at angle 0), g1 the busiest gear the
-    /// dialog makes (hub, set screw, nut trap, keyway, spokes).
-    fn chain(n: usize) -> FakeHost {
-        let mut host = FakeHost::default();
-        let busy = json!({"teeth": 40, "hub": true, "hub_diameter": 16, "hub_height": 8, "set_screw": "M3", "nut_trap": true, "keyway": true, "body_style": "spokes", "tooth_chamfer": 0.3});
-        execute(&mut host, "create", &busy).unwrap();
-        for k in 1..=n {
-            execute(&mut host, "mate", &json!({"gear_id": format!("g{k}"), "size_by": "teeth", "teeth": 20, "bore_type": "none"})).unwrap();
+    /// A gear moved to fit keeps its saved position (where its teeth sit in its component), but
+    /// Edit shows where it stands: the form of g3 after g2 took 30 teeth says x 118, run unchanged
+    /// it moves nothing and warns nothing, and the place typed as shown is no `placement_ignored`;
+    /// the stale saved x 98 sent by a script is (the gear stays at 118).
+    #[test]
+    fn edit_shows_a_moved_gear_where_it_stands() {
+        let mut host = owner_train();
+        edit(&mut host, "g2", json!({"teeth": 30})).unwrap();
+        let reply = execute(&mut host, "edit", &json!({"gear_id": "g3"})).unwrap();
+        let form = reply["params"].clone();
+        assert_eq!((form["pos_x"].clone(), form["pos_y"].clone(), form["pos_z"].clone()), (json!(118.0), json!(0.0), json!(0.0)), "{form}");
+        let (_, before) = read(&mut host);
+        host.calls.clear();
+        let rebuilt = execute(&mut host, "create", &form).unwrap();
+        assert_eq!(rebuilt["warnings"], json!([]), "{rebuilt}");
+        assert!(rebuilt.get("moved").is_none(), "{rebuilt}");
+        assert!(host.calls.iter().all(|(c, _)| !c.starts_with("joint.e") && c != "joint.gear"));
+        let (_, after) = read(&mut host);
+        for (g, f) in &before {
+            assert!(f.approx_eq(&after[g], 1e-9), "{g}");
         }
+        let stale = with(&form, json!({"pos_x": 98.0}));
+        let reply = execute(&mut host, "create", &stale).unwrap();
+        assert_eq!(reply["warnings"][0]["code"], "placement_ignored", "{reply}");
+        let (_, again) = read(&mut host);
+        assert!(near(again["g3"].origin, [118.0, 0.0, 0.0]));
+    }
+
+    /// The busiest gear the dialog makes: hub, set screw, nut trap, keyway, spokes, tooth chamfer.
+    fn busy(teeth: u32) -> Value {
+        json!({"teeth": teeth, "hub": true, "hub_diameter": 16, "hub_height": 8, "set_screw": "M3", "nut_trap": true, "keyway": true, "body_style": "spokes", "tooth_chamfer": 0.3})
+    }
+
+    /// A design with a manual page shown (the edit removes it) and a busy g1 with `n` partners:
+    /// a chain (each mated to the last, at angle 0) or a star (all mated to g1, round it).
+    fn shape(n: usize, star: bool) -> FakeHost {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &busy(40)).unwrap();
+        for k in 1..=n {
+            let (picked, angle) = if star { ("g1".to_string(), 360.0 * k as f64 / n as f64) } else { (format!("g{k}"), 0.0) };
+            execute(&mut host, "mate", &json!({"gear_id": picked, "size_by": "teeth", "teeth": 20, "bore_type": "none", "angle": angle})).unwrap();
+        }
+        execute(&mut host, "manual", &json!({"topic": "teeth"})).unwrap();
         host.calls.clear();
         host
     }
 
-    /// The most joints one edit moves, and the host calls it takes: g1 changed, its 100 followers
-    /// moved, in one run under the 256 host calls a run may make; 101 are refused, saying what to do.
+    /// The worst shapes an edit may follow, the edited gear the busiest the dialog makes (renamed,
+    /// a manual page removed first): a chain whose 129 followers move (and one link is made again)
+    /// and a star of 65 partners each moved and relinked, both at the limit of 130 follow calls,
+    /// stay under the project's margin of 200 host calls; one more of either is refused, saying what
+    /// to do. (Before the links were counted, a star of 100 took 256 calls on the fake.)
     #[test]
-    fn an_edit_moving_the_most_joints_stays_within_the_host_calls() {
-        let busy = json!({"teeth": 41, "hub": true, "hub_diameter": 16, "hub_height": 8, "set_screw": "M3", "nut_trap": true, "keyway": true, "body_style": "spokes", "tooth_chamfer": 0.3});
-        let mut host = chain(MAX_JOINTS_MOVED);
-        let reply = edit(&mut host, "g1", busy.clone()).unwrap();
-        assert_eq!(reply["moved"].as_array().unwrap().len(), MAX_JOINTS_MOVED);
-        let calls = host.calls.len();
-        assert!(calls < 256, "{calls} host calls");
-        let mut host = chain(MAX_JOINTS_MOVED + 1);
-        let e = match edit(&mut host, "g1", busy) {
-            Err(EntryError::Invalid(e)) => e,
-            other => panic!("{other:?}"),
-        };
+    fn the_worst_shapes_stay_within_the_host_call_margin() {
+        for (n, star) in [(MAX_FOLLOW_CALLS - 1, false), (MAX_FOLLOW_CALLS / 2, true)] {
+            let mut host = shape(n, star);
+            let reply = edit(&mut host, "g1", busy(41)).unwrap();
+            assert_eq!(reply["moved"].as_array().unwrap().len(), n, "{n} {star}");
+            assert!(host.calls.len() < HOST_CALL_MARGIN, "{n} {star}: {} host calls", host.calls.len());
+        }
+        let mut host = shape(MAX_FOLLOW_CALLS, false);
+        let e = refusal(edit(&mut host, "g1", busy(41)));
         assert_eq!(e.field, "teeth");
         assert_eq!(
             e.reason,
             format!(
-                "this change of gear g1 would move or turn 101 gears' axes, more than the {MAX_JOINTS_MOVED} one edit may: \
-                 delete some of the gears beyond it (they can be mated again), or leave its teeth as they were"
+                "this change of gear g1 would move or turn 130 gears' axes and make its 1 links again, more than the {MAX_FOLLOW_CALLS} \
+                 one edit may (each is a SolidCraft call): delete some of the gears beyond it (they can be mated again), or leave its teeth as they were"
             )
         );
+        let mut host = shape(MAX_FOLLOW_CALLS / 2 + 1, true);
+        let e = refusal(edit(&mut host, "g1", busy(41)));
+        assert!(e.reason.starts_with("this change of gear g1 would move or turn 66 gears' axes and make its 66 links again"), "{}", e.reason);
+        assert!(built_or_moved_nothing(&host));
+    }
+
+    /// A joint deep in the train changed by hand (g4's axis held by g1's placement, not the
+    /// design's origin): the edit of g2 is refused on teeth, naming g4 and what to do, before any
+    /// joint is moved or anything built; every gear stands where it stood.
+    #[test]
+    fn a_joint_changed_by_hand_is_refused_before_anything_moves() {
+        let mut host = owner_train();
+        execute(&mut host, "mate", &json!({"gear_id": "g3", "size_by": "teeth", "teeth": 20, "angle": 60})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g4", "size_by": "teeth", "teeth": 20, "angle": -60})).unwrap();
+        let g1 = host.parts[0].occurrence_id;
+        host.joints.iter_mut().find(|j| j.name == "g4 Axis").unwrap().a = json!(g1);
+        let (_, before) = read(&mut host);
+        host.calls.clear();
+        let e = refusal(edit(&mut host, "g2", json!({"teeth": 30})));
+        assert_eq!(e.field, "teeth");
+        assert_eq!(
+            e.reason,
+            "gear g4 would have to move to fit this change of gear g2, but its joint g4 Axis is not held at a point of the design's origin \
+             as Gears made it (it was changed by hand): put the joint back, or delete gear g4's component and mate again, \
+             or leave gear g2's teeth as they were"
+        );
+        assert!(built_or_moved_nothing(&host), "{:?}", host.calls);
+        let (_, after) = read(&mut host);
+        for (g, f) in &before {
+            assert!(f.approx_eq(&after[g], 1e-12), "{g}");
+        }
     }
 
     /// The limit the documents quote is the one the follow applies.
     #[test]
     fn the_documents_quote_the_limit() {
-        let max = MAX_JOINTS_MOVED;
+        let (max, margin) = (MAX_FOLLOW_CALLS, HOST_CALL_MARGIN);
         for (doc, text, quoted) in [
-            ("README.md", include_str!("../../../README.md"), vec![format!("at most {max} axes per edit"), format!("not more than {max} axes in one edit")]),
-            ("docs/usage.md", include_str!("../../../docs/usage.md"), vec![format!("more than {max} axis joints to move"), format!("more than the {max} one edit may"), format!("moving {max} joints")]),
-            ("docs/limits.md", include_str!("../../../docs/limits.md"), vec![format!("more than {max} axis joints in one edit")]),
+            ("README.md", include_str!("../../../README.md"), vec![format!("at most {max} moved axes and remade links per edit"), format!("not more than {max} moved axes and remade links in one edit")]),
+            ("docs/usage.md", include_str!("../../../docs/usage.md"), vec![format!("more than {max} SolidCraft calls"), format!("more than the {max} one edit may"), format!("under {margin} calls")]),
+            ("docs/limits.md", include_str!("../../../docs/limits.md"), vec![format!("more than {max} axis joints and links in one edit")]),
         ] {
             for q in quoted {
                 assert!(text.contains(&q), "{doc} does not say {q:?}");

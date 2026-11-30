@@ -117,21 +117,23 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
             let Some(old) = store.gears.get(id) else {
                 return Err(unknown_gear_id(id));
             };
-            if moves_the_gear(raw, &params.placement, &old.placement) {
-                notes.push(json!({"code": "placement_ignored", "message": PLACEMENT_IGNORED}));
-            }
             // An edit may change only what keeps its meshes and shaft whole, and warns of a gear
             // it now runs into. A change of a meshing gear's teeth (or shift) moves its partners
             // to fit; the rules' refusals come first, then the follow's own.
             let list = host.run("component.list", json!({}))?;
             let ids: Vec<String> = store.gears.keys().cloned().collect();
             let frames = gear_frames(&list, &store, &ids);
+            // the place asked for is compared with where the gear stands, as Edit's form shows it
+            if moves_the_gear(raw, &params.placement, &shown_placement(old, frames.get(id))) {
+                notes.push(json!({"code": "placement_ignored", "message": PLACEMENT_IGNORED}));
+            }
             let planned = follow::plan(&store, id, spec, &frames);
             let after = planned.as_ref().ok().and_then(|p| p.as_ref()).map(|f| &f.after);
             notes.extend(check_edit(&store, id, spec, &frames, after).map_err(EntryError::Invalid)?);
             if let Some(f) = planned.map_err(EntryError::Invalid)? {
                 notes.extend(f.overlap_warnings(&store, id, &frames));
-                f.apply(host, &store, &joints, id, spec)?;
+                let calls = f.prepare(host, &store, &joints, id, spec)?;
+                follow::apply(host, calls)?;
                 followed = Some((f.moved(&frames), f.after.clone(), f.links.clone()));
             }
             (id.clone(), rebuild(host, &store, id, old, spec, &dims, preview)?)
@@ -215,12 +217,29 @@ pub(crate) fn warnings_reply(spec: &GearSpec, dims: &CylDims, notes: Vec<Value>)
 const PLACEMENT_IGNORED: &str =
     "a gear cannot be moved by editing it: the rebuild keeps its position and axis, so pos_x, pos_y, pos_z and axis were not applied";
 
-/// Whether the create params `raw` ask for a placement other than `stored`: a key left out
-/// asks for nothing.
-fn moves_the_gear(raw: &Value, asked: &Placement, stored: &Placement) -> bool {
+/// Whether the create params `raw` ask for a placement other than `shown` (where the gear stands,
+/// [`shown_placement`]): a key left out asks for nothing; a position within 1e-6 mm of it is the
+/// same.
+fn moves_the_gear(raw: &Value, asked: &Placement, shown: &Placement) -> bool {
     let given = |key: &str| raw.get(key).is_some();
-    (0..3).any(|i| given(["pos_x", "pos_y", "pos_z"][i]) && asked.origin[i] != stored.origin[i])
-        || (given("axis") && asked.axis != stored.axis)
+    (0..3).any(|i| given(["pos_x", "pos_y", "pos_z"][i]) && (asked.origin[i] - shown.origin[i]).abs() > 1e-6)
+        || (given("axis") && asked.axis != shown.axis)
+}
+
+/// The placement Edit shows for a gear and an edit compares with: the centre of its lower face
+/// where it stands now (`now`, its frame; rounded to 1e-9 mm), and its saved axis. A gear an edit
+/// moved to fit new teeth keeps its saved position, which is where its teeth sit in its component
+/// (its joint moved it), so the saved one would be stale; without a frame, the saved one.
+pub(crate) fn shown_placement(record: &GearRecord, now: Option<&Frame>) -> Placement {
+    let round = |v: f64| {
+        let r = (v * 1e9).round() / 1e9;
+        // no -0 in a form
+        if r == 0.0 { 0.0 } else { r }
+    };
+    match now {
+        Some(f) => Placement { origin: f.origin.map(round), axis: record.placement.axis },
+        None => record.placement.clone(),
+    }
 }
 
 /// Rebuilds gear `id` with `spec` inside its own component, where it stands: the component, its
@@ -387,7 +406,11 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
         Target::Id(id) => store.gears.get_key_value(id.as_str()).map(|(k, _)| k.as_str()).ok_or_else(|| unknown_gear_id(id))?,
     };
     let record = &store.gears[id];
-    let form = to_params(&record.spec, &record.placement, Some(id));
+    // where the gear stands now: an edit that moved it to fit new teeth left its saved position
+    // where its teeth sit in its component
+    let list = host.run("component.list", json!({}))?;
+    let now = component_frame_from(&list, id, record).ok();
+    let form = to_params(&record.spec, &shown_placement(record, now.as_ref()), Some(id));
     let id = id.to_string();
     if reconciled.changed() || !lost.is_empty() || page.changed {
         store.save(host)?;

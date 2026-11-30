@@ -939,11 +939,13 @@ fuel 2e10: every case passes `deadline_ms` 1000 and the heaviest run out at 400 
 (one per link of the edited gear, from the same run budget); what it adds is the plan (a walk of
 the train) and one `joint.edit` per joint moved. Measured by `plugin test` of one case on a chain
 of 101 spur gears (each mated to the last, no bore, no fillet; a 17 MB design, not kept): g1
-rebuilt with 21 teeth, moving the other 100 (the most an edit may), runs out at 3.5e8 fuel and
-passes at 5e8; the same design's edit of g1's face width alone (nothing moves) passes at 3.5e8. So
-moving the most an edit may costs under 3e8 more than an edit that moves nothing, and an edit of
-the heaviest pinned pair (1.1225e10) with 100 gears to move would stay under about 1.2e10, inside
-the 1.33e10 `just fuel-check` pins: the worst case of a run is unchanged, and the recipe keeps its
+rebuilt with 21 teeth, moving the other 100, runs out at 3.5e8 fuel and passes at 5e8; the same
+design's edit of g1's face width alone (nothing moves) passes at 3.5e8. So moving 100 joints costs
+under 3e8 more than an edit that moves nothing; at the limit of 130 joints and links (fix round 1:
+a star of 65 partners round a busy gear, see "Moving a built gear") the whole edit passes at 8e9,
+its 65 pair re-checks drawing on the run's work budget as any edit's do. An edit of the heaviest
+pinned pair (1.1225e10) with the most joints to move would stay under about 1.2e10, inside the
+1.33e10 `just fuel-check` pins: the worst case of a run is unchanged, and the recipe keeps its
 cases.
 
 Tooth spaces that close above the root circle (Task 8's fix rounds; the record that round 4's
@@ -1346,8 +1348,25 @@ x 98), dialog defaults, `g1 Axis` driven to 7 deg (g2 at -7, g3 at 3.684211).
   without its coupling: the follow's refusal of a loop (or of a gear driven from two) is a guard
   only, tried in the native tests on a fake design; no plugin case can make one.
 - **Cost**: in a chain of 101 spur gears (each mated to the last), g1 rebuilt with 21 teeth moved
-  the other 100: one `plugin.run` of 1498 ms (`run --timings`), 100 `joint.edit` calls among about
-  160 host calls in all (the fake host counts 157 for a busier g1).
+  the other 100: one `plugin.run` of 1498 ms (`run --timings`). A star at the limit (fix round 1):
+  g1 the busiest gear the dialog makes (z40, hub, M3 set screw, nut trap, keyway, spokes, tooth
+  chamfer) with 65 spur z20 partners round it and a manual page shown, rebuilt with 41 teeth: all 65
+  moved and their 65 links made again, one `plugin.run` of 7870 ms; by `plugin test` it passes at
+  8e9 fuel and runs out at 4e9 (the 65 pair re-checks are most of it), inside the 1.33e10 `just
+  fuel-check` pins. The fake host counts 188 calls for it, and 188 for a chain of 129 at the limit:
+  the plugin bounds the joints moved plus the edited gear's links remade at 130
+  (`follow::MAX_FOLLOW_CALLS`), so an edit stays under 200 of the 256 calls a run may make. Before
+  fix round 1 only the joints were counted (at most 100), and a star of 100 took 256 calls on the
+  fake.
+- **A plugin run that fails halfway leaves nothing** (fix round 1, `solidcraft-cli mcp --headless`
+  on `owner-train.sc`, a session that outlives a failed call): `g3 Axis` re-made by hand with side
+  `a` on g1's placement, then the build of a761d22 (which checked each joint just before editing
+  it) ran `create {gear_id: "g2", teeth: 30}`: it moved `g2 Axis`, then failed on g3's joint. After
+  the failure `component.list` and `joint.inspect` gave g2's placement and joint as before the
+  run (`a` still at (40, 0, 0)) and `storage.get` g2 still 20 teeth: SolidCraft discards every
+  edit of a failed `plugin.run` ("errors discard all edits", `commands --id plugin.run`). The
+  plugin now reads and checks every joint before moving any (`Follow::prepare`), and refuses such
+  an edit on `teeth` naming the gear, the joint and what to do.
 
 ## Rebuild in place, body names and forms
 
