@@ -47,6 +47,13 @@ def moved(frame, origin):
     return Frame(origin, frame.u, frame.v, frame.w)
 
 
+def rot(points, t):
+    if t == 0:
+        return points
+    c, s = math.cos(t), math.sin(t)
+    return [(a * c - b * s, a * s + b * c) for a, b in points]
+
+
 def shade(n, shades):
     l = math.hypot(*n)
     top, left, rest = shades
@@ -163,76 +170,304 @@ def ccw(pts):
     return pts if area > 0 else pts[::-1]
 
 
+# ---------------------------------------------------------------- true 3D solids
+# The helical, herringbone and double helical gears (and the gears that show their teeth slanted)
+# are real solids: the outline at several sections along the axis, each turned by the twist there,
+# joined by small quads, closed by end faces. Faces turned away from the viewer are left out; the
+# rest are put in exact back-to-front order by a BSP tree (a face is split where another face's
+# plane cuts it). A face is outlined only along its silhouette and sharp creases: an edge whose
+# neighbour is turned away, missing, or meets it at more than CREASE degrees.
+
+VIEW = (1.0, 1.0, 1.0)
+CREASE = 24.0
+EPS = 1e-6
+
+
+def sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def unit(a):
+    l = math.sqrt(dot(a, a))
+    return (a[0] / l, a[1] / l, a[2] / l)
+
+
+def newell(pts):
+    """The unit normal of a polygon (Newell's method): counter-clockwise seen from its front."""
+    n = [0.0, 0.0, 0.0]
+    for (x1, y1, z1), (x2, y2, z2) in zip(pts, pts[1:] + pts[:1]):
+        n[0] += (y1 - y2) * (z1 + z2)
+        n[1] += (z1 - z2) * (x1 + x2)
+        n[2] += (x1 - x2) * (y1 + y2)
+    return unit(n)
+
+
+class Face:
+    """A planar polygon of a solid: points, fill, outline width, and per edge whether it is
+    outlined (edge k runs from point k to k + 1)."""
+    def __init__(self, pts, fill, width, normal=None):
+        self.pts, self.fill, self.width = pts, fill, width
+        self.n = normal or newell(pts)
+        self.d = dot(self.n, pts[0])
+        self.lines = [False] * len(pts)
+        self.layer = 0.0
+
+
+def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE)):
+    """Faces of a twisted prism. contours: closed outlines in (u, v), outer counter-clockwise,
+    holes clockwise. sections: (w, turn) along the axis in increasing w. caps: the fills of the
+    end faces at the first and the last section (None: open)."""
+    faces = []
+    along = dot(frame.w, VIEW)                  # how far a section at w lies towards the viewer
+    for pts in contours:
+        n = len(pts)
+        ring = [[frame.world(*p, w) for p in rot(pts, t)] for w, t in sections]
+        for j in range(len(sections) - 1):
+            for i in range(n):
+                k = (i + 1) % n
+                q = [ring[j + 1][i], ring[j + 1][k], ring[j][k], ring[j][i]]
+                (a1, b1), (a2, b2) = rot(pts, (sections[j][1] + sections[j + 1][1]) / 2)[i], \
+                    rot(pts, (sections[j][1] + sections[j + 1][1]) / 2)[k]
+                outward = frame.vec(b2 - b1, -(a2 - a1), 0)
+                normal = newell(q)
+                if dot(normal, outward) < 0:
+                    q, normal = q[::-1], tuple(-c for c in normal)
+                face = Face(q, shade(normal, sides), EDGE, normal)
+                face.layer = along * (sections[j][0] + sections[j + 1][0]) / 2
+                faces.append(face)
+    for (w, t), fill, sign in ((sections[0], caps[0], -1), (sections[-1], caps[1], 1)):
+        if fill is None:
+            continue
+        for c, pts in enumerate(contours):
+            if c:                       # a hole in a cap is drawn by the caller (a bore)
+                continue
+            poly = [frame.world(*p, w) for p in rot(pts, t)]
+            normal = unit(frame.vec(0, 0, sign))
+            if dot(newell(poly), normal) < 0:
+                poly = poly[::-1]
+            face = Face(poly, fill, BOLD if fill == FACE else EDGE, normal)
+            face.layer = along * w + sign * abs(along) * 1e-3   # just outside the end slab
+            faces.append(face)
+    return faces
+
+
+def key(p):
+    return tuple(round(c, 4) for c in p)
+
+
+def mark_lines(faces):
+    """Mark the edges to outline: silhouette (no neighbour, or one turned away) and creases."""
+    owners = {}
+    for f in faces:
+        for k in range(len(f.pts)):
+            a, b = key(f.pts[k]), key(f.pts[(k + 1) % len(f.pts)])
+            owners.setdefault(frozenset((a, b)), []).append(f)
+    for f in faces:
+        for k in range(len(f.pts)):
+            a, b = key(f.pts[k]), key(f.pts[(k + 1) % len(f.pts)])
+            others = [g for g in owners[frozenset((a, b))] if g is not f]
+            if not others:
+                f.lines[k] = True
+                continue
+            g = others[0]
+            if dot(g.n, VIEW) <= EPS:
+                f.lines[k] = True
+            elif math.degrees(math.acos(max(-1.0, min(1.0, dot(f.n, g.n))))) > CREASE:
+                f.lines[k] = True
+
+
+def split(face, n, d):
+    """The parts of a face in front of and behind the plane n.p = d (None where there is none)."""
+    pts, m = face.pts, len(face.pts)
+    side = [dot(n, p) - d for p in pts]
+    if all(s >= -EPS for s in side):
+        return face, None
+    if all(s <= EPS for s in side):
+        return None, face
+    front, back = [], []
+    for k in range(m):
+        a, b, sa, sb = pts[k], pts[(k + 1) % m], side[k], side[(k + 1) % m]
+        if sa >= -EPS:
+            front.append(a)
+        if sa <= EPS:
+            back.append(a)
+        if (sa > EPS and sb < -EPS) or (sa < -EPS and sb > EPS):
+            t = sa / (sa - sb)
+            c = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2]))
+            front.append(c)
+            back.append(c)
+    parts = []
+    for ps in (front, back):
+        g = Face(ps, face.fill, face.width, face.n)
+        g.lines = edge_flags(face, ps)
+        parts.append(g)
+    return parts[0], parts[1]
+
+
+def edge_flags(face, ps):
+    """Outline flags for a part of a face: an edge of the part keeps the flag of the face's edge
+    it lies on; an edge along a cut is not outlined."""
+    flags = []
+    m = len(face.pts)
+    for k in range(len(ps)):
+        a, b = ps[k], ps[(k + 1) % len(ps)]
+        flag = False
+        for e in range(m):
+            p, q = face.pts[e], face.pts[(e + 1) % m]
+            if on_segment(a, p, q) and on_segment(b, p, q):
+                flag = face.lines[e]
+                break
+        flags.append(flag)
+    return flags
+
+
+def on_segment(x, p, q):
+    pq, px = sub(q, p), sub(x, p)
+    l2 = dot(pq, pq)
+    if l2 < 1e-12:
+        return False
+    t = dot(px, pq) / l2
+    if t < -1e-6 or t > 1 + 1e-6:
+        return False
+    c = (p[0] + t * pq[0] - x[0], p[1] + t * pq[1] - x[1], p[2] + t * pq[2] - x[2])
+    return dot(c, c) < 1e-8
+
+
+def bsp_order(faces):
+    """The faces back to front for a viewer far along VIEW."""
+    if not faces:
+        return []
+    root, rest = faces[0], faces[1:]
+    here, front, back = [root], [], []
+    for f in rest:
+        if abs(dot(f.n, root.n)) > 1 - 1e-9 and abs(dot(root.n, f.pts[0]) - root.d) < EPS:
+            here.append(f)
+            continue
+        a, b = split(f, root.n, root.d)
+        if a is not None:
+            front.append(a)
+        if b is not None:
+            back.append(b)
+    if dot(root.n, VIEW) > 0:
+        return bsp_order(back) + here + bsp_order(front)
+    return bsp_order(front) + here + bsp_order(back)
+
+
+def scene(faces):
+    """Shapes for the svg writer: the visible faces in order, each filled, then its outlined edges.
+
+    All faces belong to solids on one axis. A face's layer is the slab between two sections (or
+    an end face just outside it), measured towards the viewer: slabs are parted by planes across
+    the axis, so they are drawn in layer order, and only the faces within a slab need the BSP tree."""
+    mark_lines(faces)
+    seen = [f for f in faces if dot(f.n, VIEW) > EPS]
+    layers = {}
+    for f in seen:
+        layers.setdefault(round(f.layer, 6), []).append(f)
+    ordered = [g for layer in sorted(layers) for g in bsp_order(layers[layer])]
+    shapes = []
+    for f in ordered:
+        pts = [iso(*p) for p in f.pts]
+        if all(f.lines):
+            shapes.append((f.fill, f.width, pts))
+            continue
+        shapes.append((f.fill, None, pts, "seam"))
+        runs, m = [], len(pts)
+        start = next((k for k in range(m) if not f.lines[k - 1]), None)
+        if start is None:
+            continue
+        for k in list(range(start, m)) + list(range(0, start)):
+            if f.lines[k]:
+                if runs and runs[-1][-1] == pts[k]:
+                    runs[-1].append(pts[(k + 1) % m])
+                else:
+                    runs.append([pts[k], pts[(k + 1) % m]])
+        for r in runs:
+            shapes.append(("none", f.width, r, "open"))
+    return merged(shapes)
+
+
+def merged(shapes):
+    """Neighbouring shapes of one kind (the same fill without outline, or open lines of one width)
+    drawn as one path: they are drawn one after the other anyway."""
+    out = []
+    for shape in shapes:
+        last = out[-1] if out else None
+        if len(shape) == 4 and last and len(last) == 4 and last[3] == shape[3] and last[:2] == list(shape[:2]):
+            last[2].append(shape[2])
+        elif len(shape) == 4:
+            out.append([shape[0], shape[1], [shape[2]], shape[3]])
+        else:
+            out.append(shape)
+    return [tuple(x) for x in out]
+
+
 # ---------------------------------------------------------------- the icons
 
 def icon_gear():
     return "Gear", gear(AXIS_X)
 
 
-# The gear types share one body: 6 big teeth on a thick gear. A helical gear is told by a thin
-# grey stripe across each tooth top along the tooth line, not by a twisted body: an icon is a sign,
-# and the straight body keeps its sides in a plain back-to-front order.
-TYPE = dict(z=6, ro=27.0, ri=17.0, tip=0.21, root=0.33)
-STRIPE = 0.32                           # a stripe's width, as a share of the tooth top
+# The gear types share one body: 9 big teeth on a thick gear, built as a true 3D solid. The helix
+# angle is a generous 35 degrees at the pitch circle so that the slant reads at 64 px.
+TYPE = dict(z=8, ro=27.0, ri=19.5)
+BETA = math.radians(35)
+PITCH_R = 23.5
 
 
-def typed_gear(frame, w0, w1, marks=None, cap=FACE):
-    """The type icons' gear from w0 to w1, with marks(p1, p2) on each tooth top."""
-    pts = gear_outline(TYPE["z"], TYPE["ro"], TYPE["ri"], tip=TYPE["tip"], root=TYPE["root"])
-    def on_top(i):                      # point 4k + 1 to 4k + 2 is the top of tooth k
-        return marks(pts[i], pts[i + 1]) if marks and i % 4 == 1 else []
-    return prism([pts], frame, w0, w1, marks=on_top, cap=cap)
+def steps(w0, w1, t0, t1, n):
+    """n + 1 sections from (w0, turn t0) to (w1, turn t1)."""
+    return [(w0 + (w1 - w0) * k / n, t0 + (t1 - t0) * k / n) for k in range(n + 1)]
 
 
-def stripe(p1, p2, s0, wa, s1, wb):
-    """A grey stripe across a tooth top from p1 to p2: its centre line runs from the share s0 of
-    the top at wa to s1 at wb."""
-    at = lambda s, w: (p1[0] + s * (p2[0] - p1[0]), p1[1] + s * (p2[1] - p1[1]), w)
-    h = STRIPE / 2
-    clamp = lambda s: min(1.0, max(0.0, s))
-    return (DARK, None, [at(clamp(s0 - h), wa), at(clamp(s0 + h), wa), at(clamp(s1 + h), wb), at(clamp(s1 - h), wb)])
+def turn(width):
+    """The turn of the section over an axial width at the helix angle BETA."""
+    return width * math.tan(BETA) / PITCH_R
 
 
-def right(w0, w1):
-    """A right-hand tooth line from w1 to w0: on screen it runs clockwise of the axis on the
-    visible side, as a right-hand thread rises to the right with its axis upright (the manual's
-    Helix angle and hand)."""
-    return lambda p1, p2: [stripe(p1, p2, STRIPE / 2, w1, 1 - STRIPE / 2, w0)]
+def type_teeth(frame, sections, caps=(DARK, FACE), z=None, ro=None, ri=None):
+    pts = gear_outline(z or TYPE["z"], ro or TYPE["ro"], ri or TYPE["ri"])
+    return solid([pts], frame, sections, caps=caps)
 
 
-def left(w0, w1):
-    return lambda p1, p2: [stripe(p1, p2, 1 - STRIPE / 2, w1, STRIPE / 2, w0)]
-
-
-def chevron(w0, w1):
-    """A V: a right-hand line in the front half meeting a left-hand line in the back half."""
-    wm = (w0 + w1) / 2
-    return lambda p1, p2: right(wm, w1)(p1, p2) + left(w0, wm)(p1, p2)
-
+# Hands, as seen on screen (the view is a mirror image of the world's axes): a section that turns
+# by a falling angle as w rises gives a right-hand gear: its tooth lines on the visible side run
+# clockwise of the axis, as a right-hand thread rises to the right with its axis upright (the
+# manual's Helix angle and hand). A herringbone or a double helical gear is built as the plugin
+# builds it: its lower half or row (here the far one, the blue face being the upper face) has the
+# gear's hand, right by default, and the upper one is its mirror image.
 
 def icon_spur():
-    t = 20.0
-    return "Spur gear", typed_gear(AXIS_X, -t / 2, t / 2) + bore(AXIS_X, t / 2, 6.0)
+    t = 18.0
+    return "Spur gear", scene(type_teeth(AXIS_X, [(-t / 2, 0.0), (t / 2, 0.0)])) + bore(AXIS_X, t / 2, 6.0), 1
 
 
 def icon_helical():
-    t = 30.0
-    return "Helical gear", typed_gear(AXIS_X, -t / 2, t / 2, right(-t / 2, t / 2)) + bore(AXIS_X, t / 2, 6.0)
+    t = 22.0
+    a = turn(t)
+    secs = steps(-t / 2, t / 2, a / 2, -a / 2, 4)
+    return "Helical gear", scene(type_teeth(AXIS_X, secs)) + bore(AXIS_X, t / 2, 6.0), 1
 
 
 def icon_herringbone():
-    t = 32.0
-    return "Herringbone gear", typed_gear(AXIS_X, -t / 2, t / 2, chevron(-t / 2, t / 2)) + bore(AXIS_X, t / 2, 6.0)
+    t = 24.0
+    a = turn(t / 2)
+    secs = steps(-t / 2, 0.0, a, 0.0, 3) + steps(0.0, t / 2, 0.0, a, 3)[1:]
+    return "Herringbone gear", scene(type_teeth(AXIS_X, secs)) + bore(AXIS_X, t / 2, 6.0), 1
 
 
 def icon_double_helical():
-    # two rows on one axis with a gap between them: the far row's face, seen in the gap, is dark
-    # grey (the blue stays on the front face) and plain, its tooth lines left out as clutter
-    t, gap = 34.0, 11.0
-    back = typed_gear(AXIS_X, -t / 2, -gap / 2, cap=DARK)
-    hub = prism([circle(TYPE["ri"] - 6.0)], AXIS_X, -gap / 2, gap / 2, cap=None, smooth=(0,))
-    front = typed_gear(AXIS_X, gap / 2, t / 2, right(gap / 2, t / 2))
-    return "Double helical gear", back + hub + front + bore(AXIS_X, t / 2, 6.0)
+    t, gap = 30.0, 10.0
+    row = (t - gap) / 2
+    a = turn(row)
+    back = type_teeth(AXIS_X, steps(-t / 2, -gap / 2, a, 0.0, 3), caps=(DARK, DARK))
+    hub = solid([circle(TYPE["ri"] - 4.5, 54)], AXIS_X, [(-gap / 2, 0.0), (gap / 2, 0.0)], caps=(None, None))
+    front = type_teeth(AXIS_X, steps(gap / 2, t / 2, 0.0, a, 3), caps=(DARK, FACE))
+    return "Double helical gear", scene(back + hub + front) + bore(AXIS_X, t / 2, 6.0), 1
 
 
 def icon_ring():
@@ -347,25 +582,34 @@ ICONS = {"gear": icon_gear, "spur": icon_spur, "helical": icon_helical, "herring
 
 # ---------------------------------------------------------------- the SVG
 
-def f(v):
-    return f"{v:.2f}".rstrip("0").rstrip(".")
-
-
-def svg(title, shapes):
+def svg(title, shapes, digits=2):
+    """The icon: shapes are (fill, outline width or None, points) closed; (fill, None, rings,
+    "seam") faces of a 3D solid without outline; ("none", width, rings, "open") open lines.
+    Points are (x, y), or a list of rings."""
+    def f(v):
+        return f"{v:.{digits}f}".rstrip("0").rstrip(".")
     def rings(pts):
         return pts if pts and isinstance(pts[0], list) else [pts]
-    every = [p for fill, w, pts in shapes if fill != "none" for r in rings(pts) for p in r]
+    every = [p for shape in shapes if shape[0] != "none" for r in rings(shape[2]) for p in r]
     xs, ys = [x for x, _ in every], [y for _, y in every]
     s = 57.0 / max(max(xs) - min(xs), max(ys) - min(ys))
     ox, oy = 32 - s * (max(xs) + min(xs)) / 2, 32 - s * (max(ys) + min(ys)) / 2
-    def path(pts):
-        return "".join("M" + "L".join(f"{f(ox + s * x)} {f(oy + s * y)}" for x, y in r) + "Z" for r in rings(pts))
+    def path(pts, close=True):
+        z = "Z" if close else ""
+        return "".join("M" + "L".join(f"{f(ox + s * x)} {f(oy + s * y)}" for x, y in r) + z for r in rings(pts))
     out = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">', f"  <title>{title}</title>"]
-    for fill, w, pts in shapes:
-        if w is None:
-            out.append(f'  <path d="{path(pts)}" fill="{fill}"/>')
+    for shape in shapes:
+        fill, w, pts = shape[:3]
+        tag = shape[3] if len(shape) > 3 else None
+        d = path(pts, close=tag != "open")
+        if tag == "seam":                   # a 3D face without outline: a hairline of its own colour
+            out.append(f'  <path d="{d}" fill="{fill}" stroke="{fill}" stroke-width="0.4"/>')  # hides the seams
+        elif w is None:
+            out.append(f'  <path d="{d}" fill="{fill}"/>')
+        elif tag == "open":
+            out.append(f'  <path d="{d}" fill="none" stroke="{OUT}" stroke-width="{w}" stroke-linecap="round"/>')
         else:
-            out.append(f'  <path d="{path(pts)}" fill="{fill}" stroke="{OUT}" stroke-width="{w}" stroke-linejoin="round" stroke-linecap="round"/>')
+            out.append(f'  <path d="{d}" fill="{fill}" stroke="{OUT}" stroke-width="{w}" stroke-linejoin="round" stroke-linecap="round"/>')
     out.append("</svg>")
     return "\n".join(out) + "\n"
 

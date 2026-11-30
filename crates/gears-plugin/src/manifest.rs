@@ -44,6 +44,9 @@ fn attributes(tag: &str) -> Vec<(&str, &str)> {
 /// What is wrong with one icon file under the app's rules, empty when nothing is.
 fn icon_problems(svg: &str) -> Vec<String> {
     let mut problems = Vec::new();
+    if svg.len() > 64 * 1024 {
+        problems.push(format!("{} bytes, above the 64 KiB an icon may have", svg.len()));
+    }
     if !svg.starts_with(ROOT) {
         problems.push(format!("the root is not {ROOT}"));
     }
@@ -75,6 +78,10 @@ fn icon_problems(svg: &str) -> Vec<String> {
         if let Some(d) = get("d") {
             if let Some(c) = d.chars().find(|c| c.is_ascii_alphabetic() && !"MLCQAZ".contains(*c)) {
                 problems.push(format!("path command {c}"));
+            }
+            let numbers = d.split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace() || c == ',');
+            if let Some(v) = numbers.filter_map(|n| n.parse::<f64>().ok()).find(|v| !(0.0..=64.0).contains(v)) {
+                problems.push(format!("coordinate {v} outside 0..64"));
             }
         }
     }
