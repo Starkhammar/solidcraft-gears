@@ -71,6 +71,97 @@ pub fn moved(item: Item, by: P) -> Item {
     }
 }
 
+/// An item turned by `turn` (radians, counter-clockwise) about `centre`. A text keeps its
+/// horizontal writing: only its anchor moves.
+pub fn turned_about(item: Item, centre: P, turn: f64) -> Item {
+    let about = |p: P| add(turned([p[0] - centre[0], p[1] - centre[1]], turn), centre);
+    let deg = turn.to_degrees();
+    match item {
+        Item::Line { points, construction } => Item::Line { points: points.into_iter().map(about).collect(), construction },
+        Item::Arc { centre: c, radius, from_deg, to_deg, construction } => {
+            Item::Arc { centre: about(c), radius, from_deg: from_deg + deg, to_deg: to_deg + deg, construction }
+        }
+        Item::Circle { centre: c, radius, construction } => Item::Circle { centre: about(c), radius, construction },
+        Item::Text { text, at, height, align } => Item::Text { text, at: about(at), height, align },
+    }
+}
+
+/// The lines left as they are seen behind the convex polygon `front` (closed, either way round):
+/// each polyline's stretches inside it taken out, the rest kept as polylines. Other items are
+/// kept whole.
+pub fn hidden_behind(items: Vec<Item>, front: &[P]) -> Vec<Item> {
+    // the polygon's edges with their inward normals
+    let area: f64 = front.windows(2).map(|e| e[0][0] * e[1][1] - e[1][0] * e[0][1]).sum();
+    let inward = |a: P, b: P| if area > 0.0 { [a[1] - b[1], b[0] - a[0]] } else { [b[1] - a[1], a[0] - b[0]] };
+    // the stretch (t0, t1) of a → b inside the polygon, if any (Cyrus-Beck)
+    let inside = |a: P, b: P| -> Option<(f64, f64)> {
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for e in front.windows(2) {
+            let n = inward(e[0], e[1]);
+            let num = n[0] * (a[0] - e[0][0]) + n[1] * (a[1] - e[0][1]);
+            let den = n[0] * (b[0] - a[0]) + n[1] * (b[1] - a[1]);
+            if den.abs() < 1e-15 {
+                if num < 0.0 {
+                    return None;
+                }
+            } else if den > 0.0 {
+                t0 = t0.max(-num / den);
+            } else {
+                t1 = t1.min(-num / den);
+            }
+        }
+        (t1 - t0 > 1e-12).then_some((t0, t1))
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Item::Line { points, construction } = item else {
+            out.push(item);
+            continue;
+        };
+        let mut run: Vec<P> = Vec::new();
+        for w in points.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let at = |t: f64| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+            match inside(a, b) {
+                None => {
+                    if run.is_empty() {
+                        run.push(a);
+                    }
+                    run.push(b);
+                }
+                Some((t0, t1)) => {
+                    if t0 > 1e-12 {
+                        if run.is_empty() {
+                            run.push(a);
+                        }
+                        run.push(at(t0));
+                    }
+                    if run.len() > 1 {
+                        out.push(Item::Line { points: std::mem::take(&mut run), construction });
+                    }
+                    run.clear();
+                    if t1 < 1.0 - 1e-12 {
+                        run = vec![at(t1), b];
+                    }
+                }
+            }
+        }
+        if run.len() > 1 {
+            out.push(Item::Line { points: run, construction });
+        }
+    }
+    out
+}
+
+/// Which way a gear turns: an arc of `radius` about `centre` from `from_deg` to `to_deg` (either
+/// way round) with an arrowhead at its `to_deg` end, pointing along the turn.
+pub fn turn_arrow(centre: P, radius: f64, from_deg: f64, to_deg: f64) -> Vec<Item> {
+    let ccw = to_deg > from_deg;
+    let (lo, hi) = if ccw { (from_deg, to_deg) } else { (to_deg, from_deg) };
+    let tangent = polar(1.0, to_deg + if ccw { 90.0 } else { -90.0 });
+    vec![arc(centre, radius, lo, hi, false), arrowhead(add(centre, polar(radius, to_deg)), tangent)]
+}
+
 fn add(a: P, b: P) -> P {
     [a[0] + b[0], a[1] + b[1]]
 }
@@ -146,6 +237,13 @@ const TRACE_SAMPLES: usize = 24;
 /// herringbone's mid-plane, a double helical gear's groove. The traces are open polylines, the
 /// outline closed.
 pub fn side_view(spec: &GearSpec, base: P, scale: f64) -> Vec<Item> {
+    side_view_at(spec, base, scale, -cyl_dims(spec).row_twist_rad)
+}
+
+/// [`side_view`] of the gear turned so that tooth 0 is at `lower` (radians, counter-clockwise seen
+/// from above) from the viewer at its lower face: a fresh gear (tooth 0 on its frame's +x at the
+/// lower face) seen along its frame's -x has `lower` 0.
+pub fn side_view_at(spec: &GearSpec, base: P, scale: f64, lower: f64) -> Vec<Item> {
     let d = cyl_dims(spec);
     let (tip, pitch) = (d.tip_r * scale, d.pitch_r * scale);
     let (width, row) = (spec.face_width, d.row_width);
@@ -174,10 +272,12 @@ pub fn side_view(spec: &GearSpec, base: P, scale: f64) -> Vec<Item> {
         _ => items.push(rect(y(0.0), y(width))),
     }
     let tooth = TAU / spec.teeth as f64;
+    // the rows above hold tooth 0 at -row twist at the lower face
+    let turn = lower + d.row_twist_rad;
     let x = |a: f64| base[0] + pitch * a.sin();
     for &(h0, h1, a0, a1) in &rows {
         for k in 0..spec.teeth {
-            let (b0, b1) = (a0 + k as f64 * tooth, a1 + k as f64 * tooth);
+            let (b0, b1) = (turn + a0 + k as f64 * tooth, turn + a1 + k as f64 * tooth);
             if b0 == b1 {
                 // a straight tooth: seen whole or not at all
                 if b0.cos() > 1e-9 {
@@ -649,6 +749,72 @@ mod tests {
         let first = rack_points(&spec)[0];
         assert_eq!(points[0], [3.0 + 1.5 * first[0], 4.0 + 1.5 * first[1]]);
         assert_eq!(points.first(), points.last());
+    }
+
+    #[test]
+    fn side_view_at_turns_the_teeth() {
+        let spec = of_type(GearType::Helical);
+        // side_view is side_view_at with tooth 0 at minus the twist at the lower face
+        assert_eq!(side_view(&spec, [1.0, 2.0], 1.5), side_view_at(&spec, [1.0, 2.0], 1.5, -cyl_dims(&spec).row_twist_rad));
+        // a spur gear turned by a quarter pitch shows its traces where an unturned one shows none
+        let spur = spur(20, 2.0);
+        let xs = |lower: f64| -> Vec<f64> { traces(&side_view_at(&spur, [0.0, 0.0], 1.0, lower)).iter().map(|t| t[0][0]).collect() };
+        let pitch_r = cyl_dims(&spur).pitch_r;
+        assert!(xs(0.0).iter().any(|x| x.abs() < 1e-9));
+        let quarter = TAU / 20.0 / 4.0;
+        assert!(xs(quarter).iter().any(|x| (x - pitch_r * quarter.sin()).abs() < 1e-9));
+        assert!(xs(quarter).iter().all(|x| x.abs() > 1e-6));
+    }
+
+    #[test]
+    fn turned_about_turns_round_the_centre() {
+        let line = Item::Line { points: vec![[2.0, 1.0], [3.0, 1.0]], construction: true };
+        let Item::Line { points, construction: true } = turned_about(line, [1.0, 1.0], FRAC_PI_2) else { panic!() };
+        assert!((points[0][0] - 1.0).abs() < 1e-12 && (points[0][1] - 2.0).abs() < 1e-12, "{points:?}");
+        assert!((points[1][0] - 1.0).abs() < 1e-12 && (points[1][1] - 3.0).abs() < 1e-12, "{points:?}");
+        let a = turned_about(arc([0.0, 0.0], 1.0, 0.0, 30.0, false), [0.0, 0.0], FRAC_PI_2);
+        assert_eq!(a, arc([0.0, 0.0], 1.0, 90.0, 120.0, false));
+    }
+
+    #[test]
+    fn hidden_behind_takes_out_what_the_front_covers() {
+        // a diamond in front of a horizontal line and of a polyline that passes behind it twice
+        let front = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
+        let line = Item::Line { points: vec![[-3.0, 0.0], [3.0, 0.0]], construction: false };
+        let kept = hidden_behind(vec![line], &front);
+        assert_eq!(
+            kept,
+            vec![
+                Item::Line { points: vec![[-3.0, 0.0], [-1.0, 0.0]], construction: false },
+                Item::Line { points: vec![[1.0, 0.0], [3.0, 0.0]], construction: false }
+            ]
+        );
+        let zigzag = Item::Line { points: vec![[-2.0, 0.5], [0.0, 0.5], [0.0, 2.0], [0.5, 2.0]], construction: false };
+        let kept = hidden_behind(vec![zigzag, label("x", [0.0, 0.0], Align::Left)], &front);
+        assert_eq!(kept.len(), 3, "{kept:?}");
+        let Item::Line { points, .. } = &kept[0] else { panic!() };
+        assert_eq!(points, &vec![[-2.0, 0.5], [-0.5, 0.5]]);
+        let Item::Line { points, .. } = &kept[1] else { panic!() };
+        assert_eq!(points, &vec![[0.0, 1.0], [0.0, 2.0], [0.5, 2.0]]);
+        assert!(matches!(kept[2], Item::Text { .. }));
+        // either way round
+        let back: Vec<P> = front.iter().rev().copied().collect();
+        assert_eq!(hidden_behind(vec![Item::Line { points: vec![[-3.0, 0.0], [3.0, 0.0]], construction: false }], &back).len(), 2);
+    }
+
+    #[test]
+    fn turn_arrow_points_along_the_turn() {
+        for (from, to) in [(0.0, 90.0), (90.0, 0.0)] {
+            let items = turn_arrow([0.0, 0.0], 10.0, from, to);
+            assert_eq!(items[0], arc([0.0, 0.0], 10.0, 0.0, 90.0, false));
+            let Item::Line { points, .. } = &items[1] else { panic!() };
+            let tip = polar(10.0, to);
+            assert!((points[1][0] - tip[0]).abs() < 1e-9 && (points[1][1] - tip[1]).abs() < 1e-9);
+            // the barbs trail behind the tip, back along the arc
+            let back = polar(10.0, (from + to) / 2.0);
+            let d = |p: P| (p[0] - back[0]).hypot(p[1] - back[1]);
+            assert!(d(points[0]) < d(points[1]) && d(points[2]) < d(points[1]));
+        }
     }
 
     #[test]
