@@ -30,6 +30,23 @@ pub fn dialog_default() -> GearSpec {
     crate::params::read_create(&json!({})).expect("the dialog's defaults are readable").spec
 }
 
+/// The gear the Create dialog makes with `params` and its defaults for the rest.
+pub fn dialog(params: serde_json::Value) -> GearSpec {
+    crate::params::read_create(&params).expect("the page's gear is readable").spec
+}
+
+/// An item moved by `by`.
+pub fn moved(item: Item, by: P) -> Item {
+    match item {
+        Item::Line { points, construction } => Item::Line { points: points.iter().map(|p| add(*p, by)).collect(), construction },
+        Item::Arc { centre, radius, from_deg, to_deg, construction } => {
+            Item::Arc { centre: add(centre, by), radius, from_deg, to_deg, construction }
+        }
+        Item::Circle { centre, radius, construction } => Item::Circle { centre: add(centre, by), radius, construction },
+        Item::Text { text, at, height, align } => Item::Text { text, at: add(at, by), height, align },
+    }
+}
+
 fn add(a: P, b: P) -> P {
     [a[0] + b[0], a[1] + b[1]]
 }
@@ -287,6 +304,56 @@ pub fn gap_dimension(a: P, b: P, text: &str, to: P) -> Vec<Item> {
     ]
 }
 
+/// A length too short for arrows inside it, from a to b: an arrowhead at each end pointing in from
+/// outside, the one at a on a tail of ARROW_LENGTH + GAP_TAIL before it, the one at b on a tail
+/// `past` long beyond it, and the label beside that tail's end (onward from a to b). Nothing is
+/// drawn between a and b, so the value sits at its arrow without a ring.
+pub fn narrow_dimension(a: P, b: P, past: f64, text: &str) -> Vec<Item> {
+    let u = unit(a, b);
+    let end = add(b, scaled(u, past));
+    vec![
+        Item::Line { points: vec![add(a, scaled(u, -(ARROW_LENGTH + GAP_TAIL))), a], construction: false },
+        arrowhead(a, u),
+        Item::Line { points: vec![b, end], construction: false },
+        arrowhead(b, scaled(u, -1.0)),
+        label_beside(text, end, u),
+    ]
+}
+
+/// Section hatching: lines at 45° (rising to the right) `spacing` apart, clipped to the closed
+/// outline (any polygon, convex or not), one line per stretch inside it.
+pub fn hatch(outline: &[P], spacing: f64) -> Vec<Item> {
+    let r = 0.5f64.sqrt();
+    let (d, n) = ([r, r], [-r, r]);
+    let s = |p: &P| p[0] * n[0] + p[1] * n[1];
+    let t = |p: &P| p[0] * d[0] + p[1] * d[1];
+    let (lo, hi) = outline.iter().map(s).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+    let mut items = Vec::new();
+    let mut k = lo + spacing / 2.0;
+    while k < hi {
+        // where the line s = k crosses each edge (an edge holds its lower end, not its upper)
+        let mut ts: Vec<f64> = outline
+            .windows(2)
+            .filter_map(|e| {
+                let (sa, sb) = (s(&e[0]), s(&e[1]));
+                if (sa <= k && k < sb) || (sb <= k && k < sa) {
+                    let f = (k - sa) / (sb - sa);
+                    Some(t(&e[0]) + f * (t(&e[1]) - t(&e[0])))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        ts.sort_by(f64::total_cmp);
+        for [from, to] in ts.as_chunks::<2>().0 {
+            let at = |t: f64| [t * d[0] + k * n[0], t * d[1] + k * n[1]];
+            items.push(Item::Line { points: vec![at(*from), at(*to)], construction: false });
+        }
+        k += spacing;
+    }
+    items
+}
+
 /// A leader line from the named spot to the label.
 pub fn leader(spot: P, at: P, text: &str, align: Align) -> Vec<Item> {
     let shift = match align {
@@ -384,6 +451,45 @@ mod tests {
         let Some(Item::Text { text, at, align, .. }) = items.iter().find(|i| matches!(i, Item::Text { .. })) else { panic!() };
         assert_eq!((text.as_str(), *align), ("0.1 mm", Align::Centre));
         assert!((at[0] - 0.5).abs() < 1e-12 && at[1] < -20.0, "{at:?}");
+    }
+
+    #[test]
+    fn narrow_dimension_points_in_from_outside_and_labels_its_far_tail() {
+        let items = narrow_dimension([0.0, 0.0], [0.0, 2.0], 9.0, "rim 2 mm");
+        let lines: Vec<&Vec<P>> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Line { points, .. } => Some(points),
+                _ => None,
+            })
+            .collect();
+        // nothing between the two ends: the tails lie below a and above b
+        assert!(lines.iter().flat_map(|l| l.iter()).all(|p| p[1] <= 0.0 + 1e-12 || p[1] >= 2.0 - 1e-12), "{lines:?}");
+        assert!(lines.contains(&&vec![[0.0, 2.0], [0.0, 11.0]]));
+        // the arrow at a points up from below, the one at b down from above
+        assert!(lines[1][0][1] < 0.0 && lines[1][1] == [0.0, 0.0]);
+        assert!(lines[3][0][1] > 2.0 && lines[3][1] == [0.0, 2.0]);
+        let Some(Item::Text { text, at, align, .. }) = items.last() else { panic!() };
+        assert_eq!((text.as_str(), *align), ("rim 2 mm", Align::Centre));
+        assert!(at[1] > 11.0, "{at:?}");
+    }
+
+    #[test]
+    fn hatch_fills_the_outline_and_only_it() {
+        // an L: a 20 x 10 block with a 10 x 10 block on its left half
+        let outline = [[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [10.0, 10.0], [10.0, 20.0], [0.0, 20.0], [0.0, 0.0]];
+        let lines = hatch(&outline, 2.0);
+        assert!(lines.len() > 10, "{}", lines.len());
+        let within = |v: f64, hi: f64| (-1e-9..=hi + 1e-9).contains(&v);
+        let inside = |p: &P| within(p[0], 20.0) && within(p[1], 10.0) || within(p[0], 10.0) && within(p[1], 20.0);
+        for l in &lines {
+            let Item::Line { points, .. } = l else { panic!() };
+            assert_eq!(points.len(), 2);
+            // at 45°, rising to the right, its middle and ends inside the L
+            assert!(((points[1][1] - points[0][1]) - (points[1][0] - points[0][0])).abs() < 1e-9, "{points:?}");
+            let mid = [(points[0][0] + points[1][0]) / 2.0, (points[0][1] + points[1][1]) / 2.0];
+            assert!(points.iter().all(inside) && inside(&mid), "{points:?}");
+        }
     }
 
     fn of_type(gear_type: GearType) -> GearSpec {
