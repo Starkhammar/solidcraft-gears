@@ -678,15 +678,10 @@ mod tests {
         gear_math::internal::ring_partner(&r.pinion, &request(least), 5.0).unwrap();
     }
 
-    /// The fields `edit_rules::locked_change` refuses on a meshing gear, read from its source, so
-    /// that a field the rule gains fails here until the page names it.
+    /// The fields `edit_rules::locked_change` refuses on a meshing gear: the list the rule itself
+    /// applies, so that a field the rule gains fails here until the page names it.
     fn rule_locked_fields() -> Vec<String> {
-        let source = include_str!("../../edit_rules.rs");
-        let body = &source[source.find("fn locked_change").unwrap()..];
-        let body = &body[..body.find(".into_iter()").unwrap()];
-        body.lines()
-            .filter_map(|l| l.trim().strip_prefix("(\"").and_then(|r| r.split('"').next()).map(str::to_string))
-            .collect()
+        crate::edit_rules::LOCKED_FIELDS.iter().map(|(key, _)| key.to_string()).collect()
     }
 
     /// Editing linked gears lists what Edit locks on a gear that meshes and what it leaves free,

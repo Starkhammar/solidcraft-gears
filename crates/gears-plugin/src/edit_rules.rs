@@ -47,31 +47,39 @@ fn joined(ids: &[String]) -> String {
     }
 }
 
-/// The first field, in the order of the rules, that `new` changes from `old` and a meshing gear
-/// must keep: the tooth shape both gears of a mesh share, and a ring's or rack's form. A rack's
-/// tooth count is its length, which it may change (its spaces stay at k p from its start, and the
-/// rack and pinion coupling holds the pinion's radius, not the rack's teeth): [`check_edit`]
-/// keeps each pinion over it instead. That holds only when `rack_teeth_free`: a rack under a
-/// coupling no stored link explains keeps its teeth (no pinion is known to keep over it).
+/// Whether an edit from `old` to `new` changes one locked field; the flag is `rack_teeth_free`.
+type Changes = fn(&GearSpec, &GearSpec, bool) -> bool;
+
+/// The profile shift a gear is built with (an automatic one resolved).
+fn shift(s: &GearSpec) -> f64 {
+    cyl_dims(s).x
+}
+
+/// The fields a meshing gear must keep, in the order of the rules, each with the test of whether
+/// an edit changes it: the tooth shape both gears of a mesh share, and a ring's or rack's form. A
+/// rack's tooth count is its length, which it may change (its spaces stay at k p from its start,
+/// and the rack and pinion coupling holds the pinion's radius, not the rack's teeth):
+/// [`check_edit`] keeps each pinion over it instead. That holds only when `rack_teeth_free`: a
+/// rack under a coupling no stored link explains keeps its teeth (no pinion is known to keep over
+/// it). [`locked_change`] applies this list, and the manual's Editing linked gears page lists it.
+pub(crate) const LOCKED_FIELDS: [(&str, Changes); 12] = [
+    ("type", |old, new, _| old.gear_type != new.gear_type),
+    ("form", |old, new, _| old.form != new.form),
+    ("module", |old, new, _| old.module != new.module),
+    ("teeth", |old, new, rack_teeth_free| old.teeth != new.teeth && !(old.gear_type == GearType::Rack && rack_teeth_free)),
+    ("pressure_angle", |old, new, _| old.pressure_angle_deg != new.pressure_angle_deg),
+    ("helix_angle", |old, new, _| old.helix_angle_deg != new.helix_angle_deg),
+    ("hand", |old, new, _| old.hand != new.hand),
+    ("profile_shift", |old, new, _| (shift(old) - shift(new)).abs() > 1e-9),
+    ("addendum", |old, new, _| old.addendum != new.addendum),
+    ("dedendum", |old, new, _| old.dedendum != new.dedendum),
+    ("backlash", |old, new, _| old.print.backlash != new.print.backlash),
+    ("groove_width", |old, new, _| old.gear_type == GearType::DoubleHelical && old.groove_width != new.groove_width),
+];
+
+/// The first field of [`LOCKED_FIELDS`] that `new` changes from `old`.
 fn locked_change(old: &GearSpec, new: &GearSpec, rack_teeth_free: bool) -> Option<&'static str> {
-    let shift = |s: &GearSpec| cyl_dims(s).x;
-    [
-        ("type", old.gear_type != new.gear_type),
-        ("form", old.form != new.form),
-        ("module", old.module != new.module),
-        ("teeth", old.teeth != new.teeth && !(old.gear_type == GearType::Rack && rack_teeth_free)),
-        ("pressure_angle", old.pressure_angle_deg != new.pressure_angle_deg),
-        ("helix_angle", old.helix_angle_deg != new.helix_angle_deg),
-        ("hand", old.hand != new.hand),
-        ("profile_shift", (shift(old) - shift(new)).abs() > 1e-9),
-        ("addendum", old.addendum != new.addendum),
-        ("dedendum", old.dedendum != new.dedendum),
-        ("backlash", old.print.backlash != new.print.backlash),
-        ("groove_width", old.gear_type == GearType::DoubleHelical && old.groove_width != new.groove_width),
-    ]
-    .into_iter()
-    .find(|(_, changed)| *changed)
-    .map(|(key, _)| key)
+    LOCKED_FIELDS.iter().find(|(_, changes)| changes(old, new, rack_teeth_free)).map(|(key, _)| *key)
 }
 
 /// How far the ranges `[a0, a1]` and `[b0, b1]` overlap (negative: the gap between them).
