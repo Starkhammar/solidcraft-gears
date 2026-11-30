@@ -213,10 +213,12 @@ class Face:
         self.layer = 0.0
 
 
-def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE)):
+def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE), teeth=False):
     """Faces of a twisted prism. contours: closed outlines in (u, v), outer counter-clockwise,
     holes clockwise. sections: (w, turn) along the axis in increasing w. caps: the fills of the
-    end faces at the first and the last section (None: open)."""
+    end faces at the first and the last section (None: open). teeth: the first contour is a
+    gear_outline; its tooth tops are drawn lightest and its roots darkest, so that each tooth
+    stands out as a bar, the flanks shaded by their normal."""
     faces = []
     along = dot(frame.w, VIEW)                  # how far a section at w lies towards the viewer
     for pts in contours:
@@ -232,7 +234,10 @@ def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE)):
                 normal = newell(q)
                 if dot(normal, outward) < 0:
                     q, normal = q[::-1], tuple(-c for c in normal)
-                face = Face(q, shade(normal, sides), EDGE, normal)
+                fill = shade(normal, sides)
+                if teeth and pts is contours[0] and i % 4 in (1, 3):
+                    fill = MID if i % 4 == 1 else DARK
+                face = Face(q, fill, EDGE, normal)
                 face.layer = along * (sections[j][0] + sections[j + 1][0]) / 2
                 faces.append(face)
     for (w, t), fill, sign in ((sections[0], caps[0], -1), (sections[-1], caps[1], 1)):
@@ -333,11 +338,19 @@ def on_segment(x, p, q):
     return dot(c, c) < 1e-8
 
 
+def straddles(face, n, d):
+    side = [dot(n, p) - d for p in face.pts]
+    return min(side) < -EPS and max(side) > EPS
+
+
 def bsp_order(faces):
     """The faces back to front for a viewer far along VIEW."""
     if not faces:
         return []
-    root, rest = faces[0], faces[1:]
+    def cuts(r):                        # how many faces the plane of r would split
+        return sum(1 for f in faces if f is not r and straddles(f, r.n, r.d))
+    root = min(faces, key=cuts)
+    rest = [f for f in faces if f is not root]
     here, front, back = [root], [], []
     for f in rest:
         if abs(dot(f.n, root.n)) > 1 - 1e-9 and abs(dot(root.n, f.pts[0]) - root.d) < EPS:
@@ -371,7 +384,9 @@ def scene(faces):
         if all(f.lines):
             shapes.append((f.fill, f.width, pts))
             continue
-        shapes.append((f.fill, None, pts, "seam"))
+        # a hairline of the face's own colour hides the seams with its neighbours; a face with an
+        # outlined edge goes without, so that the hairline never cuts into an earlier outline
+        shapes.append((f.fill, None, pts, "seam" if not any(f.lines) else "plain"))
         runs, m = [], len(pts)
         start = next((k for k in range(m) if not f.lines[k - 1]), None)
         if start is None:
@@ -408,11 +423,16 @@ def icon_gear():
     return "Gear", gear(AXIS_X)
 
 
-# The gear types share one body: 9 big teeth on a thick gear, built as a true 3D solid. The helix
-# angle is a generous 35 degrees at the pitch circle so that the slant reads at 64 px.
-TYPE = dict(z=8, ro=27.0, ri=19.5)
-BETA = math.radians(35)
-PITCH_R = 23.5
+# The four gear types share one body, laid flat (axis vertical, the blue face on top) and seen
+# from above in front as SolidCraft shows them: a thick gear with 11 big teeth, so that the teeth
+# of the near half of the rim face the viewer and their form is the subject: straight bars for a
+# spur gear, slanted bars for a helical one, chevrons for a herringbone, chevrons broken by an empty
+# groove for a double helical gear. It is a true 3D solid. The helix angle is a strong 32 degrees.
+TYPE = dict(z=11, ro=27.0, ri=21.0)
+BETA = math.radians(32)
+PITCH_R = 24.0
+THICK = 30.0
+FLAT = AXIS_Z
 
 
 def steps(w0, w1, t0, t1, n):
@@ -425,45 +445,44 @@ def turn(width):
     return width * math.tan(BETA) / PITCH_R
 
 
-def type_teeth(frame, sections, caps=(DARK, FACE), z=None, ro=None, ri=None):
-    pts = gear_outline(z or TYPE["z"], ro or TYPE["ro"], ri or TYPE["ri"])
-    return solid([pts], frame, sections, caps=caps)
+def type_teeth(sections, caps=(None, FACE)):
+    return solid([gear_outline(TYPE["z"], TYPE["ro"], TYPE["ri"], tip=0.16, root=0.29)], FLAT,
+                 sections, caps=caps, teeth=True)
 
 
-# Hands, as seen on screen (the view is a mirror image of the world's axes): a section that turns
-# by a falling angle as w rises gives a right-hand gear: its tooth lines on the visible side run
-# clockwise of the axis, as a right-hand thread rises to the right with its axis upright (the
-# manual's Helix angle and hand). A herringbone or a double helical gear is built as the plugin
-# builds it: its lower half or row (here the far one, the blue face being the upper face) has the
-# gear's hand, right by default, and the upper one is its mirror image.
+# Hands as the plugin builds them: a helical gear is right hand; a herringbone's or a double
+# helical gear's lower half or row has the gear's hand (right) and the upper one is its mirror
+# image. A section that turns by a rising angle as w rises is a right hand here (the projection
+# is a mirror image of the world's axes): on screen its near teeth lean "/", rising to the right
+# as the manual says, the same way as the right-hand helical gear in SolidCraft's own picture
+# (docs/images/types.png).
 
 def icon_spur():
-    t = 18.0
-    return "Spur gear", scene(type_teeth(AXIS_X, [(-t / 2, 0.0), (t / 2, 0.0)])) + bore(AXIS_X, t / 2, 6.0), 1
+    t = THICK
+    return "Spur gear", scene(type_teeth([(-t / 2, 0.0), (t / 2, 0.0)])) + bore(FLAT, t / 2, 6.0), 1
 
 
 def icon_helical():
-    t = 22.0
+    t = THICK
     a = turn(t)
-    secs = steps(-t / 2, t / 2, a / 2, -a / 2, 4)
-    return "Helical gear", scene(type_teeth(AXIS_X, secs)) + bore(AXIS_X, t / 2, 6.0), 1
+    return "Helical gear", scene(type_teeth(steps(-t / 2, t / 2, -a / 2, a / 2, 4))) + bore(FLAT, t / 2, 6.0), 1
 
 
 def icon_herringbone():
-    t = 24.0
+    t = THICK
     a = turn(t / 2)
-    secs = steps(-t / 2, 0.0, a, 0.0, 3) + steps(0.0, t / 2, 0.0, a, 3)[1:]
-    return "Herringbone gear", scene(type_teeth(AXIS_X, secs)) + bore(AXIS_X, t / 2, 6.0), 1
+    secs = steps(-t / 2, 0.0, 0.0, a, 2) + steps(0.0, t / 2, a, 0.0, 2)[1:]
+    return "Herringbone gear", scene(type_teeth(secs)) + bore(FLAT, t / 2, 6.0), 1
 
 
 def icon_double_helical():
-    t, gap = 30.0, 10.0
+    t, gap = THICK + 4.0, 8.0
     row = (t - gap) / 2
     a = turn(row)
-    back = type_teeth(AXIS_X, steps(-t / 2, -gap / 2, a, 0.0, 3), caps=(DARK, DARK))
-    hub = solid([circle(TYPE["ri"] - 4.5, 54)], AXIS_X, [(-gap / 2, 0.0), (gap / 2, 0.0)], caps=(None, None))
-    front = type_teeth(AXIS_X, steps(gap / 2, t / 2, 0.0, a, 3), caps=(DARK, FACE))
-    return "Double helical gear", scene(back + hub + front) + bore(AXIS_X, t / 2, 6.0), 1
+    lower = type_teeth(steps(-t / 2, -gap / 2, 0.0, a, 2), caps=(None, DARK))
+    hub = solid([circle(TYPE["ri"] - 4.0, 54)], FLAT, [(-gap / 2, 0.0), (gap / 2, 0.0)], caps=(None, None))
+    upper = type_teeth(steps(gap / 2, t / 2, a, 0.0, 2))
+    return "Double helical gear", scene(lower + hub + upper) + bore(FLAT, t / 2, 6.0), 1
 
 
 def icon_ring():
