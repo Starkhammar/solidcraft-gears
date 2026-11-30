@@ -5,6 +5,7 @@ mod centre;
 mod size;
 mod start;
 mod teeth;
+mod types;
 
 use super::page::Page;
 
@@ -43,6 +44,12 @@ pub struct Topic {
 /// Every topic, in the dropdown's order: by group, then as the design lists them.
 pub const TOPICS: &[Topic] = &[
     Topic { id: "start_here", title: "Start here", group: Group::Start, page: || Ok(start::start_here()) },
+    Topic { id: "spur", title: "Spur gear", group: Group::GearTypes, page: types::spur },
+    Topic { id: "helical", title: "Helical gear", group: Group::GearTypes, page: types::helical },
+    Topic { id: "herringbone", title: "Herringbone gear", group: Group::GearTypes, page: types::herringbone },
+    Topic { id: "double_helical", title: "Double helical gear", group: Group::GearTypes, page: types::double_helical },
+    Topic { id: "ring", title: "Ring gear", group: Group::GearTypes, page: types::ring_gear },
+    Topic { id: "rack", title: "Rack", group: Group::GearTypes, page: types::rack_gear },
     Topic { id: "module", title: "Module", group: Group::Teeth, page: || Ok(teeth::module()) },
     Topic { id: "teeth", title: "Teeth", group: Group::Teeth, page: || Ok(teeth::teeth()) },
     Topic { id: "pressure_angle", title: "Pressure angle", group: Group::Teeth, page: || Ok(teeth::pressure_angle()) },
@@ -77,7 +84,7 @@ mod tests {
     use gear_math::dims::{cyl_dims, stated_least_ring_backlash, undercut_free_shift};
     use gear_math::limits::{ADDENDUM_MAX, BACKLASH_MAX, CHAMFER_PER_MODULE, DEDENDUM_MAX, DEDENDUM_OVER_ADDENDUM};
     use gear_math::limits::{MODULE_MAX, MODULE_MIN, PRESSURE_ANGLE_MAX, PRESSURE_ANGLE_MIN, SHIFT_MAX, SHIFT_MIN};
-    use gear_math::limits::{SMALL_MODULE, TEETH_MAX, TEETH_MIN};
+    use gear_math::limits::{RING_TEETH_MIN, SMALL_MODULE, TEETH_MAX, TEETH_MIN};
     use gear_math::limits::{FACE_WIDTH_MAX, GROOVE_WIDTH_MIN, HELIX_ANGLE_MAX, ROW_WIDTH_MIN, THIN_FACE};
     use gear_math::limits::{RACK_OVER_TEETH, RACK_TEETH_MAX, RACK_TEETH_MIN};
     use gear_math::limits::{BODY_COUNT_MAX, BODY_COUNT_MIN, BORE_OVERSIZE_MAX, HUB_OVER_BORE, KEYWAY_HUB_MARGIN};
@@ -213,6 +220,12 @@ mod tests {
             ("hub", format!("{} mm thicker", num(NUT_WALL_EXTRA))),
             ("body", format!("{} to {}", BODY_COUNT_MIN, BODY_COUNT_MAX)),
             ("body", format!("{} mm across", num(MIN_HOLE_DIAMETER))),
+            ("helical", format!("0 to {}°", num(HELIX_ANGLE_MAX))),
+            ("double_helical", format!("{} mm", num(ROW_WIDTH_MIN))),
+            ("double_helical", format!("{} mm", num(GROOVE_WIDTH_MIN))),
+            ("ring", format!("{} to {} teeth", RING_TEETH_MIN, TEETH_MAX)),
+            ("rack", format!("{} to {} teeth", RACK_TEETH_MIN, RACK_TEETH_MAX)),
+            ("rack", format!("{} mm", num(MAX_TIP_DIAMETER))),
         ];
         for (id, words) in quoted {
             let text = (find(id).unwrap().page)().unwrap().explanation.join(" ");
@@ -227,6 +240,7 @@ mod tests {
         let mut all = teeth::drawn_gears();
         all.extend(size::drawn_gears());
         all.extend(centre::drawn_gears());
+        all.extend(types::drawn_gears());
         all
     }
 
@@ -358,5 +372,95 @@ mod tests {
         // Backlash: three pairs of tooth rows
         let rows = lines(&page_of("backlash")).into_iter().filter(|p| p.len() > 20 && p.first() != p.last()).count();
         assert_eq!(rows, 6);
+    }
+
+    /// The Ring gear page says 10 to 400 teeth: `validate_ring`'s range, whose upper end is the
+    /// wheels' TEETH_MAX (limits.rs ties only the lower end).
+    #[test]
+    fn ring_teeth_end_at_teeth_max() {
+        let ring = |teeth| GearSpec { gear_type: GearType::Ring, teeth, module: 1.0, ring_rim: 5.0, ..GearSpec::default() };
+        assert_eq!(ring(TEETH_MAX).validate(), Ok(()));
+        assert_eq!(ring(TEETH_MAX + 1).validate().unwrap_err().field, "teeth");
+    }
+
+    /// The closed outlines of a page with more than `fewest` points.
+    fn outlines(page: &Page, fewest: usize) -> Vec<Vec<super::super::page::P>> {
+        lines(page).into_iter().filter(|p| p.len() > fewest && p.first() == p.last()).cloned().collect()
+    }
+
+    fn inside(p: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+        let mut odd = false;
+        for e in polygon.windows(2) {
+            let (a, b) = (e[0], e[1]);
+            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+                odd = !odd;
+            }
+        }
+        odd
+    }
+
+    /// The Ring gear and Rack pages draw a pair: the pinion's outline and its partner's never cross
+    /// or touch, as the built solids would not.
+    #[test]
+    fn type_pictures_mesh_as_built() {
+        let all = |_: [f64; 2]| true;
+        // Ring gear: the ring's hole and the pinion, every pinion point inside the hole
+        let ring_page = page_of("ring");
+        let mut shapes = outlines(&ring_page, 50);
+        assert_eq!(shapes.len(), 2, "the ring's hole and the pinion");
+        let size = |p: &Vec<[f64; 2]>| p.iter().map(|q| q[1]).fold(f64::NEG_INFINITY, f64::max) - p.iter().map(|q| q[1]).fold(f64::INFINITY, f64::min);
+        shapes.sort_by(|a, b| size(a).total_cmp(&size(b)));
+        let (pinion, hole) = (&shapes[0], &shapes[1]);
+        let (gap, crossed) = gear_math::mesh_check::polyline_gap(pinion, true, hole, true, &all, &all);
+        assert!(!crossed && gap > 0.0, "ring: gap {gap}, crossed {crossed}");
+        assert!(pinion.iter().all(|p| inside(*p, hole)));
+        // Rack: the rack (4 points a tooth and 5 more) and the pinion above it, apart
+        let rack_page = page_of("rack");
+        let shapes = outlines(&rack_page, 20);
+        let rack: Vec<&Vec<[f64; 2]>> = shapes.iter().filter(|p| p.len() == 4 * 12 + 5).collect();
+        let pinion: Vec<&Vec<[f64; 2]>> = shapes.iter().filter(|p| p.len() > 100).collect();
+        assert_eq!((rack.len(), pinion.len()), (1, 1));
+        let (gap, crossed) = gear_math::mesh_check::polyline_gap(pinion[0], true, rack[0], true, &all, &all);
+        assert!(!crossed && gap > 0.0, "rack: gap {gap}, crossed {crossed}");
+        assert!(pinion[0].iter().all(|p| !inside(*p, rack[0])));
+    }
+
+    /// The pairs the Ring gear and Rack pages draw are pairs Mate makes and accepts: the same
+    /// partner functions and checks, and the 2D mesh check clear through one pitch at the drawn
+    /// placement.
+    #[test]
+    fn type_pictures_are_pairs_mate_accepts() {
+        use gear_math::internal::{check_internal, ring_partner};
+        use gear_math::mesh::PartnerRequest;
+        use gear_math::mesh_check::{internal_mesh_gap, rack_mesh_gap, MESH_SAMPLES};
+        use gear_math::rack::rack_space_x;
+        use gear_math::rack_pair::{check_rack, pinion_for_rack, rack_holds_pinion_both_ways};
+        let request = |teeth, centre| PartnerRequest {
+            gear_type: None,
+            teeth,
+            face_width: None,
+            centre,
+            bore_oversize: 0.2,
+            tooth_chamfer: 0.0,
+            root_fillet: true,
+        };
+
+        let p = types::ring_pair().unwrap();
+        // Mate with the pinion picked makes this very ring, and accepts the pair
+        assert_eq!(ring_partner(&p.pinion, &request(p.ring.teeth, p.pinion.centre.clone()), p.ring.ring_rim), Ok(p.ring.clone()));
+        let pair = check_internal(&p.pinion, &p.ring).unwrap();
+        assert!((pair.centre_distance - p.centre_distance).abs() < 1e-12);
+        let gap = internal_mesh_gap(&p.pinion, &p.ring, p.centre_distance, 0.0, p.ring_phase, p.position_angle, MESH_SAMPLES);
+        assert!(!gap.overlap && gap.min_gap > 0.0, "{gap:?}");
+
+        let r = types::rack_pair().unwrap();
+        // Mate with the rack picked makes a pinion of these teeth, and accepts its placement
+        let made = pinion_for_rack(&r.rack, &request(r.pinion.teeth, GearSpec::default().centre)).unwrap();
+        assert!((cyl_dims(&made).x - cyl_dims(&r.pinion).x).abs() < 1e-12);
+        check_rack(&r.pinion, &r.rack).unwrap();
+        let shift = rack_space_x(&r.rack, r.rack.teeth / 2) - r.foot;
+        assert!(rack_holds_pinion_both_ways(&r.pinion, &r.rack, shift));
+        let gap = rack_mesh_gap(&r.pinion, &r.rack, r.pinion_phase, -std::f64::consts::FRAC_PI_2, shift, MESH_SAMPLES);
+        assert!(!gap.overlap && gap.min_gap > 0.0, "{gap:?}");
     }
 }
