@@ -884,11 +884,18 @@ spend its own limit or what is left of the budget, whichever is less; one that t
 is refused for cost, never accepted, and the edit is refused on the edited field with nothing
 changed: "this change cannot be checked: gear g1's partners g2 and g3 together take longer to
 re-check than one plugin run may, so nothing was changed (each pair as it stands was accepted when
-it was mated): leave the root fillet as it was, or delete those mates and mate them again with some
-backlash (the backlash cannot change while the gears mesh; the default 0.1 mm makes the checks
-quick)" (Task 10: it names only the partners whose re-checks cost a hundredth of the budget or
-more, and the one that ran out, not crossed or small mates, and says the way out; g4's check never
-ran). A pair that alone passes its check's limit keeps the wording of Task 9 ("... are too large a
+it was mated): leave the root fillet as it was, or delete the components of gears g2, g3 and g4
+(every gear meshing with gear g1: its backlash cannot change while it meshes), give gear g1 some
+backlash with Edit Gear (the default 0.1 mm makes the checks quick) and mate again" (Task 10: it
+names the partners whose re-checks cost a hundredth of the budget or more, and the one that ran
+out, not crossed or small mates; when none cost that much by itself, every earlier one that spent
+any work, since together they made the cost. g4's check never ran. The way out names every gear
+meshing with g1, since any mesh locks the backlash, and their components, since a body deleted
+alone leaves SolidCraft's link, which locks it as an untracked link; Mate Gear shows no backlash
+field for a meshing partner, which copies the picked gear's, for a ring or rack pinion too. Test
+`a_gear_refused_for_cost_takes_the_way_out_its_refusal_names` walks this path to an accepted
+edit for wheels, and its first steps for a ring and a rack. A gear valid only without backlash
+cannot take it.) A pair that alone passes its check's limit keeps the wording of Task 9 ("... are too large a
 pair to re-check within a plugin run ..."), and so does a pair that ran out of the budget after
 earlier re-checks spent under a hundredth of it: it had nearly the whole budget, its own limit.
 Whether a pair cut short after costlier re-checks would alone have passed its own limit cannot be
@@ -977,8 +984,12 @@ root arc shrinks continuously to nothing, and so does the tip arc where the teet
 | m5 z10 at 20 deg, tip arc by manual shift (tip radius 33.5 mm) | 3e-5 mm, 1e-4 mm (3e-6 rad) and more, 5e-6 mm (52 faces) | 1.5e-5 mm (not a closed solid), 6e-5 mm, 1.8e-6 rad (NURBS form) |
 | m5 z30 at 25 deg, fillet on, dedendum ~1.3368: the root arc between two full fillets | 3e-6 and 1e-5 rad | 2e-6 rad (NURBS form) |
 
-Two limits, then: an arc of a chord of 1e-5 to 2e-5 mm, and one of a sweep up to about 4.5e-6 rad
-(at larger radii the failing sweeps reach higher). `outline::arc_drawable` asks for a chord of at
+Two limits, then: an arc of a chord of 1e-5 to 2e-5 mm, and one of a sweep up to about 4.5e-6 rad.
+**The sweep limit's margin is thin**: the largest failing sweep grows with the radius (3.0e-6 rad
+at 66 mm, 3.8e-6 at 263 mm, 4.5e-6 at 795 mm), a wheel's root may reach a radius of 1000 mm, where
+it was not found (at 973 mm, 5e-6 rad built), and the limit cannot be set wider without refusing
+the pinned design `spur-m03-400-tall-backlash-0-base`, whose root arc sweeps 6.8e-6 rad and
+builds. `outline::arc_drawable` asks for a chord of at
 least 4e-5 mm (`MIN_ARC_CHORD`, twice the largest chord failure) and a sweep of at least 6e-6 rad
 (`MIN_ARC_SWEEP`, 1.3 times the largest failing sweep seen; the root arc of the pinned design
 `spur-m03-400-tall-backlash-0-base` sweeps 6.8e-6 rad and builds). `GearSpec::validate` refuses a

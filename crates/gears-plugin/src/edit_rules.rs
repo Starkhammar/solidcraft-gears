@@ -199,7 +199,7 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
         // at the run's, could not be judged, and the edit is refused for that, not for a misfit.
         let judged = |field: &'static str, too_long: bool, e: SpecError| {
             let reason = if too_long {
-                cost_reason(id, other, field, run.exhausted(), &spent)
+                cost_reason(id, other, field, run.exhausted(), &spent, &mates)
             } else {
                 format!("with this change gear {id} no longer meshes with gear {other}: {}", e.reason)
             };
@@ -314,21 +314,34 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
 /// Why an edit of gear `id` that changes `field` cannot be checked: its re-check with gear
 /// `other` gave up for cost, after the re-checks of the partners in `spent` (each with the work
 /// it spent of the run's budget, in order). When the run's budget ran out (`exhausted`) after
-/// earlier re-checks spent a hundredth of it or more, the partners are too many together: named
-/// are those that cost that much and `other`, with the way out (backlash is locked while the
-/// gears mesh, so the mates must be made again). Otherwise the pair with `other` had (nearly) the
-/// whole budget, its own check's limit, and is too large by itself.
-fn cost_reason(id: &str, other: &str, field: &str, exhausted: bool, spent: &[(String, u64)]) -> String {
+/// earlier re-checks spent a hundredth of it or more, the partners are too many together. Named
+/// are those that cost a hundredth or more and `other`; when none of the earlier ones did by
+/// itself, every earlier one that spent any work (together they made up the cost). Otherwise the
+/// pair with `other` had (nearly) the whole budget, its own check's limit, and is too large by
+/// itself.
+///
+/// The way out, besides leaving the value: backlash makes the checks quick, but it is locked
+/// while the gear meshes and a partner copies the picked gear's, so every gear meshing with `id`
+/// (`mates`) must go first, by its component (deleting only its body leaves SolidCraft's link,
+/// which locks the teeth as an untracked link); then `id` takes some backlash with Edit Gear and
+/// is mated again (`a_gear_refused_for_cost_takes_the_way_out_its_refusal_names`).
+fn cost_reason(id: &str, other: &str, field: &str, exhausted: bool, spent: &[(String, u64)], mates: &[String]) -> String {
     let as_was = format!("leave the {} as {}", field.replace('_', " "), if field == "teeth" { "they were" } else { "it was" });
     let earlier: u64 = spent.iter().map(|(_, w)| w).sum();
     if exhausted && earlier >= RUN_WORK / 100 {
         let mut costly: Vec<String> = spent.iter().filter(|(_, w)| *w >= RUN_WORK / 100).map(|(g, _)| g.clone()).collect();
+        if costly.is_empty() {
+            costly = spent.iter().filter(|(_, w)| *w > 0).map(|(g, _)| g.clone()).collect();
+        }
         costly.push(other.to_string());
+        let gears = |ids: &[String]| format!("{} {}", if ids.len() == 1 { "gear" } else { "gears" }, joined(ids));
         format!(
             "this change cannot be checked: gear {id}'s partners {} together take longer to re-check than one plugin run may, \
-             so nothing was changed (each pair as it stands was accepted when it was mated): {as_was}, or delete those mates and \
-             mate them again with some backlash (the backlash cannot change while the gears mesh; the default 0.1 mm makes the checks quick)",
-            joined(&costly)
+             so nothing was changed (each pair as it stands was accepted when it was mated): {as_was}, or delete the components of \
+             {} (every gear meshing with gear {id}: its backlash cannot change while it meshes), give gear {id} some backlash with \
+             Edit Gear (the default 0.1 mm makes the checks quick) and mate again",
+            joined(&costly),
+            gears(mates)
         )
     } else {
         format!(
@@ -834,8 +847,8 @@ mod tests {
             e.reason,
             "this change cannot be checked: gear g1's partners g2 and g3 together take longer to re-check than one plugin run may, \
              so nothing was changed (each pair as it stands was accepted when it was mated): leave the root fillet as it was, or \
-             delete those mates and mate them again with some backlash (the backlash cannot change while the gears mesh; the default \
-             0.1 mm makes the checks quick)"
+             delete the components of gears g2, g3 and g4 (every gear meshing with gear g1: its backlash cannot change while it \
+             meshes), give gear g1 some backlash with Edit Gear (the default 0.1 mm makes the checks quick) and mate again"
         );
         assert!(built_nothing(&host));
         assert_eq!(host.document, before);
@@ -881,8 +894,8 @@ mod tests {
                 e.reason,
                 "this change cannot be checked: gear g1's partners g2 and g3 together take longer to re-check than one plugin run may, \
                  so nothing was changed (each pair as it stands was accepted when it was mated): leave the face width as it was, or \
-                 delete those mates and mate them again with some backlash (the backlash cannot change while the gears mesh; the \
-                 default 0.1 mm makes the checks quick)"
+                 delete the components of gears g2 and g3 (every gear meshing with gear g1: its backlash cannot change while it \
+                 meshes), give gear g1 some backlash with Edit Gear (the default 0.1 mm makes the checks quick) and mate again"
             );
             assert!(built_nothing(&host));
         }
@@ -1132,23 +1145,95 @@ mod tests {
     fn a_cost_refusal_names_the_costly_partners_and_the_way_out() {
         use super::{cost_reason, RUN_WORK};
         let spent = |list: &[(&str, u64)]| list.iter().map(|(g, w)| (g.to_string(), *w)).collect::<Vec<_>>();
-        let reason = cost_reason("g1", "g5", "root_fillet", true, &spent(&[("g2", 0), ("g3", 150_000_000), ("g4", 1_000_000)]));
+        let mates: Vec<String> = ["g2", "g3", "g4", "g5", "g6"].iter().map(|g| g.to_string()).collect();
+        let reason = cost_reason("g1", "g5", "root_fillet", true, &spent(&[("g2", 0), ("g3", 150_000_000), ("g4", 1_000_000)]), &mates);
         assert_eq!(
             reason,
             "this change cannot be checked: gear g1's partners g3 and g5 together take longer to re-check than one plugin run may, \
              so nothing was changed (each pair as it stands was accepted when it was mated): leave the root fillet as it was, or \
-             delete those mates and mate them again with some backlash (the backlash cannot change while the gears mesh; the default \
-             0.1 mm makes the checks quick)"
+             delete the components of gears g2, g3, g4, g5 and g6 (every gear meshing with gear g1: its backlash cannot change while it \
+             meshes), give gear g1 some backlash with Edit Gear (the default 0.1 mm makes the checks quick) and mate again"
         );
-        // earlier re-checks that spent under a hundredth: this pair had nearly all of the budget
-        let reason = cost_reason("g1", "g5", "teeth", true, &spent(&[("g2", RUN_WORK / 100 - 1)]));
+        // earlier re-checks that each spent under a hundredth but together more: those that spent
+        // any work are named, with this one
+        let small = RUN_WORK * 3 / 1000;
+        let reason = cost_reason("g1", "g7", "face_width", true, &spent(&[("g2", small), ("g3", 0), ("g4", small), ("g5", small), ("g6", small)]), &mates);
+        assert!(reason.contains("gear g1's partners g2, g4, g5, g6 and g7 together take longer"), "{reason}");
+        // one mate to delete is "gear", not "gears"
+        let reason = cost_reason("g1", "g3", "face_width", true, &spent(&[("g2", RUN_WORK / 2)]), &["g3".to_string()]);
+        assert!(reason.contains("delete the components of gear g3 (every gear"), "{reason}");
+        // earlier re-checks that spent under a hundredth in all: this pair had nearly all of the budget
+        let reason = cost_reason("g1", "g5", "teeth", true, &spent(&[("g2", RUN_WORK / 100 - 1)]), &mates);
         assert_eq!(
             reason,
             "this change cannot be checked: gear g1 and gear g5 are too large a pair to re-check within a plugin run, \
              so nothing was changed (the pair as it stands was accepted when it was mated); leave the teeth as they were"
         );
         // stopped at its own limit
-        assert!(cost_reason("g1", "g2", "face_width", false, &[]).ends_with("leave the face width as it was"));
+        assert!(cost_reason("g1", "g2", "face_width", false, &[], &mates).ends_with("leave the face width as it was"));
+    }
+
+    /// Deletes gear `id`'s component as SolidCraft's component.delete does (commands.md, "A gear
+    /// deleted by hand in a compound train"): the component, the joints of its placement and
+    /// every link through them.
+    fn delete_component(host: &mut FakeHost, id: &str) {
+        let component = host.document["gears"][id]["component"].as_str().unwrap().to_string();
+        let index = host.parts.iter().position(|p| p.name == component).unwrap();
+        let occurrence = json!(host.parts[index].occurrence_id);
+        host.parts.remove(index);
+        let gone: Vec<u64> = host.joints.iter().filter(|j| j.a == occurrence || j.b == occurrence).map(|j| j.id).collect();
+        assert!(!gone.is_empty(), "{id} has no joint");
+        host.joints.retain(|j| !gone.contains(&j.id));
+        host.motion_links.retain(|l| !gone.contains(&l.a) && !gone.contains(&l.b));
+    }
+
+    /// The way out the "too many large partners" refusal names, walked: g1 with three heavy
+    /// partners ([`heavy_gear_with`]) is refused for cost; with only the partners' bodies deleted
+    /// SolidCraft's links stay and still lock g1's backlash; with their components deleted g1 takes
+    /// backlash 0.1 with Edit Gear, a new partner copies it (the mate checks quickly), and the edit
+    /// first refused is accepted. A ring or a rack takes the same path: its pinion's component
+    /// deleted, it takes another backlash, and a pinion mated to it again copies that.
+    #[test]
+    fn a_gear_refused_for_cost_takes_the_way_out_its_refusal_names() {
+        let g1 = with(&heavy(), json!({"type": "helical", "hand": "right", "bore_type": "none"}));
+        let mut host = heavy_gear_with(3);
+        let e = refused(edit(&mut host, "g1", with(&g1, json!({"root_fillet": false}))));
+        assert!(e.reason.contains("delete the components of gears g2, g3 and g4"), "{}", e.reason);
+        // the bodies alone: the gear links stay and lock the backlash
+        let mut bodies_only = heavy_gear_with(3);
+        for i in 1..=3 {
+            bodies_only.parts[i].bodies.clear();
+        }
+        let e = refused(edit(&mut bodies_only, "g1", with(&g1, json!({"backlash": 0.1}))));
+        assert_eq!(e.field, "backlash", "{}", e.reason);
+        assert!(e.reason.contains("that Gears does not track"), "{}", e.reason);
+        // the components: the backlash is free
+        for id in ["g2", "g3", "g4"] {
+            delete_component(&mut host, id);
+        }
+        let with_backlash = with(&g1, json!({"backlash": 0.1}));
+        edit(&mut host, "g1", with_backlash.clone()).unwrap();
+        for angle in [0, 120, 240] {
+            let reply = execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 400, "angle": angle, "bore_type": "none"})).unwrap();
+            assert_eq!(reply["partner"]["backlash"], 0.1, "{reply}");
+        }
+        let reply = edit(&mut host, "g1", with(&with_backlash, json!({"root_fillet": false}))).unwrap();
+        assert_eq!(reply["gear"], "g1");
+
+        // a ring around a pinion, and a pinion on a rack: the same path
+        for (g1, mate, partner) in [
+            (json!({"root_fillet": false}), json!({"type": "ring", "teeth": 60, "ring_rim": 5}), json!({"type": "ring", "teeth": 60, "ring_rim": 5})),
+            (json!({"type": "rack", "form": "straight", "teeth": 20, "rack_height": 12}), json!({"teeth": 20}), json!({"teeth": 20})),
+        ] {
+            let mut host = FakeHost::default();
+            execute(&mut host, "create", &g1).unwrap();
+            execute(&mut host, "mate", &with(&json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth"}), mate)).unwrap();
+            assert_eq!(refused(edit(&mut host, "g1", with(&g1, json!({"backlash": 0.2})))).field, "backlash");
+            delete_component(&mut host, "g2");
+            edit(&mut host, "g1", with(&g1, json!({"backlash": 0.2}))).unwrap();
+            let reply = execute(&mut host, "mate", &with(&json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth"}), partner)).unwrap();
+            assert_eq!(reply["partner"]["backlash"], 0.2, "{g1}: {reply}");
+        }
     }
 
     /// A helical pair narrowed until the overlap of its teeth no longer makes its contact ratio up
