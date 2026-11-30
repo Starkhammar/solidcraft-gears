@@ -58,6 +58,10 @@ ring-hand-check: build
         fi
     done
 
+# Draw every icon in gears/icons/ (tools/icons/icons.py); gear.svg comes out as committed.
+icons:
+    python3 tools/icons/icons.py gears/icons
+
 zip: build
     rm -f gears.zip
     cd gears && zip -r ../gears.zip plugin.json gears.wasm icons

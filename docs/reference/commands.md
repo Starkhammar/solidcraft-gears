@@ -1264,8 +1264,12 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
 
 - `plugin check` reads every `x-solidcraft-icon` and warns (not errors) about an image the app would
   leave out, e.g. `image "icons/spur.svg": colour red is not a palette colour` with the path of the
-  annotation. The gears icons draw with `fill="none"`, `stroke="currentColor"`, a 64 x 64 `viewBox`,
-  and only `<path>` (absolute `M L Z`) and `<circle>`; `plugin check` reports no problems for them.
+  annotation. The gears icons are drawn by `tools/icons/icons.py` (`just icons`) in an isometric
+  view with a 64 x 64 `viewBox`, only `<path>` (absolute `M L Z`) and palette colours;
+  `plugin check` reports no problems for them. Fill and stroke attributes on the `<svg>` root are
+  not drawn by the app although `plugin check` passes them: every element carries its own `fill`,
+  and its own `stroke` and `stroke-width` when it has an outline (the test
+  `icons_follow_the_app_rules` holds every icon to this).
   The `type` pictures only show when all three options name an image that passes.
 - The manifest's top-level `description` takes at most 240 printable characters: a longer one
   makes `plugin.inspect` fail with "plugin: invalid manifest field description: requires at most
