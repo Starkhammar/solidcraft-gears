@@ -432,21 +432,21 @@ pub fn pinion_on_rack() -> Result<Page, String> {
 
 /// What Edit keeps on a gear that meshes (`edit_rules::locked_change`): the dialog's words and the
 /// rule's field, every field the rule locks; and what it may change. A test ties both to the rule.
-pub(super) const LOCKED: [(&str, &str); 12] = [
+pub(super) const LOCKED: [(&str, &str); 10] = [
     ("type", "type"),
     ("tooth form", "form"),
     ("module", "module"),
-    ("teeth", "teeth"),
     ("pressure angle", "pressure_angle"),
     ("helix angle", "helix_angle"),
     ("hand", "hand"),
-    ("profile shift", "profile_shift"),
     ("addendum", "addendum"),
     ("dedendum", "dedendum"),
     ("backlash", "backlash"),
     ("groove width", "groove_width"),
 ];
 pub(super) const FREE: [&str; 6] = ["face width", "bore", "hub", "body", "root fillet", "tooth chamfer"];
+/// What a meshing gear may change with its partners moving to fit (`edit_rules::MOVING_FIELDS`).
+pub(super) const MOVING: [(&str, &str); 2] = [("teeth", "teeth"), ("profile shift", "profile_shift")];
 
 /// Editing linked gears: the Meshing pair at 0.8 times its size, linked, with what Edit keeps
 /// while they mesh and what it may change if the checks pass.
@@ -458,16 +458,18 @@ pub fn editing_linked() -> Result<Page, String> {
     picture.push(label("Orange: the link", [to[0] / 2.0, low - 5.0], Align::Centre));
     let x = extent(&picture).max[0] + 16.0;
     let words: Vec<&str> = LOCKED.iter().map(|(w, _)| *w).collect();
-    let locked = [words[..4].join(", ") + ",", words[4..8].join(", ") + ",", words[8..].join(", ")];
+    let locked = [words[..4].join(", ") + ",", words[4..7].join(", ") + ",", words[7..].join(", ")];
     let free = (FREE[..4].join(", ") + ",", FREE[4..].join(", "));
-    picture.extend(caption_block(&["Locked:", &locked[0], &locked[1], &locked[2]], [x, 34.0]));
-    picture.extend(caption_block(&["Free, checked:", &free.0, &free.1], [x, 34.0 - 5.0 * CAPTION_PITCH]));
+    let moving = MOVING.iter().map(|(w, _)| *w).collect::<Vec<_>>().join(", ");
+    picture.extend(caption_block(&["Locked:", &locked[0], &locked[1], &locked[2]], [x, 38.0]));
+    picture.extend(caption_block(&["Free, checked:", &free.0, &free.1], [x, 38.0 - 5.0 * CAPTION_PITCH]));
+    picture.extend(caption_block(&["Partners move:", &moving], [x, 38.0 - 9.0 * CAPTION_PITCH]));
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "Edit never moves the partners. A rack may change its length, but herringbone and double".into(),
-            "helical gears keep their face width. Checked: pairs mesh, helical ones overlap enough,".into(),
-            "shaft gears do not overlap; big gears without backlash may be too slow to check.".into(),
+            "New teeth or shift: the partners move to the new centre distance and turn to mesh, and".into(),
+            "the gears beyond with them (not on crossed axes). A rack may change its length; herringbone".into(),
+            "and double helical keep their width. Pairs are checked as by Mate.".into(),
         ],
         see_also: vec!["meshing"],
     })

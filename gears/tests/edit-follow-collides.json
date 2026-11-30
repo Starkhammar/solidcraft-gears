@@ -1,0 +1,7 @@
+{
+  "description": "owner-train.sc: g1 rebuilt with 8 teeth and no profile shift would be undercut, and its teeth would collide with g2's wherever g2 stood: the pair is checked as Mate checks a new pair and the change is refused on the shift mode, naming the partner, before anything is built or moved.",
+  "entry": "create",
+  "params": {"gear_id": "g1", "teeth": 8, "profile_shift_mode": "none"},
+  "design": "owner-train.sc",
+  "expect": {"error": "invalid_input", "message": "with this change gear g1 no longer meshes with gear g2: the teeth of this pair would collide"}
+}

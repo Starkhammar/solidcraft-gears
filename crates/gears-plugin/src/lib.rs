@@ -4,6 +4,7 @@ pub mod bounds;
 pub mod build;
 pub mod edit_rules;
 pub mod entries;
+pub mod follow;
 pub mod frame;
 pub mod host;
 pub mod manual;

@@ -1,5 +1,5 @@
 {
-  "description": "ring-pair.sc (g1 spur z20 in its ring g2, z60, linked): a rebuild of the ring with 61 teeth would change the pair's centre distance (fixed by the link: m (z2 - z1) / 2 = 40 -> 41) and its mesh, so it is refused on teeth before anything is built, naming the pinion. The controlling fields type and form are sent.",
+  "description": "ring-pair.sc (g1 spur z20 in its ring g2, z60, linked; g1 picked): the ring rebuilt with 61 teeth. Its parent g1 stays; the ring moves along the line of centres to the new centre distance m (z2 - z1) / 2 = 41 (from 40) and is turned to mesh; the internal link takes the ratio 61 / 20. The controlling fields type and form are sent.",
   "entry": "create",
   "params": {
     "gear_id": "g2",
@@ -10,7 +10,46 @@
   },
   "design": "ring-pair.sc",
   "expect": {
-    "error": "invalid_input",
-    "message": "meshes with g1"
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "moved": [
+          {
+            "gear": "g2",
+            "origin_now": [
+              41,
+              0,
+              0
+            ]
+          }
+        ],
+        "links": [
+          {
+            "a": "g1",
+            "b": "g2",
+            "kind": "internal",
+            "ratio": 3.05,
+            "centre_distance": 41
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            41,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.01
   }
 }

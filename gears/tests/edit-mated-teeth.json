@@ -1,7 +1,53 @@
 {
-  "description": "spur-pair.sc (g1 spur z20 meshing g2 z40, linked): a rebuild of g1 with 21 teeth would break the mesh, so it is refused before anything is built, naming the mate.",
+  "description": "spur-pair.sc (g1 spur z20 meshing g2 z40 at x 60, linked; no bore, no fillet): g1 rebuilt with 21 teeth. g1 has no parent and stays; its partner g2 moves along the line of centres to the new centre distance 2 x (21 + 40) / 2 = 61 and is turned to mesh, and the link takes the ratio 40 / 21.",
   "entry": "create",
-  "params": {"gear_id": "g1", "teeth": 21, "bore_type": "none", "root_fillet": false},
+  "params": {
+    "gear_id": "g1",
+    "teeth": 21,
+    "bore_type": "none",
+    "root_fillet": false
+  },
   "design": "spur-pair.sc",
-  "expect": {"error": "invalid_input", "message": "meshes with g2"}
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g1",
+        "moved": [
+          {
+            "gear": "g2",
+            "origin_now": [
+              61,
+              0,
+              0
+            ]
+          }
+        ],
+        "links": [
+          {
+            "a": "g1",
+            "b": "g2",
+            "kind": "gear",
+            "centre_distance": 61
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear"
+        },
+        {
+          "name": "g2 Gear",
+          "center_of_mass": [
+            61,
+            0,
+            5
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.01
+  }
 }

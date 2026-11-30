@@ -1,6 +1,7 @@
 //! What an edit (a rebuild through `create` with `gear_id`) may change on a gear that is linked to
-//! others, so that a mesh or a shaft made by Mate is never silently broken. An edit moves and
-//! re-links nothing: a rebuild keeps the gear's links, joints and partners as they are.
+//! others, so that a mesh or a shaft made by Mate is never silently broken. A rebuild keeps the
+//! gear's links, joints and partners as they are, except that a new tooth count or profile shift
+//! on parallel axes moves the partners to fit ([`crate::follow`]), which these rules check first.
 
 use crate::build::assembly::component_frame_from;
 use crate::frame::{dot, Frame};
@@ -47,8 +48,8 @@ fn joined(ids: &[String]) -> String {
     }
 }
 
-/// Whether an edit from `old` to `new` changes one locked field; the flag is `rack_teeth_free`.
-type Changes = fn(&GearSpec, &GearSpec, bool) -> bool;
+/// Whether an edit from `old` to `new` changes one locked field.
+type Changes = fn(&GearSpec, &GearSpec) -> bool;
 
 /// The profile shift a gear is built with (an automatic one resolved).
 fn shift(s: &GearSpec) -> f64 {
@@ -56,30 +57,38 @@ fn shift(s: &GearSpec) -> f64 {
 }
 
 /// The fields a meshing gear must keep, in the order of the rules, each with the test of whether
-/// an edit changes it: the tooth shape both gears of a mesh share, and a ring's or rack's form. A
-/// rack's tooth count is its length, which it may change (its spaces stay at k p from its start,
-/// and the rack and pinion coupling holds the pinion's radius, not the rack's teeth):
-/// [`check_edit`] keeps each pinion over it instead. That holds only when `rack_teeth_free`: a
-/// rack under a coupling no stored link explains keeps its teeth (no pinion is known to keep over
-/// it). [`locked_change`] applies this list, and the manual's Editing linked gears page lists it.
-pub(crate) const LOCKED_FIELDS: [(&str, Changes); 12] = [
-    ("type", |old, new, _| old.gear_type != new.gear_type),
-    ("form", |old, new, _| old.form != new.form),
-    ("module", |old, new, _| old.module != new.module),
-    ("teeth", |old, new, rack_teeth_free| old.teeth != new.teeth && !(old.gear_type == GearType::Rack && rack_teeth_free)),
-    ("pressure_angle", |old, new, _| old.pressure_angle_deg != new.pressure_angle_deg),
-    ("helix_angle", |old, new, _| old.helix_angle_deg != new.helix_angle_deg),
-    ("hand", |old, new, _| old.hand != new.hand),
-    ("profile_shift", |old, new, _| (shift(old) - shift(new)).abs() > 1e-9),
-    ("addendum", |old, new, _| old.addendum != new.addendum),
-    ("dedendum", |old, new, _| old.dedendum != new.dedendum),
-    ("backlash", |old, new, _| old.print.backlash != new.print.backlash),
-    ("groove_width", |old, new, _| old.gear_type == GearType::DoubleHelical && old.groove_width != new.groove_width),
+/// an edit changes it: the tooth shape both gears of a mesh share, and a ring's or rack's form.
+/// [`locked_change`] applies this list, and the manual's Editing linked gears page lists it.
+///
+/// The tooth count and the profile shift ([`MOVING_FIELDS`]) are not locked: they set the
+/// centre distance, and the partners move to fit ([`crate::follow`]). A rack's tooth count is
+/// its length (its spaces stay at k p from its start, and the rack and pinion coupling holds the
+/// pinion's radius, not the rack's teeth): [`check_edit`] keeps each pinion over it instead.
+/// Both stay locked on a gear with a crossed mate, or with a coupling no stored link explains (no
+/// partner is known to move, and no pinion to keep over a rack).
+pub(crate) const LOCKED_FIELDS: [(&str, Changes); 10] = [
+    ("type", |old, new| old.gear_type != new.gear_type),
+    ("form", |old, new| old.form != new.form),
+    ("module", |old, new| old.module != new.module),
+    ("pressure_angle", |old, new| old.pressure_angle_deg != new.pressure_angle_deg),
+    ("helix_angle", |old, new| old.helix_angle_deg != new.helix_angle_deg),
+    ("hand", |old, new| old.hand != new.hand),
+    ("addendum", |old, new| old.addendum != new.addendum),
+    ("dedendum", |old, new| old.dedendum != new.dedendum),
+    ("backlash", |old, new| old.print.backlash != new.print.backlash),
+    ("groove_width", |old, new| old.gear_type == GearType::DoubleHelical && old.groove_width != new.groove_width),
+];
+
+/// The fields a meshing gear may change on parallel axes, its partners moving to fit: its tooth
+/// count and its effective profile shift (the manual's Editing linked gears page lists them).
+pub(crate) const MOVING_FIELDS: [(&str, Changes); 2] = [
+    ("teeth", |old, new| old.teeth != new.teeth),
+    ("profile_shift", |old, new| (shift(old) - shift(new)).abs() > 1e-9),
 ];
 
 /// The first field of [`LOCKED_FIELDS`] that `new` changes from `old`.
-fn locked_change(old: &GearSpec, new: &GearSpec, rack_teeth_free: bool) -> Option<&'static str> {
-    LOCKED_FIELDS.iter().find(|(_, changes)| changes(old, new, rack_teeth_free)).map(|(key, _)| *key)
+fn locked_change(old: &GearSpec, new: &GearSpec) -> Option<&'static str> {
+    LOCKED_FIELDS.iter().find(|(_, changes)| changes(old, new)).map(|(key, _)| *key)
 }
 
 /// How far the ranges `[a0, a1]` and `[b0, b1]` overlap (negative: the gap between them).
@@ -107,9 +116,12 @@ fn overlap(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// more than a run may spend is refused the same way, saying so, never accepted. A rack's tooth
 /// count is free only when every lock on it is a stored link; a rack whose tooth count changes, or
 /// whose slanting teeth change width, must still hold each pinion where it now stands along it
-/// ([`rack_holds_pinion_both_ways`]). Nothing is moved or re-linked: what an edit may change
-/// leaves the pair's phase as it was (teeth are built up from the lower face, a rack's spaces
-/// from its start). A face width change must leave at least 1 mm of axial overlap
+/// ([`rack_holds_pinion_both_ways`]); so must a pinion of other teeth or shift, where its foot now
+/// is. Apart from a change of teeth or shift (whose partners [`crate::follow`] moves and turns to
+/// mesh), what an edit may change leaves the pair's phase as it was (teeth are built up from the
+/// lower face, a rack's spaces from its start). The teeth and shift stay with a crossed mate or a
+/// coupling no stored link explains. `after`, when the partners move, is where every gear will
+/// stand: the overlap warnings read it. A face width change must leave at least 1 mm of axial overlap
 /// with a parallel mate (a ring or rack too), and a helical pair's contact ratio, its overlap
 /// ratio counted over only the length the two share, at least 1; and the contact with a crossed mate at least 1 mm inside the teeth. A gear
 /// may not grow into another gear on its shaft (the gears naming its axis joint, whatever the
@@ -117,7 +129,13 @@ fn overlap(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// gear whose bounds the edited gear's now overlap ([`shapes_overlap`]), and did not before, is warned
 /// (`overlaps_gear`), as `mate` warns. Where a gear stands is read from `frames`: a linked gear or
 /// shaft neighbour missing there is refused, any other is not checked against.
-pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, Frame>) -> Result<Vec<Value>, SpecError> {
+pub fn check_edit(
+    store: &Store,
+    id: &str,
+    new: &GearSpec,
+    frames: &BTreeMap<String, Frame>,
+    after: Option<&BTreeMap<String, Frame>>,
+) -> Result<Vec<Value>, SpecError> {
     let Some(old) = store.gears.get(id).map(|r| &r.spec) else { return Ok(Vec::new()) };
     let mates = store.mates_of(id);
     let refuse = |field: &'static str, reason: String| Err(SpecError { field, reason });
@@ -167,11 +185,33 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
         (false, Some(u)) if field == "teeth" && old.gear_type == GearType::Rack => untracked_keeps(u, field),
         _ => keeps(field),
     };
+    // The shift's value is shown only for a manual shift.
+    let shown = |field: &'static str| if field == "profile_shift" && !matches!(new.shift, ShiftMode::Manual(_)) { "profile_shift_mode" } else { field };
     if !mates.is_empty() || untracked.is_some() {
-        if let Some(field) = locked_change(old, new, untracked.is_none()) {
-            // The shift's value is shown only for a manual shift.
-            let shown = if field == "profile_shift" && !matches!(new.shift, ShiftMode::Manual(_)) { "profile_shift_mode" } else { field };
-            return refuse(shown, because(field));
+        if let Some(field) = locked_change(old, new) {
+            return refuse(shown(field), because(field));
+        }
+        // The teeth and shift move the partners, which only a stored link on a parallel axis
+        // can say how to do; a rack's tooth count is its length and moves nothing.
+        if let Some((field, _)) = MOVING_FIELDS.iter().find(|(_, changes)| changes(old, new)) {
+            if let Some(u) = untracked {
+                return refuse(shown(field), untracked_keeps(u, field));
+            }
+            for link in store.links.iter().filter(|l| l.kind != kinds::SHAFT && (l.a == id || l.b == id)) {
+                let other = if link.a == id { &link.b } else { &link.a };
+                let kind = link.kind.as_str();
+                if kind == kinds::CROSSED {
+                    let reason = format!(
+                        "gear {id} meshes with gear {other} on a crossed axis, so its {} cannot change: Gears moves the partners of a changed gear \
+                         only on parallel axes; delete gear {other}'s component, change gear {id} and mate again",
+                        field.replace('_', " ")
+                    );
+                    return refuse(shown(field), reason);
+                }
+                if ![kinds::GEAR, kinds::INTERNAL, kinds::RACK].contains(&kind) {
+                    return refuse(shown(field), keeps(field));
+                }
+            }
         }
         let paired = matches!(old.family(), GearType::Herringbone | GearType::DoubleHelical);
         if paired && old.face_width != new.face_width {
@@ -192,10 +232,11 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
         ("tooth_chamfer", old.print.tooth_chamfer != new.print.tooth_chamfer),
         ("face_width", width_changed),
         ("teeth", old.teeth != new.teeth),
+        ("profile_shift", MOVING_FIELDS[1].1(old, new)),
     ]
     .into_iter()
     .find(|(_, changed)| *changed)
-    .map(|(key, _)| key);
+    .map(|(key, _)| shown(key));
     let towards = |m: &Frame| dot(std::array::from_fn(|i| m.origin[i] - f.origin[i]), f.z);
     // The work every re-check of this run may spend together, and what each partner's spent.
     let run = RunWork::new();
@@ -274,6 +315,16 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
                                 return refuse(field, off_the_rack(other, foot, pinion, rack));
                             }
                         }
+                        // A pinion of other teeth moves at right angles to the rack, its foot where
+                        // it was: the rack must still hold it there.
+                        if !edits_rack && MOVING_FIELDS.iter().any(|(_, changes)| changes(old, new)) {
+                            let foot = dot(std::array::from_fn(|i| f.origin[i] - m.origin[i]), m.x);
+                            let shift = rack_space_x(rack, rack.teeth / 2) - foot;
+                            if !rack_holds_pinion_both_ways(pinion, rack, shift) {
+                                let reason = format!("with this change gear {id} no longer fits on rack gear {other}: {}", off_the_rack(id, foot, pinion, rack));
+                                return refuse(field, reason);
+                            }
+                        }
                         let g = rack_geometry(pinion, rack);
                         narrowed(g.contact_ratio, g.overlap_ratio)?;
                         if let Err(r) = check_rack_within(pinion, rack, &run) {
@@ -317,12 +368,15 @@ pub fn check_edit(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<Str
             warnings.push(json!({"code": "shaft_gap", "message": message}));
         }
     }
+    // where the gears stand after the edit: moved to fit a change of teeth, or as they are
+    let after = after.unwrap_or(frames);
+    let f_after = after.get(id).unwrap_or(f);
     for (other, record) in &store.gears {
         if other == id || mates.contains(other) || members.contains(other) {
             continue;
         }
-        let Some(o) = frames.get(other) else { continue };
-        if shapes_overlap(f, new, o, &record.spec) && !shapes_overlap(f, old, o, &record.spec) {
+        let (Some(o), Some(o_after)) = (frames.get(other), after.get(other)) else { continue };
+        if shapes_overlap(f_after, new, o_after, &record.spec) && !shapes_overlap(f, old, o, &record.spec) {
             warnings.push(json!({"code": "overlaps_gear", "message": format!("gear {id} now overlaps gear {other}")}));
         }
     }
@@ -438,11 +492,9 @@ mod tests {
     #[test]
     fn a_meshing_gear_refuses_locked_fields() {
         let cases = [
-            (json!({"teeth": 21}), "teeth"),
             (json!({"module": 2.5}), "module"),
             (json!({"pressure_angle": 25}), "pressure_angle"),
             (json!({"type": "helical"}), "type"),
-            (json!({"profile_shift_mode": "manual", "profile_shift": 0.3}), "profile_shift"),
             (json!({"addendum": 0.9}), "addendum"),
             (json!({"dedendum": 1.3}), "dedendum"),
             (json!({"backlash": 0.2}), "backlash"),
@@ -466,8 +518,8 @@ mod tests {
     #[test]
     fn the_partner_names_the_picked_gear() {
         let mut host = pair(json!({}), json!({}));
-        let e = refused(edit(&mut host, "g2", json!({"teeth": 41})));
-        assert_eq!(e.field, "teeth");
+        let e = refused(edit(&mut host, "g2", json!({"teeth": 40, "module": 2.5})));
+        assert_eq!(e.field, "module");
         assert!(e.reason.contains("gear g2 meshes with g1"), "{}", e.reason);
     }
 
@@ -476,7 +528,7 @@ mod tests {
         let mut host = pair(json!({}), json!({}));
         execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 30, "angle": 180})).unwrap();
         execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 20, "angle": 90})).unwrap();
-        let e = refused(edit(&mut host, "g1", json!({"teeth": 21})));
+        let e = refused(edit(&mut host, "g1", json!({"backlash": 0.2})));
         assert!(e.reason.contains("meshes with g2, g3 and g4, so"), "{}", e.reason);
     }
 
@@ -635,15 +687,40 @@ mod tests {
         assert_eq!(g3["shaft_of"], "g1");
     }
 
+    /// A gear with a crossed mate keeps its teeth and shift: its partners move only on parallel
+    /// axes.
+    #[test]
+    fn a_crossed_gear_keeps_its_teeth_and_shift() {
+        let g1 = json!({"type": "helical", "bore_type": "none"});
+        let mut host = crossed_pair(json!({}));
+        let e = refused(edit(&mut host, "g1", with(&g1, json!({"teeth": 21}))));
+        assert_eq!(e.field, "teeth");
+        assert_eq!(
+            e.reason,
+            "gear g1 meshes with gear g2 on a crossed axis, so its teeth cannot change: Gears moves the partners of a changed gear \
+             only on parallel axes; delete gear g2's component, change gear g1 and mate again"
+        );
+        let e = refused(edit(&mut host, "g1", with(&g1, json!({"profile_shift_mode": "manual", "profile_shift": 0.3}))));
+        assert_eq!(e.field, "profile_shift");
+        assert!(e.reason.contains("on a crossed axis, so its profile shift cannot change"), "{}", e.reason);
+        assert!(built_nothing(&host));
+    }
+
+    /// A change of shift is checked as Mate checks a pair, and a refusal names the mode unless the
+    /// shift is manual: an 8-tooth pinion (Auto: shift above 0) without shift is undercut and
+    /// collides with its 40-tooth partner.
     #[test]
     fn a_shift_refusal_names_the_mode_unless_it_is_manual() {
-        // 12 teeth: the auto shift is above 0
-        let mut host = pair(json!({"teeth": 12}), json!({}));
-        let e = refused(edit(&mut host, "g1", json!({"teeth": 12, "profile_shift_mode": "none"})));
+        let mut host = pair(json!({"teeth": 8}), json!({}));
+        let e = refused(edit(&mut host, "g1", json!({"teeth": 8, "profile_shift_mode": "none"})));
         assert_eq!(e.field, "profile_shift_mode", "{}", e.reason);
-        assert!(e.reason.contains("so its profile shift cannot change"), "{}", e.reason);
-        let e = refused(edit(&mut host, "g1", json!({"teeth": 12, "profile_shift_mode": "manual", "profile_shift": 0.9})));
-        assert_eq!(e.field, "profile_shift");
+        assert!(e.reason.starts_with("with this change gear g1 no longer meshes with gear g2: the teeth of this pair would collide"), "{}", e.reason);
+        let e = refused(edit(&mut host, "g1", json!({"teeth": 8, "profile_shift_mode": "manual", "profile_shift": -0.2})));
+        assert_eq!(e.field, "profile_shift", "{}", e.reason);
+        assert!(built_nothing(&host));
+        // more shift than Auto gives moves the partner out
+        let reply = edit(&mut host, "g1", json!({"teeth": 8, "profile_shift_mode": "manual", "profile_shift": 0.5})).unwrap();
+        assert_eq!(reply["moved"][0]["gear"], "g2", "{reply}");
     }
 
     #[test]
@@ -756,18 +833,17 @@ mod tests {
 
     /// Spur g1 (z20) and its ring g2 (z60, rim 5) made by mate: g2 keeps its tooth shape and its
     /// form; its rim is free; a change of g1's root fillet re-runs the ring check (the pair still
-    /// fits with the fillet, Appendix B).
+    /// fits with the fillet, Appendix B). A change of teeth moves the pinion (crate::follow), and
+    /// a ring too small for the pinion is refused by the ring check, naming the ring.
     #[test]
-    fn a_meshing_ring_keeps_its_teeth_and_form() {
+    fn a_meshing_ring_keeps_its_form() {
         let mut host = pair(json!({"root_fillet": false}), json!({"type": "ring", "teeth": 60, "ring_rim": 5}));
-        let e = refused(edit(&mut host, "g2", with(&ring_g2(), json!({"teeth": 61}))));
-        assert_eq!(e.field, "teeth", "{}", e.reason);
-        assert!(e.reason.contains("meshes with g1"), "{}", e.reason);
         let e = refused(edit(&mut host, "g2", with(&ring_g2(), json!({"form": "helical", "helix_angle": 20, "hand": "right"}))));
         assert_eq!(e.field, "form", "{}", e.reason);
         assert!(e.reason.contains("meshes with g1, so its form cannot change"), "{}", e.reason);
-        let e = refused(edit(&mut host, "g1", json!({"teeth": 21, "root_fillet": false})));
+        let e = refused(edit(&mut host, "g2", with(&ring_g2(), json!({"teeth": 24}))));
         assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert!(e.reason.starts_with("with this change gear g2 no longer meshes with gear g1: "), "{}", e.reason);
         assert!(built_nothing(&host));
         edit(&mut host, "g2", with(&ring_g2(), json!({"ring_rim": 8}))).unwrap();
         edit(&mut host, "g1", json!({"root_fillet": true})).unwrap();
@@ -987,10 +1063,9 @@ mod tests {
         assert_eq!(e.field, "module", "{}", e.reason);
         let e = refused(edit(&mut host, "g2", with(&rack_g2(), json!({"form": "helical", "helix_angle": 20, "hand": "left"}))));
         assert_eq!(e.field, "form", "{}", e.reason);
-        // the pinion keeps its teeth (the coupling holds its radius)
-        let e = refused(edit(&mut host, "g1", json!({"teeth": 21, "root_fillet": false})));
-        assert_eq!(e.field, "teeth", "{}", e.reason);
-        assert!(e.reason.contains("meshes with g2"), "{}", e.reason);
+        // the pinion may change its teeth: the rack moves away from it, and the link takes
+        // the pinion's new radius (crate::follow)
+        edit(&mut host, "g1", json!({"teeth": 21, "root_fillet": false})).unwrap();
     }
 
     /// Where the pinion stands along the rack is read where both now stand: a rack slid 25 mm

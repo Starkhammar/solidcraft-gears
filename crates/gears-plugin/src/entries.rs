@@ -5,6 +5,7 @@ use crate::build::assembly::{
     remove_geometry, rename_component,
 };
 use crate::edit_rules::{check_edit, gear_frames};
+use crate::follow;
 use crate::build::centre::build_centre;
 use crate::build::teeth::{build_teeth, ring_spline_tolerance};
 use crate::frame::Frame;
@@ -74,11 +75,13 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     // Gears whose component or body is gone are dropped, and renamed bodies refreshed, before
     // any lookup, and links SolidCraft no longer holds dropped; the save below keeps that.
     store.reconcile(host)?;
-    store.check_links(&read_joints(host)?);
+    let joints = read_joints(host)?;
+    store.check_links(&joints);
     // The manual's page goes as soon as the user builds (the save below drops its record).
     crate::manual::shown::remove_page(host, &mut store)?;
     let dims = cyl_dims(spec);
     let mut notes = Vec::new();
+    let mut followed = None;
 
     let (id, record) = match &params.gear_id {
         None => {
@@ -118,15 +121,23 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
                 notes.push(json!({"code": "placement_ignored", "message": PLACEMENT_IGNORED}));
             }
             // An edit may change only what keeps its meshes and shaft whole, and warns of a gear
-            // it now runs into.
+            // it now runs into. A change of a meshing gear's teeth (or shift) moves its partners
+            // to fit; the rules' refusals come first, then the follow's own.
             let list = host.run("component.list", json!({}))?;
             let ids: Vec<String> = store.gears.keys().cloned().collect();
             let frames = gear_frames(&list, &store, &ids);
-            notes.extend(check_edit(&store, id, spec, &frames).map_err(EntryError::Invalid)?);
+            let planned = follow::plan(&store, id, spec, &frames);
+            let after = planned.as_ref().ok().and_then(|p| p.as_ref()).map(|f| &f.after);
+            notes.extend(check_edit(&store, id, spec, &frames, after).map_err(EntryError::Invalid)?);
+            if let Some(f) = planned.map_err(EntryError::Invalid)? {
+                notes.extend(f.overlap_warnings(&store, id, &frames));
+                f.apply(host, &store, &joints, id, spec)?;
+                followed = Some((f.moved(&frames), f.after.clone(), f.links.clone()));
+            }
             (id.clone(), rebuild(host, &store, id, old, spec, &dims, preview)?)
         }
     };
-    let reply = json!({
+    let mut reply = json!({
         "gear": id,
         "component": record.component,
         "body": record.body,
@@ -135,6 +146,12 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         "warnings": warnings_reply(spec, &dims, notes.into_iter().chain(store.page_warning.take()).collect()),
     });
     store.gears.insert(id, record);
+    // An edit that moved the partners: where each moved gear stands now, and the gear's links
+    // with their new distances and ratios.
+    if let Some((moved, after, links)) = followed {
+        reply["moved"] = moved.iter().map(|g| json!({"gear": g, "origin_now": after[g].origin})).collect();
+        reply["links"] = links.iter().map(|l| link_reply(&store, l)).collect();
+    }
     store.save(host)?;
     // Also in a preview: the first preview drawn applies the run's last view command.
     host.run("view.fit", json!({}))?;

@@ -726,6 +726,10 @@ mod tests {
         page_fields.sort();
         rule_fields.sort();
         assert_eq!(page_fields, rule_fields);
+        // and what moves the partners
+        let moving: Vec<&str> = mate::MOVING.iter().map(|(_, f)| *f).collect();
+        let rule_moving: Vec<&str> = crate::edit_rules::MOVING_FIELDS.iter().map(|(key, _)| *key).collect();
+        assert_eq!(moving, rule_moving);
         // each field: a pair made by Mate, the gear edited and its whole new params
         let ring = json!({"type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5});
         let tried = |field: &str| -> Vec<(Value, Value, &str, Value)> {
@@ -739,11 +743,9 @@ mod tests {
                     with(&ring, json!({"form": "helical", "helix_angle": 20, "hand": "right"})),
                 )],
                 "module" => vec![on_g1(&spur, json!({"module": 2.5}))],
-                "teeth" => vec![on_g1(&spur, json!({"teeth": 21}))],
                 "pressure_angle" => vec![on_g1(&spur, json!({"pressure_angle": 25}))],
                 "helix_angle" => vec![on_g1(&helical, json!({"helix_angle": 25}))],
                 "hand" => vec![on_g1(&helical, json!({"hand": "left"}))],
-                "profile_shift" => vec![on_g1(&spur, json!({"profile_shift_mode": "manual", "profile_shift": 0.3}))],
                 "addendum" => vec![on_g1(&spur, json!({"addendum": 0.9}))],
                 "dedendum" => vec![on_g1(&spur, json!({"dedendum": 1.3}))],
                 "backlash" => vec![on_g1(&spur, json!({"backlash": 0.2}))],
@@ -782,6 +784,19 @@ mod tests {
             for (g1, change) in tried(word) {
                 edit(&g1, json!({}), "g1", change.clone()).unwrap_or_else(|e| panic!("{word} {change}: {e:?}"));
             }
+        }
+        // a change of teeth or shift is accepted and moves the partner, on either gear of the pair
+        let shifted = json!({"profile_shift_mode": "manual", "profile_shift": 0.3});
+        for ((word, _), change, partner) in [(json!({"teeth": 21}), json!({"teeth": 41})), (shifted.clone(), with(&shifted, json!({"teeth": 40})))]
+            .into_iter()
+            .zip(mate::MOVING)
+            .map(|((g1, g2), word)| (word, g1, g2))
+        {
+            assert!(text.contains(word), "{word}");
+            let reply = edit(&spur, json!({}), "g1", change.clone()).unwrap_or_else(|e| panic!("{word} {change}: {e:?}"));
+            assert_eq!(reply["moved"][0]["gear"], "g2", "{word}: {reply}");
+            let reply = edit(&spur, json!({}), "g2", partner).unwrap_or_else(|e| panic!("{word} on g2: {e:?}"));
+            assert_eq!(reply["moved"][0]["gear"], "g2", "{word}: {reply}");
         }
         // a herringbone or double helical gear keeps its face width too
         for kind in ["herringbone", "double_helical"] {

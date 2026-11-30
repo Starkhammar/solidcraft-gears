@@ -1,0 +1,16 @@
+{
+  "description": "owner-train.sc: the first gear g1 rebuilt with 12 teeth, its profile shift Auto (the default): 0.298133 modules, so the pair g1-g2 meshes at its working centre distance 32.561201, not the standard 32. g1 has no parent and stays; g2 moves to 32.561201 and g3 with it by the same move (x 90.561201), each turned to mesh.",
+  "entry": "create",
+  "params": {"gear_id": "g1", "teeth": 12},
+  "design": "owner-train.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g1", "dims": {"profile_shift": 0.298133},
+      "moved": [{"gear": "g2", "origin_now": [32.561201, 0, 0]}, {"gear": "g3", "origin_now": [90.561201, 0, 0]}],
+      "links": [{"a": "g1", "b": "g2", "kind": "gear", "centre_distance": 32.561201}]}},
+    "model": {"body_count": 3, "bodies": [
+      {"name": "g1 Gear"},
+      {"name": "g2 Gear", "center_of_mass": [32.561201, 0, 5]},
+      {"name": "g3 Gear", "center_of_mass": [90.561201, 0, 5]}]},
+    "tolerance": 0.01
+  }
+}

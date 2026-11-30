@@ -935,6 +935,17 @@ are left out of the recipe for their seven minutes of building. Guest time, at
 fuel 2e10: every case passes `deadline_ms` 1000 and the heaviest run out at 400 (rounds 3 and
 4), so the heaviest runs take 0.4 to 1 s of guest compute, inside `deadline_ms` 5000.
 
+**An edit that moves gears to fit new teeth** (2026-11-30) makes no more pair checks than any edit
+(one per link of the edited gear, from the same run budget); what it adds is the plan (a walk of
+the train) and one `joint.edit` per joint moved. Measured by `plugin test` of one case on a chain
+of 101 spur gears (each mated to the last, no bore, no fillet; a 17 MB design, not kept): g1
+rebuilt with 21 teeth, moving the other 100 (the most an edit may), runs out at 3.5e8 fuel and
+passes at 5e8; the same design's edit of g1's face width alone (nothing moves) passes at 3.5e8. So
+moving the most an edit may costs under 3e8 more than an edit that moves nothing, and an edit of
+the heaviest pinned pair (1.1225e10) with 100 gears to move would stay under about 1.2e10, inside
+the 1.33e10 `just fuel-check` pins: the worst case of a run is unchanged, and the recipe keeps its
+cases.
+
 Tooth spaces that close above the root circle (Task 8's fix rounds; the record that round 4's
 rewrite of this section had dropped, restored in round 5). The gear named here is not one that
 "cannot be built", as rounds 3 and 4 wrote elsewhere: since Task 8's fix round 1 `validate`
@@ -1244,9 +1255,11 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
     Joint), which leaves both joints (see above).
 - **Editing linked gears** (`create` with `gear_id`, `edit_rules::check_edit`, before any build
   command; one more `component.list` on every edit, for the frames of all gears). A gear with a `gear` or `crossed`
-  link keeps type, module, teeth, pressure angle, helix angle, hand, effective profile shift,
-  addendum, dedendum, backlash and (double helical) groove; a meshing herringbone or double
-  helical gear also its face width. A face width change must keep 1 mm of axial overlap with a
+  link keeps type, module, pressure angle, helix angle, hand, addendum, dedendum, backlash and
+  (double helical) groove; a meshing herringbone or double helical gear also its face width. Its
+  teeth and effective profile shift are kept only with a `crossed` link or an untracked
+  coupling: on parallel axes a change moves the partners to fit (`follow`, see "Moving a built
+  gear" below; before 2026-11-30 they were kept too). A face width change must keep 1 mm of axial overlap with a
   parallel mate and the crossed contact 1 mm inside the teeth; on a shaft, growth into a
   neighbour is refused and a changed gap warned (`shaft_gap`). The shaft is every gear naming
   the same axis joint (a gear whose lock is gone is on none), not only the linked ones. A change
@@ -1285,6 +1298,56 @@ Verified for the stage 2a plan (V1-V8, V11 in its appendix) and, where marked, w
   .json design can't carry: save it as a .sc design"), so a plugin case's `design` holding gears
   data is a `.sc` file (`gears/tests/one-spur.sc`, made by `gears/tests/make/one-spur.json`;
   `just test-designs` remakes every test design, see `gears/tests/make/README.md`).
+
+### Moving a built gear (`joint.edit`, an edit that changes a meshing gear's teeth)
+
+Verified on SolidCraft 0.52.0 (`solidcraft-cli run --results`, 2026-11-30) on the owner's train:
+g1 spur m2 z20 at the origin, g2 z20 mated to it (at x 40, phase 9 deg), g3 z38 mated to g2 (at
+x 98), dialog defaults, `g1 Axis` driven to 7 deg (g2 at -7, g3 at 3.684211).
+
+| Command | Parameters used | Reply |
+|---|---|---|
+| `joint.inspect` | `{}` (every joint) | `{"joints": [{"name", "type", "angle" (deg), "values", "a": {"occurrence": 0, "snap": {"type": "frame", "origin", "x", "z"}, "frame"}, "b": {"snap": {"type": "point", "point", "z"}, ...}, "links", ...}]}`; reads only |
+| `joint.edit` | `joint`, `a: {"occurrence": 0, "point", "z", "x"}`, `angle` (deg), `quiet: true` | `{"joint": 15, "errors": [], "conflicts": [], ...}` |
+
+- **A joint made by `joint.as_built` keeps side `a` as a frame**: `joint.inspect` gives `g2 Axis`'s
+  `a` as `{"type": "frame", "origin": [40, 0, 0], "x": [-0.156434, 0.987688, 0], "z": [0, 0, 1]}`
+  (the partner's pose when it was joined: x turned by its 9 deg phase from the default (0, 1, 0)),
+  `b` as the point `[40, 0, 0]` in the component's coordinates. A point origin given without `x`
+  takes its x from z, so an edit of side `a` must pass the frame's `x` back, or the gear turns
+  (by -9 deg here).
+- **`joint.edit` of side `a` moves the gear.** `joint.edit {joint: "g3 Axis", a: {occurrence: 0,
+  point: [108, 0, 0], z: [0, 0, 1]}}`: the placement's translation grew by exactly (10, 0, 0), its
+  rotation stayed, the joint's value stayed 3.684211, and the link g2-g3 stayed: driving `g1 Axis`
+  to 17 then put g3 at 8.947368 = 17 x 20 / 38, its placement turned by that. A gear locked to
+  the moved placement by a rigid joint (a shaft) moves with it.
+- **`angle` turns the gear about the joint's z without changing its value**: the same edit with
+  `angle: 5` turned g3 by +5 deg (counter-clockwise about +z), its value still 3.684211 and the
+  link still driving it (at `g1 Axis` 17: 13.947368 = 8.947368 + 5). `joint.list` gives the joint's
+  `angle` as null; `joint.inspect` gives 5. The angle is absolute (`angle: 10` afterwards: 10 deg in
+  all) and survives a save and reopen. So the plugin reads every joint once (`joint.inspect {}`)
+  and passes `angle` + the turn.
+- **`occurrence.move` cannot move it**: `occurrence.move {translate: [10, 0, 0], space: "world"}` of
+  g3's placement is put back (`reverted: true`, "g3 Axis holds Spur m2 z38 (g3):1 to the design's
+  origin ... To move it, change the joint (joint.edit ...)").
+- **A link made again where the gears stand**: `joint.gear {a, b, ra, rb, link: <index>}` (and
+  `joint.rack_pinion {a, b, radius, link}`) replaces that link, `b` keeping where it is (the
+  offset is taken at the current pose): after g2 rebuilt with 30 teeth and moved, `joint.list`
+  gave the links `{ra: 20, rb: 30, ratio: -0.666667, offset: -2.333333}` and `{ra: 30, rb: 38,
+  ratio: -0.789474, offset: -1.842105}`.
+- **On real solids** (`gears/tests/mesh/edit-follow-*.json`, `just mesh-check`): the owner's
+  train driven to 7 deg, then g2 rebuilt with 30 teeth (g2 moved to x 50, g3 to x 118, both turned
+  to mesh, the links remade): `motion.interference` of a study of `g1 Axis` 7 -> 25 deg is `clear:
+  true` at 19 samples; one plugin run of 6.6 s (the edit) in a script of three builds.
+- **No loop of gear links**: on the owner's train, `joint.gear {a: "g1 Axis", b: "g3 Axis"}` is
+  refused ("g3 Axis already follows a motion link: couple it the other way round (as a)"), and
+  `joint.gear {a: "g3 Axis", b: "g1 Axis"}` too ("g1 Axis already drives g3 Axis through motion
+  links"). So a design cannot hold the couplings of a loop, and `check_links` drops a stored link
+  without its coupling: the follow's refusal of a loop (or of a gear driven from two) is a guard
+  only, tried in the native tests on a fake design; no plugin case can make one.
+- **Cost**: in a chain of 101 spur gears (each mated to the last), g1 rebuilt with 21 teeth moved
+  the other 100: one `plugin.run` of 1498 ms (`run --timings`), 100 `joint.edit` calls among about
+  160 host calls in all (the fake host counts 157 for a busier g1).
 
 ## Rebuild in place, body names and forms
 

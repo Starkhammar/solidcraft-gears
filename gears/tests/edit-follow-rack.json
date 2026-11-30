@@ -1,0 +1,40 @@
+{
+  "description": "rack-pair.sc (g1 spur z20, no bore, no fillet; its rack g2, 10 teeth, height 12, beside it on +x along +y): the pinion rebuilt with 24 teeth. It stays; the rack moves away from it to the new pitch line distance 24 (from 20), so 4 mm along +x, and slides along its length as far as it must to mesh (here not at all: a tooth of the pinion faces the rack's space on the line of centres at 20 and at 24 teeth alike); the rack and pinion link takes the pinion's new radius, 24.",
+  "entry": "create",
+  "params": {
+    "gear_id": "g1",
+    "teeth": 24,
+    "bore_type": "none",
+    "root_fillet": false
+  },
+  "design": "rack-pair.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g1",
+        "moved": [
+          {
+            "gear": "g2",
+            "origin_now": [
+              24,
+              -31.415927,
+              0
+            ]
+          }
+        ],
+        "links": [
+          {
+            "a": "g1",
+            "b": "g2",
+            "kind": "rack",
+            "pitch_line_distance": 24
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2
+    },
+    "tolerance": 0.01
+  }
+}

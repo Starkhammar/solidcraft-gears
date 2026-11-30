@@ -9,7 +9,7 @@ A plugin for the SolidCraft CAD app that makes spur, helical, herringbone, doubl
 - **Six gear types:** spur, helical, herringbone and double helical wheels, ring gears (internal teeth, straight, helical or herringbone) and racks (straight or helical).
 - **A centre for the shaft:** a round, D or hexagonal bore, a keyway, a hub with a set screw and a nut trap, and a solid body or one with spokes or holes.
 - **Mate:** pick a gear and get a partner that meshes with it beside it, on a crossed axis, as a ring around it or a pinion inside a ring, as a rack or a pinion on a rack, or stacked on the same shaft. Each partner is placed in mesh, its teeth between the picked gear's, linked by SolidCraft's joints so that driving one gear turns the whole train, and every parallel pair is checked for colliding teeth before it is built.
-- **Edit and List:** change a gear later without breaking its meshes (what would break one is refused), and list the gears, their settings and links.
+- **Edit and List:** change a gear later without breaking its meshes: give a meshing gear other teeth and the gears it meshes with move to fit, still in mesh (what would break a mesh is refused); and list the gears, their settings and links.
 - **A manual inside the app:** 31 illustrated pages, each drawn in the 3D view from the plugin's own geometry when you run the Manual, and removed again when you close it or build a gear; every dialog field names the page that explains it.
 - **Made for 3D printing:** backlash between the teeth, an oversize for printed bores, root fillets, a tooth chamfer on spur gears, and a warning for teeth too fine to print.
 
@@ -40,7 +40,7 @@ Gears 0.3.0 was tested on SolidCraft 0.52.0 (the app and `solidcraft-cli`). The 
 
 - **Create Gear** opens a dialog: choose the type, module, teeth and width, the centre and the print settings, and run. The gear is built in its own component with a joint, so you can drive it: a wheel or a ring gear turns on a revolute joint on its axis, a rack slides on a slider joint along its length. The dialog shows a preview while you work.
 - **Mate Gear** builds a partner for a gear you pick: choose how it relates (meshes beside it, meshes on a crossed axis, or on the same shaft), its type and size (by teeth or by ratio), and where it sits. The partner copies what the two must share, is placed and turned to mesh, and is linked to the picked gear.
-- **Edit Gear** opens a gear's settings; the gear is rebuilt in place, keeping its component, joint, position and links. A gear that meshes keeps its teeth; what it may still change is checked against its partners.
+- **Edit Gear** opens a gear's settings; the gear is rebuilt in place, keeping its component, joint, position and links. A gear that meshes may change its teeth or profile shift: the gears it meshes with move along their lines of centres to the new distance and turn to mesh, and the gears beyond them move along (on parallel axes; at most 100 axes per edit). What both gears of a mesh share (module, pressure angle, helix angle ...) is kept, and every changed pair is checked as Mate Gear checks a new one.
 - **List** lists the gears in the design, their settings, where they stand, and the links between them. It changes nothing.
 - **Manual** draws a page of the manual in the 3D view; Close the manual, or building a gear, removes it: see [The manual](#the-manual).
 
@@ -86,7 +86,7 @@ From a script, `plugin.run` with entry `manual` and `{"topic": "<id>"}` draws a 
 - Bevel, worm, planetary and hypoid gears are not made (see [Roadmap](#roadmap)).
 - Values outside a field's limits are refused, naming the field: module 0.3 to 20, 4 to 400 teeth (a ring 10 to 400, a rack 4 to 200 and at most 2000 mm long), and so on. So are gears whose teeth would come to a point or whose spaces close, centres that do not fit (a bore, hub, keyway, set screw, nut trap, spokes or holes too large for the gear), and gears over 2000 mm across.
 - Mate Gear refuses a pair whose teeth would collide (usually an undercut pinion: use automatic profile shift), a ring too small for its pinion (it names the smallest), a rack too short, and a contact ratio under 1. It always builds a new partner: it cannot link two gears that already exist.
-- Edit Gear refuses a change that would break a mesh, such as the teeth of a gear that meshes. Very large gears without backlash can be too costly to re-check within one plugin run; give them some backlash.
+- Edit Gear refuses a change that would break a mesh, such as the module of a gear that meshes. New teeth on a meshing gear move its partners, but not on a crossed axis, not round a loop of meshing gears, and not more than 100 axes in one edit. Very large gears without backlash can be too costly to re-check within one plugin run; give them some backlash.
 - Some builds are slow: a herringbone gear about 20 seconds, a 400-tooth gear about a minute.
 
 The details, and why: [docs/limits.md](docs/limits.md). Older versions and the designs they made: [docs/versions.md](docs/versions.md).

@@ -1,0 +1,11 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g2", "relation": "meshes", "size_by": "teeth", "teeth": 38}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"gear_id": "g2", "teeth": 30}}},
+  {"command": "joint.delete", "params": {"link": 1}},
+  {"command": "joint.drive", "params": {"joint": "g3 Axis", "value": 4.736842}},
+  {"command": "joint.gear", "params": {"a": "g2 Axis", "b": "g3 Axis", "ra": 30, "rb": 38}},
+  {"command": "motion.study", "params": {"name": "pitch", "steps": 18, "keys": [{"joint": "g1 Axis", "points": [[0, 0.0], [18, 18.0]]}]}},
+  {"command": "motion.interference", "params": {"study": "pitch", "budget_s": 600}}
+]}

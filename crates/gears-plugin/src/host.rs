@@ -84,6 +84,10 @@ pub struct FakeJoint {
     pub kind: String,
     pub a: Value,
     pub b: Value,
+    /// Its frame on side `a` (`at` of `joint.as_built`: a point and z, in world), when given.
+    pub at: Option<([f64; 3], [f64; 3])>,
+    /// The turn `joint.edit` gave it about its z, degrees.
+    pub angle: f64,
 }
 
 /// A motion link between two joints, by joint id, with its coupling as `joint.list` gives it.
@@ -284,8 +288,101 @@ impl Host for FakeHost {
                 self.features += 1;
                 let name = params["name"].as_str().unwrap_or_default().to_string();
                 let kind = params["type"].as_str().unwrap_or_default().to_string();
-                self.joints.push(FakeJoint { id: self.features, name, kind, a: json!(a), b: json!(b) });
+                let at = serde_json::from_value(params["at"]["point"].clone()).ok().zip(serde_json::from_value(params["at"]["z"].clone()).ok());
+                self.joints.push(FakeJoint { id: self.features, name, kind, a: json!(a), b: json!(b), at, angle: 0.0 });
                 json!({"joint": self.features, "name": params["name"]})
+            }
+            "joint.inspect" => {
+                let joints: Vec<Value> = self
+                    .joints
+                    .iter()
+                    .map(|j| {
+                        // as SolidCraft keeps a joint made as built: a frame
+                        let snap = j.at.map_or(Value::Null, |(point, z)| json!({"type": "frame", "origin": point, "z": z, "x": [z[1], z[2], z[0]]}));
+                        json!({"id": j.id, "name": j.name, "type": j.kind, "angle": j.angle, "a": {"occurrence": j.a, "snap": snap}})
+                    })
+                    .collect();
+                json!({"joints": joints})
+            }
+            "joint.edit" => {
+                // side a moved to another point of the root, a revolute joint turned to `angle`:
+                // its placement, and every placement locked to it, move with it (commands.md)
+                let Some(i) = self.joint_id(&params["joint"]).and_then(|id| self.joints.iter().position(|j| j.id == id)) else {
+                    let message = format!("no joint {}", params["joint"]);
+                    return self.refuse(command, params, message);
+                };
+                let Some((point, z)) = self.joints[i].at else {
+                    return self.refuse(command, params, "the fake knows no frame of this joint".into());
+                };
+                let to: [f64; 3] = serde_json::from_value(params["a"]["point"].clone()).unwrap_or(point);
+                let angle = params["angle"].as_f64().unwrap_or(self.joints[i].angle);
+                let turn = (angle - self.joints[i].angle).to_radians();
+                self.joints[i].at = Some((to, z));
+                self.joints[i].angle = angle;
+                // a world point p goes to R (p - point) + to, R the turn about z
+                let (s, c) = turn.sin_cos();
+                let cross = [[0.0, -z[2], z[1]], [z[2], 0.0, -z[0]], [-z[1], z[0], 0.0]];
+                let r: [[f64; 3]; 3] =
+                    std::array::from_fn(|row| std::array::from_fn(|col| f64::from(u8::from(row == col)) * c + s * cross[row][col] + (1.0 - c) * z[row] * z[col]));
+                let rotate = |v: [f64; 3]| -> [f64; 3] { std::array::from_fn(|row| (0..3).map(|col| r[row][col] * v[col]).sum()) };
+                let turned = rotate(point);
+                let offset: [f64; 3] = std::array::from_fn(|k| to[k] - turned[k]);
+                let mut carried = vec![self.joints[i].b.as_u64().unwrap_or(0)];
+                let mut k = 0;
+                while k < carried.len() {
+                    let base = carried[k];
+                    for j in &self.joints {
+                        if j.kind == "rigid" && self.occurrence_id(&j.a) == Some(base) {
+                            if let Some(b) = self.occurrence_id(&j.b) {
+                                carried.push(b);
+                            }
+                        }
+                    }
+                    k += 1;
+                }
+                for part in self.parts.iter_mut().filter(|p| carried.contains(&p.occurrence_id)) {
+                    let m = part.transform.unwrap_or(std::array::from_fn(|col| std::array::from_fn(|row| f64::from(u8::from(row == col)))));
+                    let mut out = m;
+                    for col in 0..3 {
+                        let v = rotate([m[col][0], m[col][1], m[col][2]]);
+                        out[col] = [v[0], v[1], v[2], 0.0];
+                    }
+                    let t = rotate([m[3][0], m[3][1], m[3][2]]);
+                    out[3] = [t[0] + offset[0], t[1] + offset[1], t[2] + offset[2], 1.0];
+                    part.transform = Some(out);
+                }
+                json!({"joint": self.joints[i].id})
+            }
+            "joint.gear" if params["link"].is_u64() => {
+                let index = params["link"].as_u64().unwrap() as usize;
+                let (Some(a), Some(b)) = (self.joint_id(&params["a"]), self.joint_id(&params["b"])) else {
+                    let message = format!("no joint {} or {}", params["a"], params["b"]);
+                    return self.refuse(command, params, message);
+                };
+                if index >= self.motion_links.len() {
+                    return self.refuse(command, params, format!("no link {index}"));
+                }
+                let mut coupling = json!({"type": "gear", "ra": params["ra"], "rb": params["rb"]});
+                let internal = params["internal"] == true;
+                if internal {
+                    coupling["internal"] = json!(true);
+                }
+                let ratio = params["ra"].as_f64().unwrap_or(0.0) / params["rb"].as_f64().unwrap_or(1.0);
+                let ratio = if internal { ratio } else { -ratio };
+                self.motion_links[index] = FakeLink { a, b, coupling, ratio, unit: None };
+                json!({"link": index, "ratio": ratio})
+            }
+            "joint.rack_pinion" if params["link"].is_u64() => {
+                let index = params["link"].as_u64().unwrap() as usize;
+                if index >= self.motion_links.len() {
+                    return self.refuse(command, params, format!("no link {index}"));
+                }
+                let radius = params["radius"].as_f64().unwrap_or(0.0);
+                let link = &mut self.motion_links[index];
+                link.coupling = json!({"type": "rack_pinion", "radius": radius});
+                let per_degree = radius * std::f64::consts::PI / 180.0;
+                link.ratio = if link.unit == Some("mm") { per_degree } else { 1.0 / per_degree };
+                json!({"link": index, "ratio": link.ratio})
             }
             "joint.gear" => {
                 let (Some(a), Some(b)) = (self.joint_id(&params["a"]), self.joint_id(&params["b"])) else {

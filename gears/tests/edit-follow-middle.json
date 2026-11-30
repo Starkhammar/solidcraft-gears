@@ -1,0 +1,16 @@
+{
+  "description": "owner-train.sc: the middle gear g2 rebuilt with 30 teeth. g1 (its parent) stays; g2 moves to 2 x (20 + 30) / 2 = 50 from it, at x 50; g3 moves with it and on to the new distance 2 x (30 + 38) / 2 = 68 from it, at x 118; each is turned to mesh, and both links take their new ratios (30 / 20 and 38 / 30).",
+  "entry": "create",
+  "params": {"gear_id": "g2", "teeth": 30},
+  "design": "owner-train.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g2", "warnings": [],
+      "moved": [{"gear": "g2", "origin_now": [50, 0, 0]}, {"gear": "g3", "origin_now": [118, 0, 0]}],
+      "links": [{"a": "g1", "b": "g2", "kind": "gear", "ratio": 1.5, "centre_distance": 50}, {"a": "g2", "b": "g3", "kind": "gear", "ratio": 1.2666666666666666, "centre_distance": 68}]}},
+    "model": {"body_count": 3, "bodies": [
+      {"name": "g1 Gear", "bbox": {"min": [-22, -22, 0], "max": [22, 22, 10]}},
+      {"name": "g2 Gear", "center_of_mass": [50, 0, 5]},
+      {"name": "g3 Gear", "center_of_mass": [118, 0, 5]}]},
+    "tolerance": 0.01
+  }
+}

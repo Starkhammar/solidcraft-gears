@@ -14,6 +14,7 @@ test: build
     cargo test -p gears-plugin
     solidcraft-cli plugin test gears --require-cases
     just stage1-check
+    just follow-undo-check
     just ring-hand-check
     just fuel-check
     just manual-check
@@ -72,6 +73,30 @@ stage1-check: build
         echo "stage1 rebuild-backfills-id: occurrence_id saved"
     else
         echo "stage1 rebuild-backfills-id: FAILED (target/stage1/rebuild-backfills-id.out)"
+        exit 1
+    fi
+
+# One Undo undoes a whole edit that moved gears to fit new teeth, and Redo makes it again (a plugin
+# case cannot undo): on owner-train.sc driven to 7 deg, g2 rebuilt with 30 teeth moves g2 to x 50 and
+# g3 to x 118; after edit.undo List gives g2 with 20 teeth at x 40, g3 at x 98 and SolidCraft's
+# links their old ratios; after edit.redo g2 has 30 teeth at x 50 again, g3 at x 118.
+follow-undo-check: build
+    #!/bin/sh
+    set -e
+    gears="$PWD/gears"
+    approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
+    run() { jq -n --arg path "$gears" --arg approval "$approval" --arg entry "$1" --argjson params "$2" \
+        '{command: "plugin.run", params: {path: $path, approval: $approval, entry: $entry, preview: false, params: $params}}'; }
+    mkdir -p target/follow
+    { echo '{"command": "joint.drive", "params": {"joint": "g1 Axis", "value": 7}}'; run create '{"gear_id": "g2", "teeth": 30}'; \
+      echo '{"command": "edit.undo", "params": {}}'; run list '{}'; echo '{"command": "joint.list", "params": {}}'; \
+      echo '{"command": "edit.redo", "params": {}}'; run list '{}'; } | jq -s '{commands: .}' > target/follow/undo.json
+    solidcraft-cli run target/follow/undo.json --in gears/tests/owner-train.sc --results --json-out target/follow/undo.out --quiet
+    at='def at($g): .result.gears[] | select(.gear == $g) | [.spec.teeth, (.origin_now[0] * 1e6 | round / 1e6)];'
+    if jq -e "$at"' (.[3] | at("g2") == [20, 40] and at("g3") == [38, 98]) and ([.[4].links[].coupling | [.ra, .rb]] == [[20, 20], [20, 38]]) and (.[6] | at("g2") == [30, 50] and at("g3") == [38, 118])' target/follow/undo.out > /dev/null; then
+        echo "follow undo: one Undo puts g2 (20 teeth, x 40), g3 (x 98) and the links back; Redo moves them again"
+    else
+        echo "follow undo: FAILED (target/follow/undo.out)"
         exit 1
     fi
 
@@ -272,12 +297,13 @@ test-designs: build
     mkdir -p target/test-designs
     fill() { sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "gears/tests/make/$1.json" > "target/test-designs/$1.json"; }
     # --save keeps a .bak of a file it replaces, so each design is removed first
-    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc gears/tests/spur-400-backlash-0-base.sc gears/tests/rack-pair.sc gears/tests/spur-m03-400-tall-backlash-0-base.sc gears/tests/spur-m03-400-pa30-backlash-0-base.sc gears/tests/spur-m04-400-pa25-tall-backlash-0-base.sc gears/tests/helical-m03-400-hx45-tall-backlash-0-base.sc gears/tests/helical-m03-400-pa25-tall-backlash-0-base.sc gears/tests/rack-20-with-pinion.sc gears/tests/spur-m03-400-pa25-tall-backlash-0-base.sc gears/tests/spur-m05-400-three-heavy.sc gears/tests/ring-400-pa25-pinion-395.sc gears/tests/spur-m03-z30-tight-base.sc
+    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc gears/tests/spur-400-backlash-0-base.sc gears/tests/rack-pair.sc gears/tests/spur-m03-400-tall-backlash-0-base.sc gears/tests/spur-m03-400-pa30-backlash-0-base.sc gears/tests/spur-m04-400-pa25-tall-backlash-0-base.sc gears/tests/helical-m03-400-hx45-tall-backlash-0-base.sc gears/tests/helical-m03-400-pa25-tall-backlash-0-base.sc gears/tests/rack-20-with-pinion.sc gears/tests/spur-m03-400-pa25-tall-backlash-0-base.sc gears/tests/spur-m05-400-three-heavy.sc gears/tests/ring-400-pa25-pinion-395.sc gears/tests/spur-m03-z30-tight-base.sc gears/tests/owner-train.sc
     fill one-spur && solidcraft-cli run target/test-designs/one-spur.json --quiet --save gears/tests/one-spur.sc
     fill turned-d-spur && solidcraft-cli run target/test-designs/turned-d-spur.json --quiet --save gears/tests/turned-d-spur.sc
     fill turned-double-helical && solidcraft-cli run target/test-designs/turned-double-helical.json --quiet --save gears/tests/turned-double-helical.sc
     fill x-turned-d-spur && solidcraft-cli run target/test-designs/x-turned-d-spur.json --quiet --save gears/tests/x-turned-d-spur.sc
     fill x-turned-spur && solidcraft-cli run target/test-designs/x-turned-spur.json --quiet --save gears/tests/x-turned-spur.sc
+    fill owner-train && solidcraft-cli run target/test-designs/owner-train.json --quiet --save gears/tests/owner-train.sc
     for d in deleted-spur renamed-body-spur same-named-spur; do fill $d && solidcraft-cli run target/test-designs/$d.json --in gears/tests/one-spur.sc --quiet --save gears/tests/$d.sc; done
     for d in spur-base helical-base herringbone-base double-helical-base spur-300-base helical-z12-none ring-base rack-base rack-x-slid ring-400-base ring-400-pa25-base spur-386-pa25-base helical-398-short-base spur-400-base spur-400-backlash-0-base spur-m03-400-tall-backlash-0-base spur-m03-400-pa30-backlash-0-base spur-m04-400-pa25-tall-backlash-0-base helical-m03-400-hx45-tall-backlash-0-base helical-m03-400-pa25-tall-backlash-0-base spur-m03-400-pa25-tall-backlash-0-base spur-m05-400-three-heavy spur-m03-z30-tight-base; do fill $d && solidcraft-cli run target/test-designs/$d.json --quiet --save gears/tests/$d.sc; done
     fill spur-pair && solidcraft-cli run target/test-designs/spur-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/spur-pair.sc

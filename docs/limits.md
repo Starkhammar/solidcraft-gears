@@ -22,6 +22,7 @@ The plugin refuses to build, and tells you which field to change, when:
 - the bore, hub, keyway, set screw or nut trap does not fit (see the limits column of [Parameters](usage.md#parameters));
 - the spokes or holes do not fit: the rim is thinner than one module, the ring for the pockets is under 2 mm wide, the holes would be under 2 mm across, or the spokes would overlap next to the hub or bore. Use fewer, or a thinner rim;
 - a rebuild of a linked gear would break its mesh or shaft (see [Editing linked gears](usage.md#editing-linked-gears)), or a gear it is linked to, or one on its shaft, cannot be found in the design;
+- a new tooth count or profile shift of a meshing gear would have to move a gear it cannot move: a crossed mate of the edited gear, a loop of meshing gears, a gear that cannot be read or found or has lost its shaft lock, or more than 100 axis joints in one edit (each joint is one SolidCraft call, and a plugin run may make 256; see [Editing linked gears](usage.md#editing-linked-gears));
 - for Mate Gear, see [What Mate Gear refuses](usage.md#what-mate-gear-refuses).
 
 The limits a refusal applies are named constants (`crates/gear-math/src/limits.rs`), held to the rules by tests, and the manual quotes them from there.

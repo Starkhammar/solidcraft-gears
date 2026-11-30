@@ -38,6 +38,7 @@ absolute path of `gears/` into the scripts (`@APPROVAL@`, `@GEARS@`) and runs ea
 | `rack-moved.sc` | `rack-moved.json`: `joint.drive` of `g1 Slide` to 7 (the rack's placement then has the translation (7, 0, 0): a positive slider value moves it +x) | `rack-base.sc` |
 | `rack-x-slid.sc` | `rack-x-slid.json`: `create` of a straight rack, module 2, 10 teeth, height 12, on `axis: "X"` at `pos_x: 5` (length along +Y), then `joint.drive` of `g1 Slide` to 7 (the rack moves +Y) | an empty design |
 | `ring-pair.sc` | `ring-pair.json`: `mate` of g1 with a straight ring gear of 60 teeth, rim 5 (g2, `Ring m2 z60 (g2)`, at 40 mm on +x, phase 0, linked by an internal gear coupling; link kind `internal`) | `spur-base.sc` |
+| `owner-train.sc` | `owner-train.json`: the owner's train of 2026-11-30, dialog defaults: `create` (g1, spur m2 z20 at the origin), `mate` of g1 with 20 teeth (g2, at 40 mm on +x, phase 9 degrees), `mate` of g2 with 38 teeth (g3, at 98 mm) | an empty design |
 | `ring-400-base.sc` | `ring-400-base.json`: `create` of a straight ring gear, module 1, 400 teeth, rim 5 (g1, `Ring m1 z400`, outside diameter 412.5) | an empty design |
 | `ring-400-pa25-base.sc` | `ring-400-pa25-base.json`: the same at pressure angle 25 | an empty design |
 | `ring-400-pa25-pinion-395.sc` | `ring-400-pa25-pinion-395.json`: `mate` of g1 with a 395-tooth spur pinion (`type: "same"`, no bore, root fillet; g2, `Spur m1 z395 (g2)`, at 2.5 on +x, link kind `internal`): the heaviest accepted ring pair, for the fuel of an edit of its pinion | `ring-400-pa25-base.sc` |

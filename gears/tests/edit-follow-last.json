@@ -1,0 +1,16 @@
+{
+  "description": "owner-train.sc (the owner's train: g1 spur m2 z20 at the origin, g2 z20 mated to it at x 40, g3 z38 mated to g2 at x 98, dialog defaults): g3 rebuilt with 30 teeth. Its parent g2 stays; g3 moves along the line of centres to the new centre distance 2 x (20 + 30) / 2 = 50, so to x 90, and is turned to mesh; the link g2-g3 takes the ratio 30 / 20. Nothing else moves.",
+  "entry": "create",
+  "params": {"gear_id": "g3", "teeth": 30},
+  "design": "owner-train.sc",
+  "expect": {
+    "reply": {"result": {"gear": "g3", "component": "Spur m2 z30 (g3)", "warnings": [],
+      "moved": [{"gear": "g3", "origin_now": [90, 0, 0]}],
+      "links": [{"a": "g2", "b": "g3", "kind": "gear", "ratio": 1.5, "centre_distance": 50}]}},
+    "model": {"body_count": 3, "bodies": [
+      {"name": "g1 Gear", "bbox": {"min": [-22, -22, 0], "max": [22, 22, 10]}},
+      {"name": "g2 Gear"},
+      {"name": "g3 Gear", "center_of_mass": [90, 0, 5]}]},
+    "tolerance": 0.01
+  }
+}
