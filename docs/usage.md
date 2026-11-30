@@ -75,7 +75,7 @@ Other notes for scripts:
 
 - Values are exact. Choices are lower case words except the screw sizes and axes: `"type": "helical"`, `"set_screw": "M3"` (not `m3`), `"axis": "Z"`.
 - A pick (`gear: [{"type": "body", "name": "g1 Gear"}]`) and `gear_id: "g1"` both name a gear for Mate Gear. Send one of them, not both.
-- `edit` from a script needs `gear_id`. Its reply gives the gear's saved settings; to change the gear, run `create` with `gear_id` and the new values.
+- `edit` from a script needs `gear_id`. Its reply gives the gear's saved settings, with its position (`pos_x`, `pos_y`, `pos_z`) where the gear stands now: after an edit that moved it to fit new teeth, that is not where it was first made. To change the gear, run `create` with `gear_id` and the new values.
 
 
 ## Create Gear

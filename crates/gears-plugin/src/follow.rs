@@ -395,11 +395,11 @@ pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, F
         moves.push(JointMove { joint: n.clone(), translation, turn, slider, gears });
     }
     if moves.len() + own.len() > MAX_FOLLOW_CALLS {
+        let axes = if moves.len() == 1 { "1 gear's axis".to_string() } else { format!("{} gears' axes", moves.len()) };
+        let links = if own.len() == 1 { "1 link".to_string() } else { format!("{} links", own.len()) };
         let reason = format!(
-            "this change of gear {id} would move or turn {} gears' axes and make its {} links again, more than the {MAX_FOLLOW_CALLS} \
-             one edit may (each is a SolidCraft call): delete some of the gears beyond it (they can be mated again), or leave its teeth as they were",
-            moves.len(),
-            own.len()
+            "this change of gear {id} would move or turn {axes} and make its {links} again, more than the {MAX_FOLLOW_CALLS} \
+             one edit may (each is a SolidCraft call): delete some of the gears beyond it (they can be mated again), or leave its teeth as they were"
         );
         return Err(refuse(field, reason));
     }
@@ -950,7 +950,7 @@ mod tests {
         assert_eq!(
             e.reason,
             format!(
-                "this change of gear g1 would move or turn 130 gears' axes and make its 1 links again, more than the {MAX_FOLLOW_CALLS} \
+                "this change of gear g1 would move or turn 130 gears' axes and make its 1 link again, more than the {MAX_FOLLOW_CALLS} \
                  one edit may (each is a SolidCraft call): delete some of the gears beyond it (they can be mated again), or leave its teeth as they were"
             )
         );
