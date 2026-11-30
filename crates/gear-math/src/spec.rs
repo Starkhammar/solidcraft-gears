@@ -249,9 +249,12 @@ impl GearSpec {
             return err("addendum", "the tip circle would be inside the base circle: use a larger addendum or profile shift");
         }
         if !(dims.tip_r - dims.base_r.max(dims.root_r) >= crate::outline::MIN_SPLINE_CHORD) {
+            // The flank starts on the root circle when it lies outside the base circle (never
+            // reached through `validate`: the tip is then a whole tooth depth outside it).
+            let start = if dims.root_r > dims.base_r { "root circle" } else { "base circle" };
             return err(
                 "addendum",
-                "the tooth flank between the base circle and the tip circle would be under 0.001 mm, too short to draw: use a larger addendum or profile shift",
+                format!("the tooth flank between the {start} and the tip circle would be under 0.001 mm, too short to draw: use a larger addendum or profile shift"),
             );
         }
         // Copies of the tooth stop closing into a profile at several metres (commands.md).
@@ -281,10 +284,21 @@ impl GearSpec {
         let start = dims.root_r.max(dims.base_r);
         let roll = ((start / dims.base_r).powi(2) - 1.0).max(0.0).sqrt();
         let half_tooth = dims.base_half_angle - (roll - roll.atan());
+        let closing = "the tooth spaces close above the root circle at this tooth count and pressure angle: use a smaller dedendum";
         if !(half_tooth < PI / self.teeth as f64) {
-            return err("dedendum", "the tooth spaces close above the root circle at this tooth count and pressure angle: use a smaller dedendum");
+            return err("dedendum", closing);
         }
-        Ok(())
+        // Just inside those two boundaries the tip arc or the root arc shrinks to a length
+        // SolidCraft cannot build (`outline::arc_drawable`).
+        let segs = crate::outline::tooth_segments(&dims, self.teeth, self.print.root_fillet);
+        match crate::outline::short_arc(&dims, &segs) {
+            Some(crate::outline::ShortArc::Tip) => {
+                let field = if matches!(self.shift, ShiftMode::Manual(_)) { "profile_shift" } else { "teeth" };
+                err(field, "the teeth come to a point at this tooth count and profile shift")
+            }
+            Some(crate::outline::ShortArc::Root) => err("dedendum", closing),
+            None => Ok(()),
+        }
     }
 
     /// Refuses a number that is not finite, naming its field.
@@ -359,7 +373,14 @@ impl GearSpec {
         if !(d.tip_land > 0.0) {
             return err("teeth", "the ring's teeth come to a point at this tooth count");
         }
-        Ok(())
+        // The ring is built from its virtual gear's outline: its tip arc is the ring's root, its
+        // root arc the ring's tips; either may be too short to build (`outline::arc_drawable`).
+        let virtual_dims = cyl_dims(&ring_virtual(self));
+        match crate::outline::short_arc(&virtual_dims, &crate::outline::tooth_segments(&virtual_dims, self.teeth, false)) {
+            Some(crate::outline::ShortArc::Tip) => err("dedendum", "the ring's tooth spaces come to a point at the root: use a smaller dedendum"),
+            Some(crate::outline::ShortArc::Root) => err("teeth", "the ring's teeth come to a point at this tooth count"),
+            None => Ok(()),
+        }
     }
 
     /// The rules of a rack, after the shared ones of [`GearSpec::validate`].
@@ -1283,6 +1304,33 @@ mod tests {
         // the default gear and a deep one at 20 degrees are open
         assert_eq!(GearSpec::default().validate(), Ok(()));
         assert_eq!(GearSpec { dedendum: 2.0, ..GearSpec::default() }.validate(), Ok(()));
+    }
+
+    /// An arc SolidCraft cannot build (`outline::arc_drawable`) is refused by the rule of the
+    /// boundary it lies at. Real builds (commands.md, "The shortest arc"), each spur, no bore,
+    /// width 5, backlash 0: m0.3 z30 at 30 degrees, addendum 1, without fillet, dedendum
+    /// 1.8403542262120967 (a root arc of chord 2e-5 mm) failed to extrude and is refused on
+    /// `dedendum` as spaces that close; 1.840140 (4.1e-5 mm) builds and is accepted. m5 z10 at 20
+    /// degrees, shift 0.6996170258135075 (a tip arc of 1.8e-6 rad) failed and is refused on
+    /// `profile_shift`; 0.6995829855171884 (7.2e-6 rad) builds.
+    #[test]
+    fn an_arc_too_short_to_build_is_refused() {
+        let gear = |m: f64, z: u32, pa: f64, hf: f64, shift: ShiftMode| {
+            let mut s = GearSpec { module: m, teeth: z, pressure_angle_deg: pa, dedendum: hf, shift, ..GearSpec::default() };
+            s.centre.bore = Bore::None;
+            s.print.backlash = 0.0;
+            s.print.root_fillet = false;
+            s
+        };
+        let e = gear(0.3, 30, 30.0, 1.8403542262120967, ShiftMode::None).validate().unwrap_err();
+        assert_eq!(
+            (e.field, e.reason.as_str()),
+            ("dedendum", "the tooth spaces close above the root circle at this tooth count and pressure angle: use a smaller dedendum")
+        );
+        assert_eq!(gear(0.3, 30, 30.0, 1.840140, ShiftMode::None).validate(), Ok(()));
+        let e = gear(5.0, 10, 20.0, 1.25, ShiftMode::Manual(0.6996170258135075)).validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("profile_shift", "the teeth come to a point at this tooth count and profile shift"));
+        assert_eq!(gear(5.0, 10, 20.0, 1.25, ShiftMode::Manual(0.6995829855171884)).validate(), Ok(()));
     }
 
     /// The root circle must keep a radius of at least `MIN_SPLINE_CHORD` (0.001 mm): module 0.3,

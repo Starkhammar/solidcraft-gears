@@ -1,0 +1,33 @@
+{
+  "description": "Spur module 5, 30 teeth, pressure angle 25, addendum 1, dedendum 1.336821155645309, no shift, backlash 0, root fillet on, no bore, width 5: the two full fillets of a tooth space (0.38 module) just fit, leaving between them a root arc of 2e-6 rad (chord 1.4e-4 mm). Before the fix SolidCraft refused to extrude it ('SMLib extrude: re-import: solidcore: flat arrays: face 15: a NURBS form that is not its analytic surface'; an arc must sweep at least 6e-6 rad and have a chord of at least 4e-5 mm, gear-math outline::arc_drawable, commands.md 'The shortest arc'). The arc is now left out and the fillets meet, their ends moved together by its chord. Volume: 5 x outline_area(tooth_segments(dims, 30, true)) = 5 x 17501.171979 = 87505.85990 mm3 (gear-math); measured 87505.906, 5.2e-7 relative, inside the case's relative tolerance of 1e-4. 152 faces: 30 teeth x 5 (two fillets, two flanks, the tip) + the 2 ends; with the arc it would be 182.",
+  "entry": "create",
+  "params": {
+    "type": "spur",
+    "module": 5,
+    "teeth": 30,
+    "pressure_angle": 25,
+    "addendum": 1,
+    "dedendum": 1.336821155645309,
+    "profile_shift_mode": "none",
+    "backlash": 0,
+    "root_fillet": true,
+    "bore_type": "none",
+    "face_width": 5
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g1",
+        "warnings": []
+      }
+    },
+    "model": {
+      "body_count": 1,
+      "total": {
+        "volume_mm3": 87505.8599,
+        "faces": 152
+      }
+    },
+    "tolerance": 0.0001
+  }
+}
