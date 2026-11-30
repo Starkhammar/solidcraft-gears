@@ -10,7 +10,9 @@ plugin reads, or that a test asserts, are listed; replies hold more. Stage 2b Ta
 ran on `solidcraft-cli` and the app 0.52.0: every plugin case, `just stage1-check`, `just
 ring-hand-check`, `just fuel-check` and `just mesh-check` passed there with the values recorded
 below, so nothing recorded here was found changed in 0.52.0; facts first found in Task 10 are
-marked as such.
+marked as such. `just mesh-check` on 0.52.0 (Task 10, 2026-11-30, run alone, 27 min 50 s):
+all 39 scripts pass (31 clear, 8 touching with shared volume 0), all 11 controls collide, none
+UNFINISHED.
 
 ## Sketch commands
 
