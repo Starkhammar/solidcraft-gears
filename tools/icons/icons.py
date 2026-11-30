@@ -4,7 +4,7 @@ icons, an isometric view with grey sides, one blue face and a dark outline.
 
 Each icon is a small scene of bodies in world space (+x right-down, +y left-down, +z up; the viewer
 is at (1, 1, 1)). A body is a prism: a closed outline in its own plane (u, v) swept along its axis
-w, optionally twisted (helical teeth). The sides facing the viewer are shaded by their normal (up
+w. The sides facing the viewer are shaded by their normal (up
 lightest, +y mid, the rest dark) and drawn back to front, then the cap facing the viewer. Bodies are
 drawn in the order the icon lists them. The scene is fitted to 57 of the 64 units.
 
@@ -47,37 +47,26 @@ def moved(frame, origin):
     return Frame(origin, frame.u, frame.v, frame.w)
 
 
-def rot(points, t):
-    if t == 0:
-        return points
-    c, s = math.cos(t), math.sin(t)
-    return [(a * c - b * s, a * s + b * c) for a, b in points]
-
-
 def shade(n, shades):
     l = math.hypot(*n)
     top, left, rest = shades
     return top if n[2] / l > 0.5 else (left if n[1] / l > 0.5 else rest)
 
 
-def prism(contours, frame, w0, w1, twist0=0.0, twist1=0.0, sides=GREY, cap=FACE, cap_at=None, smooth=()):
+def prism(contours, frame, w0, w1, sides=GREY, cap=FACE, cap_at=None, smooth=(), marks=None):
     """Shapes of a prism: its visible sides back to front, then its cap.
 
     contours: closed outlines in (u, v), the outer one counter-clockwise, holes clockwise. The
-    section at w turns by twist0 at w0 to twist1 at w1: a twisted side is one strip whose long
-    edges are helices, drawn when it faces the viewer half way along. The contours whose indices
-    are in smooth (circles) draw each run of equally shaded sides as one band. cap: the cap's
-    fill, or None for no cap; the cap is drawn at w1 (cap_at overrides) when w points at the
-    viewer, else at w0."""
-    steps = max(1, math.ceil(abs(twist1 - twist0) / math.radians(3)))
-    ws = [w0 + (w1 - w0) * j / steps for j in range(steps + 1)] if steps > 1 else [w0, w1]
-    ts = [twist0 + (twist1 - twist0) * j / steps for j in range(steps + 1)] if steps > 1 else [twist0, twist1]
+    contours whose indices are in smooth (circles) draw each run of equally shaded sides as one
+    band. marks(i): polygons drawn over the side from point i to i + 1 of the first contour, as
+    (fill, [(u, v, w) points]), drawn right after that side. cap: the cap's fill, or None for no cap; the
+    cap is drawn at w1 (cap_at overrides) when w points at the viewer, else at w0."""
     quads = []
     for c, pts in enumerate(contours):
-        centre, n = rot(pts, (twist0 + twist1) / 2), len(pts)
+        n = len(pts)
         seen = []
         for i in range(n):
-            (a1, b1), (a2, b2) = centre[i], centre[(i + 1) % n]
+            (a1, b1), (a2, b2) = pts[i], pts[(i + 1) % n]
             na, nb = (b2 - b1), -(a2 - a1)              # outward normal in (u, v) for a ccw outline
             normal = frame.vec(na, nb, 0)
             if sum(normal) > 1e-9:                      # faces the viewer
@@ -95,19 +84,17 @@ def prism(contours, frame, w0, w1, twist0=0.0, twist1=0.0, sides=GREY, cap=FACE,
                 runs[0] = runs.pop() + runs[0]
         for run in runs:
             ends = run + [(run[-1] + 1) % n]
-            near = [frame.world(*rot([pts[i]], ts[-1])[0], ws[-1]) for i in ends]
-            far = [frame.world(*rot([pts[i]], ts[0])[0], ws[0]) for i in ends[::-1]]
-            first = [frame.world(*rot([pts[ends[0]]], t)[0], w) for w, t in zip(ws[1:-1], ts[1:-1])]
-            last = [frame.world(*rot([pts[ends[-1]]], t)[0], w) for w, t in zip(ws[1:-1], ts[1:-1])]
-            q3 = near + last[::-1] + far + first
-            depth = sum(sum(p) for p in near + far) / (len(near) + len(far))
-            quads.append((depth, fills[run[0]], [iso(*p) for p in q3]))
-    shapes = [(fill, EDGE, q) for _, fill, q in sorted(quads, key=lambda t: t[0])]
+            q3 = [frame.world(*pts[i], w1) for i in ends] + [frame.world(*pts[i], w0) for i in ends[::-1]]
+            depth = sum(sum(p) for p in q3) / len(q3)
+            lines = [(fill, EDGE, [frame.at(*p) for p in poly]) for fill, poly in marks(run[0])] if marks and c == 0 else []
+            quads.append((depth, fills[run[0]], [iso(*p) for p in q3], lines))
+    shapes = []
+    for _, fill, q, lines in sorted(quads, key=lambda t: t[0]):
+        shapes += [(fill, EDGE, q)] + lines
     if cap is not None:
         toward = sum(frame.w) > 0
         w = cap_at if cap_at is not None else (w1 if toward else w0)
-        t = twist1 if w == w1 else twist0
-        shapes.append((cap, BOLD, [[frame.at(a, b, w) for a, b in rot(pts, t)] for pts in contours]))
+        shapes.append((cap, BOLD, [[frame.at(a, b, w) for a, b in pts] for pts in contours]))
     return shapes
 
 
@@ -122,13 +109,14 @@ def circle(r, n=48):
     return [(r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n)) for k in range(n)]
 
 
-def gear_outline(z, ro, ri, phase=0.0):
+def gear_outline(z, ro, ri, phase=0.0, tip=0.17, root=0.30):
     """A spur gear's outline, counter-clockwise: z trapezoid teeth, tip ro, root ri; a tooth's
-    centre at the angle phase."""
+    centre at the angle phase, its tip and root half widths in pitches. Point 4k + 1 to 4k + 2 is
+    the top of tooth k."""
     pts, p = [], 2 * math.pi / z
     for i in range(z):
         a = i * p + phase
-        for da, r in ((-0.30, ri), (-0.17, ro), (0.17, ro), (0.30, ri)):
+        for da, r in ((-root, ri), (-tip, ro), (tip, ro), (root, ri)):
             pts.append((r * math.cos(a + da * p), r * math.sin(a + da * p)))
     return pts
 
@@ -143,11 +131,10 @@ def ring_inner(z, ri, rt, phase=0.0):
     return pts[::-1]
 
 
-def gear(frame, z=10, ro=27.0, ri=20.0, t=13.0, rb=7.0, phase=0.0, twist=0.0):
+def gear(frame, z=10, ro=27.0, ri=20.0, t=13.0, rb=7.0, phase=0.0):
     """A gear on its axis w, centred at the frame's origin, blue face at +t/2, with a bore."""
     pts = gear_outline(z, ro, ri, phase)
-    shapes = prism([pts], frame, -t / 2, t / 2, -twist / 2, twist / 2)
-    return shapes + (bore(frame, t / 2, rb) if rb else [])
+    return prism([pts], frame, -t / 2, t / 2) + (bore(frame, t / 2, rb) if rb else [])
 
 
 def cone(base, frame, w0, w1, shades):
@@ -182,34 +169,71 @@ def icon_gear():
     return "Gear", gear(AXIS_X)
 
 
+# The gear types share one body: 6 big teeth on a thick gear. A helical gear is told by a dark
+# stripe across each tooth top along the tooth line, not by a twisted body: an icon is a sign, and
+# the straight body keeps its sides in a plain back-to-front order.
+TYPE = dict(z=6, ro=27.0, ri=17.0, tip=0.21, root=0.33)
+STRIPE = 0.34                           # a stripe's width, as a share of the tooth top
+
+
+def typed_gear(frame, w0, w1, marks=None, cap=FACE, groove=0.0):
+    """The type icons' gear from w0 to w1, marks(p1, p2) on each tooth top, and a dark groove of
+    that width round the middle of every side."""
+    pts = gear_outline(TYPE["z"], TYPE["ro"], TYPE["ri"], tip=TYPE["tip"], root=TYPE["root"])
+    wm, g = (w0 + w1) / 2, groove / 2
+    def on_top(i):                      # point 4k + 1 to 4k + 2 is the top of tooth k
+        p1, p2 = pts[i], pts[(i + 1) % len(pts)]
+        band = [(HOLE, [(*p1, wm + g), (*p2, wm + g), (*p2, wm - g), (*p1, wm - g)])] if groove else []
+        return (marks(p1, p2) if marks and i % 4 == 1 else []) + band
+    return prism([pts], frame, w0, w1, marks=on_top, cap=cap)
+
+
+def stripe(p1, p2, s0, wa, s1, wb):
+    """A dark stripe across a tooth top from p1 to p2: its centre line runs from the share s0 of
+    the top at wa to s1 at wb."""
+    at = lambda s, w: (p1[0] + s * (p2[0] - p1[0]), p1[1] + s * (p2[1] - p1[1]), w)
+    h = STRIPE / 2
+    clamp = lambda s: min(1.0, max(0.0, s))
+    return (OUT, [at(clamp(s0 - h), wa), at(clamp(s0 + h), wa), at(clamp(s1 + h), wb), at(clamp(s1 - h), wb)])
+
+
+def right(w0, w1):
+    """A right-hand tooth line from w1 to w0: on screen it runs clockwise of the axis on the
+    visible side, as a right-hand thread rises to the right with its axis upright (the manual's
+    Helix angle and hand)."""
+    return lambda p1, p2: [stripe(p1, p2, STRIPE / 2, w1, 1 - STRIPE / 2, w0)]
+
+
+def left(w0, w1):
+    return lambda p1, p2: [stripe(p1, p2, 1 - STRIPE / 2, w1, STRIPE / 2, w0)]
+
+
+def chevron(w0, w1):
+    """A V: a right-hand line in the front half meeting a left-hand line in the back half."""
+    wm = (w0 + w1) / 2
+    return lambda p1, p2: right(wm, w1)(p1, p2) + left(w0, wm)(p1, p2)
+
+
 def icon_spur():
-    return "Spur gear", gear(AXIS_X, z=7, ro=27.0, ri=17.5, rb=6.0)
+    t = 20.0
+    return "Spur gear", typed_gear(AXIS_X, -t / 2, t / 2) + bore(AXIS_X, t / 2, 6.0)
 
-
-HELIX = math.radians(24)                # the twist between the faces, exaggerated to read at 64 px
 
 def icon_helical():
-    # Right hand (the plugin's default): the near side's teeth run from the blue face up and
-    # to the left more steeply than the axis does, as a right-hand thread "rises to the right"
-    # when its axis stands upright.
-    return "Helical gear", gear(AXIS_X, z=6, ro=27.0, ri=17.0, t=20.0, rb=6.0, twist=-HELIX)
+    t = 30.0
+    return "Helical gear", typed_gear(AXIS_X, -t / 2, t / 2, right(-t / 2, t / 2)) + bore(AXIS_X, t / 2, 6.0)
 
 
 def icon_herringbone():
-    z, ro, ri, t, tw = 6, 27.0, 17.0, 24.0, math.radians(22)
-    pts = gear_outline(z, ro, ri)
-    back = prism([pts], AXIS_X, -t / 2, 0.0, 0.0, tw, cap=None)
-    front = prism([pts], AXIS_X, 0.0, t / 2, tw, 0.0)
-    return "Herringbone gear", back + front + bore(AXIS_X, t / 2, 6.0)
+    t = 32.0
+    return "Herringbone gear", typed_gear(AXIS_X, -t / 2, t / 2, chevron(-t / 2, t / 2)) + bore(AXIS_X, t / 2, 6.0)
 
 
 def icon_double_helical():
-    z, ro, ri, t, gap, tw = 6, 27.0, 17.0, 30.0, 12.0, math.radians(20)
-    pts = gear_outline(z, ro, ri)
-    back = prism([pts], AXIS_X, -t / 2, -gap / 2, 0.0, tw)
-    groove = prism([circle(ri - 6.0)], AXIS_X, -gap / 2, gap / 2, cap=None, smooth=(0,))
-    front = prism([pts], AXIS_X, gap / 2, t / 2, tw, 0.0)
-    return "Double helical gear", back + groove + front + bore(AXIS_X, t / 2, 6.0)
+    # the herringbone's V split by a dark groove round the middle
+    t, gap = 34.0, 7.0
+    marks = lambda p1, p2: right(gap / 2, t / 2)(p1, p2) + left(-t / 2, -gap / 2)(p1, p2)
+    return "Double helical gear", typed_gear(AXIS_X, -t / 2, t / 2, marks, groove=gap) + bore(AXIS_X, t / 2, 6.0)
 
 
 def icon_ring():
@@ -262,10 +286,11 @@ def icon_crossed():
 
 
 def icon_shaft():
-    big = gear(moved(AXIS_X, (-9.0, 0.0, 0.0)), z=10, ro=27.0, ri=20.5, t=9.0, rb=0)
-    small = gear(moved(AXIS_X, (9.0, 0.0, 0.0)), z=7, ro=16.0, ri=11.0, t=9.0, rb=0)
-    shaft = lambda w0, w1, cap: prism([circle(5.0, 32)], AXIS_X, w0, w1, cap=cap, smooth=(0,))
-    return "On the same shaft", big + shaft(-4.5, 4.5, None) + small + shaft(13.5, 22.0, WHITE)
+    # two gears lying flat, stacked on one upright shaft that shows between and above them
+    shaft = lambda w0, w1, cap: prism([circle(4.5, 32)], AXIS_Z, w0, w1, cap=cap, smooth=(0,))
+    big = gear(moved(AXIS_Z, (0.0, 0.0, -11.0)), z=10, ro=26.0, ri=20.0, t=7.0, rb=0)
+    small = gear(moved(AXIS_Z, (0.0, 0.0, 11.0)), z=7, ro=15.0, ri=10.5, t=7.0, rb=0)
+    return "On the same shaft", big + shaft(-7.5, 7.5, None) + small + shaft(14.5, 26.0, WHITE)
 
 
 def icon_edit():
