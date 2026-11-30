@@ -368,10 +368,10 @@ pub fn pinion_in_ring() -> Result<Page, String> {
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "A pinion inside a ring turns the same way as the ring: choose it for a compact reduction.".into(),
-            format!("The ring needs enough more teeth or their tips collide: Mate names the fewest (here z{least})."),
-            "They share module and pressure angle, and helical ones the same hand.".into(),
-            format!("A ring pair needs at least {:.3} mm backlash at module 2.", stated_least_ring_backlash(2.0)),
+            "A pinion in a ring turns the same way as the ring: choose it for a compact reduction. They".into(),
+            "share module, pressure angle and hand. Too few ring teeth and the tips collide: Mate names".into(),
+            format!("the fewest (here z{least}) when it can. That ring only just clears; for printing add a few teeth"),
+            format!("or backlash. A ring pair needs at least {:.3} mm backlash at module 2.", stated_least_ring_backlash(2.0)),
         ],
         see_also: vec!["ring", "backlash"],
     })
@@ -442,14 +442,12 @@ pub(super) const LOCKED: [(&str, &str); 12] = [
 ];
 pub(super) const FREE: [&str; 6] = ["face width", "bore", "hub", "body", "root fillet", "tooth chamfer"];
 
-/// Editing linked gears: the Meshing pair at 0.8 times its size, named g1 and g2 and linked, with
-/// what Edit keeps while they mesh and what it may change.
+/// Editing linked gears: the Meshing pair at 0.8 times its size, linked, with what Edit keeps
+/// while they mesh and what it may change if the checks pass.
 pub fn editing_linked() -> Result<Page, String> {
     const SCALE: f64 = 0.8;
     let pair = mesh_pair()?;
     let (mut picture, to) = mesh_picture(&pair, SCALE);
-    picture.push(label("g1", [0.0, -4.0], Align::Centre));
-    picture.push(label("g2", [to[0], to[1] - 4.0], Align::Centre));
     let low = extent(&picture).min[1];
     picture.push(label("Orange: the link", [to[0] / 2.0, low - 5.0], Align::Centre));
     let x = extent(&picture).max[0] + 16.0;
@@ -457,13 +455,13 @@ pub fn editing_linked() -> Result<Page, String> {
     let locked = [words[..4].join(", ") + ",", words[4..8].join(", ") + ",", words[8..].join(", ")];
     let free = (FREE[..4].join(", ") + ",", FREE[4..].join(", "));
     picture.extend(caption_block(&["Locked:", &locked[0], &locked[1], &locked[2]], [x, 34.0]));
-    picture.extend(caption_block(&["Can change (checked):", &free.0, &free.1], [x, 34.0 - 5.0 * CAPTION_PITCH]));
+    picture.extend(caption_block(&["Checked:", &free.0, &free.1], [x, 34.0 - 5.0 * CAPTION_PITCH]));
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "Edit rebuilds a gear in place, never moving its partners: a meshing gear keeps its tooth".into(),
-            "shape (a rack may change its length; herringbone and double helical, their face width).".into(),
-            "No gear may grow into the next on its shaft. A refused edit says why.".into(),
+            "Edit never moves a gear's partners; a rack may change its length, herringbone and double".into(),
+            "helical gears not their face width. Checked: pairs must mesh, helical ones overlap".into(),
+            "enough, shaft gears not overlap; big gears without backlash may be too slow to re-check.".into(),
         ],
         see_also: vec!["meshing"],
     })

@@ -359,14 +359,16 @@ pub fn backlash() -> Page {
     Page {
         picture,
         explanation: vec![
-            "The play between meshing teeth: each gear's teeth are made thinner by half of it.".into(),
-            "Printed gears need some, as plastic swells and printers are not exact.".into(),
+            "The play between meshing teeth: each gear's teeth are made thinner by half of it. Printed".into(),
             format!(
-                "{} mm, the default, suits most printers, more if gears bind. The plugin accepts 0 to {} mm.",
-                num(dialog_default().print.backlash),
-                num(BACKLASH_MAX)
+                "gears need some, as plastic swells and printers are not exact: {} mm, the default, suits most",
+                num(dialog_default().print.backlash)
             ),
-            format!("A ring gear and its pinion need at least {:.3} mm backlash at module 2.", stated_least_ring_backlash(2.0)),
+            format!("printers, more if gears bind. The plugin accepts 0 to {} mm; at 0, large gears are costly to", num(BACKLASH_MAX)),
+            format!(
+                "check and edit. A ring gear and its pinion need at least {:.3} mm backlash at module 2.",
+                stated_least_ring_backlash(2.0)
+            ),
         ],
         see_also: vec!["pinion_in_ring", "module"],
     }

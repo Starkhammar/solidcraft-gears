@@ -777,6 +777,16 @@ mod tests {
             let g1 = json!({"type": kind});
             assert!(matches!(edit(&g1, json!({}), "g1", json!({"face_width": 12})), Err(EntryError::Invalid(e)) if e.field == "face_width"), "{kind}");
         }
+        // a helical pair narrowed until the length its teeth share is too short to overlap enough
+        // (m2 z20 20°, addendum 0.5, 10 wide, with a partner 4 wide on its mid-plane): 4.5 wide
+        // shares 1.5 mm and is refused, 7 wide shares 4 mm and is accepted
+        let short = json!({"type": "helical", "addendum": 0.5});
+        let narrow = json!({"own_face_width": true, "face_width": 4});
+        let narrowed = edit(&short, narrow.clone(), "g1", json!({"face_width": 4.5}));
+        assert!(matches!(&narrowed, Err(EntryError::Invalid(e)) if e.field == "face_width" && e.reason.contains("contact ratio")), "{narrowed:?}");
+        edit(&short, narrow, "g1", json!({"face_width": 7})).unwrap();
+        // the re-checks of large gears without backlash may cost more than a run: tested with real
+        // 400-tooth partners in edit_rules (a_gear_with_too_many_large_partners_is_refused_for_cost)
         // a rack may still change its length (its tooth count) under its pinion
         let rack = json!({"type": "rack", "teeth": 10, "rack_height": 12});
         let mut host = pair(&json!({}), rack.clone());
