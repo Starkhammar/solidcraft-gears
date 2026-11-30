@@ -136,7 +136,7 @@ pub fn helix() -> Page {
                 num(dialog(json!({"type": "helical"})).helix_angle_deg)
             ),
         ],
-        see_also: vec![],
+        see_also: vec!["helical"],
     }
 }
 
@@ -183,7 +183,7 @@ pub fn groove_width() -> Page {
                 num(dialog(json!({"type": "double_helical"})).groove_width)
             ),
         ],
-        see_also: vec!["face_width", "helix"],
+        see_also: vec!["face_width", "helix", "double_helical"],
     }
 }
 
@@ -231,7 +231,7 @@ pub fn ring_rim() -> Page {
             ),
             format!("The rim must be at least one module thick, and the ring at most {} mm across.", num(MAX_TIP_DIAMETER)),
         ],
-        see_also: vec![],
+        see_also: vec!["ring"],
     }
 }
 
@@ -272,7 +272,7 @@ pub fn rack_size() -> Page {
             ),
             "where the gear's pitch circle rolls.".into(),
         ],
-        see_also: vec![],
+        see_also: vec!["rack"],
     }
 }
 
