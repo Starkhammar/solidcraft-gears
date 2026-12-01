@@ -740,7 +740,7 @@ tooth count").
 joins the two gears' joints (the pinion's axis, the rack's slider), either way round.
 `untracked_links` counts `gear` and `rack_pinion` couplings; `joint_owner` also knows `<id> Slide`;
 an edit of a gear whose axis has an untracked rack and pinion link is refused as for a gear link
-("... has a rack and pinion link to g2 Slide (gear g2) that Gears does not track ..."); for a rack
+("... has a rack and pinion link to g2 Slide (gear g2) that Gearwright does not track ..."); for a rack
 the refusal names its own joint as the slider it is ("gear g2's slider joint g2 Slide has a rack
 and pinion link to g1 Axis (gear g1) ..."). A second pinion on a rack already linked is allowed: a
 second `joint.rack_pinion` from the same slider, both links recorded (case
@@ -1071,7 +1071,7 @@ on scratch scripts) and while building `mate`. The facts not repeated in the sub
 - **`list` gives where each gear stands** (fix round 1): each gear item also has `axis_now` (the
   z of its placement's frame, from `component.list`), `origin_now` (that frame's origin, the
   centre of the lower face) and `shaft_of` (`Store::shaft_base`: the gear owning the axis joint
-  the item names, its own id when it has no `lock`; since the final fix wave also its own id when its `lock` is gone, since it is then on no shaft). `untracked_links` (always given) lists SolidCraft gear couplings between joints of Gears gears that no stored link explains (see "A gear deleted by hand in a compound train"). `axis_now` and `origin_now` are `null` when
+  the item names, its own id when it has no `lock`; since the final fix wave also its own id when its `lock` is gone, since it is then on no shaft). `untracked_links` (always given) lists SolidCraft gear couplings between joints of the plugin's gears that no stored link explains (see "A gear deleted by hand in a compound train"). `axis_now` and `origin_now` are `null` when
   the placement cannot be found; `list` still answers. A crossed partner's record keeps the axis it
   was built on, the picked gear's (`mate` passes the picked gear's stored axis to `build_partner`),
   so its saved `axis` is Z only when the picked gear is on Z; `axis_now` is its real direction.
@@ -1566,14 +1566,14 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
 Verified 2026-11-30 on solidcraft-cli 0.52.0, headless only, with a throwaway probe plugin (one
 `edit` entry with `"dialog_hook": true`, built against the `command-dialog-plugin` world of
 `crates/gears-plugin/wit/plugin.wit`, whose hook echoed what it was given into a field default)
-and then with Gears itself (`just hook-check`).
+and then with the plugin itself (`just hook-check`).
 
 - **Declaring it.** `"dialog@0.1"` in `capabilities`, `"dialog_hook": true` on each entry, and
   the component exporting `dialog-provider` (`update-fields(entry, values) -> result<json,
   plugin-error>`; the WIT already in the repository has the world, no newer file was needed).
   With the manifest declaring the hook but the component built against `command-plugin`,
   `plugin check` reports `component: dialog-provider export requires dialog@0.1 and is required
-  by dialog_hook entries`; with both, `no problems`. Gears declares it on `create` (Create Gear,
+  by dialog_hook entries`; with both, `no problems`. Gearwright declares it on `create` (Create Gear,
   and Edit Gear, which opens that form) and `mate`.
 - **Scripts call it too.** `plugin.run` of an entry with a hook runs the hook once first, then
   the entry. Its `values` are the params the script sent plus the schema default of every
@@ -1608,7 +1608,7 @@ and then with Gears itself (`just hook-check`).
 - **Failures fail the script's run.** A hook that returns an error (`Hook probe: it stopped on an
   error inside the plugin (boom). Report this to its author.`), runs out of fuel, or makes a
   refused call fails the whole `plugin.run`, before the entry runs. (The plugin reference says
-  the dialog only shows a quiet note for these; not seen headless.) So Gears' hook never errs: a
+  the dialog only shows a quiet note for these; not seen headless.) So Gearwright's hook never errs: a
   design it cannot read, or one too large, gives an empty reply.
 - **Its fuel** is the smaller of 10,000,000 and the manifest's `limits.fuel`: with the manifest
   at 20,000,000,000 the message reads `used all 10,000,000 fuel allowed. It asks for
@@ -1617,9 +1617,9 @@ and then with Gears itself (`just hook-check`).
 - **Hints.** A reply is all or nothing: a hint with a line break (`\n`) or a tab made the whole
   reply be ignored (the `default` beside it was not applied either), silently in a script. A hint
   of 1024 bytes (also 512 two-byte characters) was taken, 1025 bytes was not. `→`, `·` and an
-  empty hint were taken. So Gears' hint is one line, its parts joined by ` · `, cut to 1024
+  empty hint were taken. So Gearwright's hint is one line, its parts joined by ` · `, cut to 1024
   bytes.
-- **Gears' cost.** Reading the gears data as `Store::from_reply` does (every record through
+- **Gearwright's cost.** Reading the gears data as `Store::from_reply` does (every record through
   `read_create`) cost about 250,000 fuel a gear: a hook could read 35 gears. The hook reads only
   what it needs (type, teeth, module, helix angle, form, position and axis, body, component and
   placement names, links), borrowing strings from the reply, in one pass; only when a record or a
@@ -1662,7 +1662,7 @@ and then with Gears itself (`just hook-check`).
   the selection field (`gear`, which Mate's hint needs) and the undeclared `gear_id` the Edit
   form is opened with (which Edit's hint needs), as `plugin.run` does; and the 120 ms debounce.
   Without them the hook gives no hint: nothing breaks.
-- **Worm fields (Gears 0.4.0, solidcraft-cli 0.53.0, `just hook-check`).** Mate's Worm drive on
+- **Worm fields (Gearwright 0.4.0, solidcraft-cli 0.53.0, `just hook-check`).** Mate's Worm drive on
   `worm-drive.sc`'s worm by teeth 40 (a second wheel) answers within the half fuel with the pair
   in words (`This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train
   g1 → g2: 40 : 1 · Whole train g1 → g3: 40 : 1`). The hook also patches Starts (a picked wheel's
@@ -1679,13 +1679,13 @@ and then with Gears itself (`just hook-check`).
 Verified 2026-12-01 on solidcraft-cli 0.53.0, headless only, with a throwaway probe plugin (one
 entry with `"dialog_hook": true` whose hook answered a fixed patch chosen by a field of the
 script, and whose entry replied with the params it was given; one entry without a hook), then
-with Gears itself (`just hook-check`, the plugin cases).
+with the plugin itself (`just hook-check`, the plugin cases).
 
 - **An option with `x-solidcraft-when`.** `plugin check` takes it. A script that sends an option
   whose condition is false fails before the plugin runs with `<Plugin name>: is not an available
   choice`: an `invalid_input` error whose message still **names no field** (as on 0.52.0, Create
   dialog schema above). A schema `default` that is an option unavailable with the other defaults
-  fails **every** run that leaves the field out, with or without a hook: Gears keeps every
+  fails **every** run that leaves the field out, with or without a hook: Gearwright keeps every
   default available (`manifest::every_default_choice_is_offered`). A conditional default
   (`x-solidcraft-defaults`) follows a value the hook gave as a default (a field whose
   conditional default looked at a field the hook defaulted took the conditional value).
@@ -1703,12 +1703,12 @@ with Gears itself (`just hook-check`, the plugin cases).
   `relation` passes; one expecting `params.relation` does not). A script that leaves the field out
   gets the hook's `default` (or `value`) when one is given within the choices; without one, the
   schema default, which fails the run when it is outside them. Empty choices fail every run. So
-  Gears gives a default within the choices whenever it narrows a field. A field's choices patched
+  Gearwright gives a default within the choices whenever it narrows a field. A field's choices patched
   while the field is hidden are taken (and its default applied once it shows).
 - **What the host ignores.** A reply that names an option its own conditions do not offer with
   the current values in `choices`, or that sets `enabled: true` on a field its
   `x-solidcraft-enabled-when` greys, is ignored whole and silently in a script (no default of the
-  same reply applied). So Gears never narrows a field while a controller of its options is
+  same reply applied). So Gearwright never narrows a field while a controller of its options is
   itself a value the reply leaves out (Mate's type and sizing while the relation is one the
   picked gear does not take), and its own tests hold every reply to these rules
   (`dialog::check_reply`).
@@ -1748,7 +1748,7 @@ with Gears itself (`just hook-check`, the plugin cases).
 - **Not seen headless (owner checks).** How the app draws a greyed row and its hint, a narrowed
   list, and what the open dialog does when the current choice leaves the list (the plugin
   reference: a conditional default or the first available option, for `x-solidcraft-when`; for the
-  hook's choices Gears also gives the default).
+  hook's choices Gearwright also gives the default).
 
 ## The manual (sketch text, preview, view)
 
@@ -1922,8 +1922,8 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
 ## Icons and the package
 
 - `plugin check` refuses a `plugin.json` over 64 KiB ("manifest size exceeds 64 KiB"; its fix line
-  says 16 KiB), solidcraft-cli 0.53.0. The manifest is written one field to a line (38,806 bytes
-  for Gears 0.4.0, 35,427 compact; `manifest::the_manifest_stays_under_the_size_limit` keeps it
+  says 16 KiB), solidcraft-cli 0.53.0. The manifest is written one field to a line (38,818 bytes
+  for Gearwright 0.4.0, 35,439 compact; `manifest::the_manifest_stays_under_the_size_limit` keeps it
   under 60 KiB compact); `jq`'s pretty-printed copy of it is 67,582 bytes and is refused,
   so the checks that copy the package with a changed manifest (`fuel-check`, `hook-check`) write
   it with `jq -c`.
@@ -1941,11 +1941,76 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
   makes `plugin.inspect` fail with "plugin: invalid manifest field description: requires at most
   240 printable characters", and `plugin check` reports it as an error ("description: requires
   at most 240 printable characters", fix: "longer help goes in a README in the package").
-- `just zip` makes `gears.zip` with `plugin.json`, `gears.wasm` and `icons/`;
-  `plugin check gears.zip` accepts it.
+- `just zip` makes `gearwright.zip` (`gears.zip` up to 0.3.0) with `plugin.json`, `gears.wasm` and
+  `icons/`; `plugin check gearwright.zip` accepts it. The zip's name is free: the folder installed
+  is named by the manifest's id, `gears` (verified 2026-12-01, solidcraft-cli 0.53.0).
 - Install into a scratch folder: `solidcraft-cli --plugins-dir DIR exec plugin.install
-  '{"path": "<abs>/gears.zip", "dry_run": true}'` (writes nothing, returns `approval` and `archive`), then
+  '{"path": "<abs>/gearwright.zip", "dry_run": true}'` (writes nothing, returns `approval` and `archive`), then
   the same without `dry_run` and with both hashes: `"installed": true`, `DIR/gears/` holds the files.
+
+## The name and the id
+
+Verified 2026-12-01 with `solidcraft-cli` 0.53.0, headless, with the 0.4.0 package renamed
+Gearwright (manifest `name`) and its id kept `gears`. What SolidCraft shows comes from two fields:
+
+- **The name** (`name`, Gearwright): `plugin check` and `plugin.install` (its `name`, the install
+  confirmation) and the prefix of every failed run: `Gearwright: gear: Body1 was not made by
+  Gearwright` (`plugin.run` of Mate on a body the plugin did not make). The app's own strings, not
+  seen in the app: the Model tab's group for a ribbon slot is named for the plugin, menu items
+  include its name, "{plugin} installed", "This replaces the installed {plugin}." (a dry run over
+  an installed Gears 0.3.0 gives `"replaces": "Gears 0.3.0"`), and the plugin's failure
+  `{plugin}: {reason}`.
+- **The ribbon group's `label`** (Gearwright): the button of the five entries in the Model tab's
+  Plugins group (reference/plugins.md, "Grouping ribbon buttons").
+- **The id** (`id`, gears), never shown as the name: the entry ids `gears.create`, `gears.edit`,
+  `gears.mate`, `gears.list`, `gears.manual` (scripts, `plugin.tools`, `plugin check`), the folder
+  the plugin is installed to (`plugins/gears/`), and where a design keeps the plugin's data
+  (`plugins/gears/data.json` and `meta.json` in the `.sc` container). The entries themselves are
+  listed by their names, `create`, `mate` and so on.
+- **The name a design records.** `meta.json` holds `{"plugin": "gears", "name": ..., "plugin_version": ...}`
+  and `storage.get` gives that `name` ("the plugin's name as its data records it"). It is written
+  when the plugin saves: `gears/tests/spur-base.sc` (saved by Gears 0.3.0) gives `"name": "Gears"`,
+  and after a Create by Gearwright `"name": "Gearwright"`, `plugin_version` 0.4.0. The app's
+  string for a design whose plugin is not installed is "Contains {name} data (plugin {version}).
+  Install it to edit." (not seen in the app; which name it uses, recorded or installed, not
+  checked): a design last saved by Gears may say Gears there. The dialog hook's size fixture
+  (`dialog::reply_bytes`) counts the longer name.
+
+Entries verified before 0.4.0 quote messages with the name of their time (`Gears: ...`); from
+0.4.0 the same messages start `Gearwright: ...`.
+
+## Install from URL (SolidCraft 0.53)
+
+Verified 2026-12-01 with `solidcraft-cli` 0.53.0, headless, dry runs into a scratch `--plugins-dir`
+(writes nothing) on public repositories; the app's dialog not seen.
+
+- `plugin.install` takes `url`: "`owner/repo[@ref]`, or an HTTPS repository or release URL on
+  github.com. Exactly one of path and url is required." URL installs require both hashes from a
+  reviewed dry run. The app's strings: Preferences › Plugins, **Install from URL**, field
+  "Repository on GitHub" (hint "owner/repo[@ref] or https://github.com/owner/repo (or a release
+  URL)"), button **Review package**.
+- Without a ref it takes the repository's latest release (`api.github.com/repos/<owner>/<repo>/releases/latest`).
+  The binary's own refusals: the latest release a prerelease, its tag not a version, an asset
+  listed without a sha256 digest.
+- The release must hold exactly one plugin `.zip`: a release with two (two languages of one
+  plugin; a plugin's zip beside a program's `...-windows-x64.zip`) is refused with "the release
+  must contain exactly one plugin .zip". Other assets (`.sha256`, `.wasm`, `.pdf`) are ignored.
+  Every single-zip release tried was accepted, its asset named `<id>.zip` or `<id>-<version>.zip`
+  (`gears.zip` for the id `gears` among them); no release with a single zip named otherwise was
+  found, so whether its name must match the id is not known.
+- No manifest field is needed: Gears 0.3.0's manifest has no `updates` and no `min_host_version`,
+  and `Starkhammar/solidcraft-gears` (its v0.3.0 release, asset `gears.zip`) installs as id
+  `gears`, `"source": "github.com/Starkhammar/solidcraft-gears"`. Installed (not a dry run), the
+  installed `plugin.json` gains `"updates": {"github": "Starkhammar/solidcraft-gears"}`: the
+  repository is recorded for updates in the plugin's own manifest.
+- Updates (reference/plugins.md, "Updates", SolidCraft 0.49 and later; not checked on 0.53): a
+  release is offered when its tag is a newer version and it has an asset named `<id>.zip` or
+  `<id>-<version>.zip`, here `gears.zip` or `gears-<version>.zip`. The binary has the message "the
+  latest release has no {}.zip". A package that itself names another repository in `updates` is
+  refused ("the package names a different GitHub repository for updates").
+- Installing a local `.zip` over a URL install records no repository unless `repository` is given
+  (`plugin.install`'s "Preserve the reviewed GitHub owner/repo when installing an update from a
+  local archive"): the dry run of `gearwright.zip` over the installed 0.3.0 gave `"repository": null`.
 
 ## Worm gears (0.4.0 feasibility)
 
