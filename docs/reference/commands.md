@@ -1986,7 +1986,7 @@ overlap (the smallest distance is given).
 |---|---|---|
 | Coil worm built then moved | Follows its occurrence: volume equal, along the placed axis, drives; 13 calls, about 2.1 s | |
 | 3 and 4 starts | Worms valid; strong wheels for 3 and 4 starts do not build; 2 starts only at 20°/0.5 or with 5 planes | `WORM_STARTS_MAX` 4, `STRONG_WHEEL_STARTS_MAX` 2 |
-| Steepest thread | The coil built up to 63.4° | `LEAD_ANGLE_MAX` 45 |
+| Steepest thread | The coil built up to 63.4° | `LEAD_ANGLE_MAX` 45, a guard: the steepest worm the other limits allow is 33.7° (4 starts, 6 modules across) |
 | Longest worm | 20 turns, 6.2 s, valid | `WORM_TURNS_MAX` 20 |
 | Modules ≤ 1.25, largest module | 1.0 and 1.25 build and are clear; a tip land of 0.8 mm from module 1.25 at 20°/0.5; module 5 builds with 5 planes in 59 s | `WORM_MODULE_MIN` 1.25, `WORM_MODULE_MAX` 5 |
 | Wheels under 30 teeth | z24, z17 (20°), z12 (25°) build and are clear, no undercut at the mid-plane (a dip of about 2.5e-5 mm off it for z17) | `WORM_WHEEL_TEETH_FLOOR` 12, `WORM_WHEEL_TEETH_MAX` 80 |

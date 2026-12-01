@@ -156,6 +156,11 @@ pub fn check_edit(
     if ring(old) != ring(new) && on_shaft {
         return refuse("type", format!("gear {id} is on a shaft, and a ring gear cannot be on a shaft, so its type cannot change to or from ring"));
     }
+    let worm = |s: &GearSpec| matches!(s.gear_type, GearType::Worm | GearType::WormWheel);
+    if worm(new) && !worm(old) && on_shaft {
+        let what = if new.gear_type == GearType::Worm { "a worm" } else { "a worm wheel" };
+        return refuse("type", format!("gear {id} is on a shaft with another gear, and in this version {what} cannot share a shaft"));
+    }
     let keeps = |field: &'static str| {
         format!(
             "gear {id} meshes with {}, so its {} cannot change; face width, centre features, body style and the other print settings can",
@@ -607,6 +612,20 @@ mod tests {
         let e = refused(edit(&mut host, "g2", with(&g2, json!({"face_width": 5.5}))));
         assert_eq!(e.reason, "the contact with gear g1 would leave the teeth of gear g2");
         edit(&mut host, "g2", with(&g2, json!({"face_width": 10, "bore_type": "round"}))).unwrap();
+    }
+
+    /// A worm cannot share a shaft in this version: neither gear of a shaft becomes one by an
+    /// edit (refused on `type`, nothing built).
+    #[test]
+    fn no_gear_on_a_shaft_becomes_a_worm() {
+        let mut host = pair(json!({}), json!({"relation": "same_shaft", "side": "above", "gap": 0}));
+        for id in ["g1", "g2"] {
+            let e = refused(edit(&mut host, id, json!({"type": "worm"})));
+            assert_eq!(e.field, "type", "{id}: {}", e.reason);
+            assert_eq!(e.reason, format!("gear {id} is on a shaft with another gear, and in this version a worm cannot share a shaft"));
+            assert!(built_nothing(&host));
+            assert!(host.calls.iter().all(|(c, _)| c != "timeline.delete"));
+        }
     }
 
     #[test]

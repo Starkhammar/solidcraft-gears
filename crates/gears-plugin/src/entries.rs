@@ -79,6 +79,13 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let spec = &params.spec;
     let preview = host.is_preview()?;
     let mut store = Store::load(host)?;
+    // A gear is a worm wheel only by being made as one (by Mate): an edit does not make one of
+    // another gear. Refused before anything is changed.
+    if let Some(old) = params.gear_id.as_ref().and_then(|id| store.gears.get(id)) {
+        if spec.gear_type == GearType::WormWheel && old.spec.gear_type != GearType::WormWheel {
+            return Err(EntryError::Invalid(SpecError { field: "type", reason: NOT_INTO_WORM_WHEEL.into() }));
+        }
+    }
     // Gears whose component or body is gone are dropped, and renamed bodies refreshed, before
     // any lookup, and links SolidCraft no longer holds dropped; the save below keeps that.
     store.reconcile(host)?;
@@ -251,6 +258,10 @@ pub(crate) fn warnings_reply(spec: &GearSpec, dims: &CylDims, notes: Vec<Value>)
     reply.extend(notes);
     reply
 }
+
+/// Why Edit refuses to make another gear a worm wheel.
+const NOT_INTO_WORM_WHEEL: &str = "a worm wheel is made by Mate Gear from its worm (relation Worm drive): \
+     another gear cannot be changed into one";
 
 /// Why `create` refuses a worm wheel of its own.
 const LONE_WORM_WHEEL: &str = "a worm wheel is made by Mate Gear from its worm (relation Worm drive), or from Create as a helical gear \
@@ -698,6 +709,26 @@ pub(crate) mod tests {
         // also with values that would be refused on their own fields
         let e = execute(&mut host, "create", &json!({"type": "worm_wheel", "teeth": 2})).unwrap_err();
         assert!(matches!(e, EntryError::Invalid(SpecError { field: "type", .. })), "{e:?}");
+    }
+
+    /// Edit does not make another gear a worm wheel (only Mate makes one): refused on `type`
+    /// before anything is changed, whatever the other values.
+    #[test]
+    fn edit_does_not_make_a_worm_wheel() {
+        for type_before in ["spur", "helical", "worm"] {
+            let mut host = FakeHost::default();
+            execute(&mut host, "create", &json!({"type": type_before})).unwrap();
+            host.calls.clear();
+            for params in [json!({"gear_id": "g1", "type": "worm_wheel", "teeth": 40, "face_width": 12, "pressure_angle": 25}),
+                           json!({"gear_id": "g1", "type": "worm_wheel", "wheel_kind": "plain"})] {
+                let e = execute(&mut host, "create", &params).unwrap_err();
+                let EntryError::Invalid(e) = e else { panic!("{e:?}") };
+                assert_eq!(e.field, "type");
+                assert!(e.reason.contains("made by Mate Gear"), "{}", e.reason);
+            }
+            let changing: Vec<&String> = host.calls.iter().map(|(c, _)| c).filter(|c| !matches!(c.as_str(), "plugin.preview" | "storage.get")).collect();
+            assert!(changing.is_empty(), "{type_before}: {changing:?}");
+        }
     }
 
     #[test]

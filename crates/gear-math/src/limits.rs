@@ -82,7 +82,9 @@ pub const WORM_MODULE_MAX: f64 = 5.0;
 pub const WORM_DIAMETER_MODULES_MIN: f64 = 6.0;
 pub const WORM_DIAMETER_MODULES_MAX: f64 = 20.0;
 /// The steepest thread, degrees of lead angle: the coil built 53° and 63° cleanly; 45 is one step
-/// under, and the plain wheel's helix limit (its helix is the lead angle).
+/// under, and the plain wheel's helix limit (its helix is the lead angle). A guard, not a limit a
+/// worm reaches: with at most `WORM_STARTS_MAX` starts and at least `WORM_DIAMETER_MODULES_MIN`
+/// modules across, the steepest worm is 33.7°.
 pub const LEAD_ANGLE_MAX: f64 = 45.0;
 /// The longest worm, in leads (turns of one thread): 20 turns built in 6 s.
 pub const WORM_TURNS_MAX: f64 = 20.0;

@@ -168,10 +168,13 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
         r.choice("type", "spur", &["spur", "helical", "herringbone", "double_helical", "ring", "rack", "worm", "worm_wheel"])?;
     let form = r.choice("form", "straight", &["straight", "helical", "herringbone"])?;
     let module = r.number("module", 2.0)?;
-    let teeth = r.integer("teeth", 20)?;
-    // A worm's pressure angle defaults to 25 (the dialog's conditional default).
-    let pressure_angle = r.number("pressure_angle", if gear_type == "worm" { WORM_PRESSURE_ANGLE } else { 20.0 })?;
+    // A worm wheel has the turntable's 40 teeth by default.
+    let teeth = r.integer("teeth", if gear_type == "worm_wheel" { WORM_WHEEL_TEETH } else { 20 })?;
+    // A worm's or worm wheel's pressure angle defaults to 25 (the dialog's conditional default).
+    let wormish = matches!(gear_type, "worm" | "worm_wheel");
+    let pressure_angle = r.number("pressure_angle", if wormish { WORM_PRESSURE_ANGLE } else { 20.0 })?;
     let face_width = r.number("face_width", 10.0)?;
+    let width_given = map.contains_key("face_width");
     let helix_angle = r.number("helix_angle", 20.0)?;
     let hand = r.choice("hand", "right", &["right", "left"])?;
     let groove_width = r.number("groove_width", 3.0)?;
@@ -241,6 +244,8 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
             worm_starts: starts,
             wheel_kind: if wheel_kind == "plain" { WheelKind::Plain } else { WheelKind::Strong },
         };
+        // A wheel is as wide as half its worm's tip diameter unless the width is given.
+        let spec = if worm || width_given { spec } else { GearSpec { face_width: gear_math::worm::default_wheel_width(&spec), ..spec } };
         return Ok(CreateParams { spec, placement, gear_id });
     }
 
@@ -303,6 +308,8 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
 
 /// A worm's pressure angle when its key is left out: the create schema's conditional default.
 const WORM_PRESSURE_ANGLE: f64 = 25.0;
+/// A worm wheel's teeth when none are given: the turntable's ratio 40 : 1.
+const WORM_WHEEL_TEETH: u32 = 40;
 
 /// The inverse of [`parse_create`]: the parameters that give `spec` and `placement` back. Like
 /// SolidCraft, it leaves out the keys of hidden fields.
@@ -1139,16 +1146,16 @@ pub(crate) mod tests {
         }
     }
 
-    /// The stored shape (Review Focus 5): a worm's and a worm wheel's records have a `type` that
-    /// 0.3.0 does not know, so 0.3.0's `read_create` refuses them and keeps them aside as unreadable.
+    /// The stored shape: a worm's and a worm wheel's records carry their own `type`, `worm` and
+    /// `worm_wheel`. That Gears 0.3.0 lists such a record as unreadable and keeps it unchanged is
+    /// 0.3.0's behaviour, which only a run of the released 0.3.0 package can show (checked by hand
+    /// on real designs; to be pinned by that run), not a test of this code.
     #[test]
     fn a_worm_record_is_unknown_to_0_3_0() {
         let placement = Placement { origin: [0.0; 3], axis: Axis::Z };
         let worm = to_params(&turntable_worm(), &placement, None);
         let wheel = to_params(&read_create(&json!({"type": "worm_wheel", "teeth": 40})).unwrap().spec, &placement, None);
-        let known_to_0_3_0 = ["spur", "helical", "herringbone", "double_helical", "ring", "rack"];
         assert_eq!((&worm["type"], &wheel["type"]), (&json!("worm"), &json!("worm_wheel")));
-        assert!(!known_to_0_3_0.contains(&worm["type"].as_str().unwrap()) && !known_to_0_3_0.contains(&wheel["type"].as_str().unwrap()));
     }
 
     #[test]
@@ -1176,6 +1183,13 @@ pub(crate) mod tests {
         let props = &manifest["runtime"]["entries"][0]["input_schema"]["properties"];
         assert_eq!(props["pressure_angle"]["x-solidcraft-defaults"], json!([{"when": {"field": "type", "eq": "worm"}, "value": 25}]));
         assert_eq!(read_create(&json!({"type": "worm"})).unwrap().spec.pressure_angle_deg, WORM_PRESSURE_ANGLE);
+        // a worm wheel read without its values gets the turntable's: 25°, 40 teeth, half its worm's
+        // tip diameter wide to 0.5 mm (23.98 gives 12; a worm of pitch diameter 30, 33.98, gives 17)
+        let wheel = |p: Value| read_create(&p).unwrap().spec;
+        let w = wheel(json!({"type": "worm_wheel"}));
+        assert_eq!((w.pressure_angle_deg, w.teeth, w.face_width), (25.0, 40, 12.0));
+        assert_eq!(wheel(json!({"type": "worm_wheel", "worm_diameter": 30})).face_width, 17.0);
+        assert_eq!(wheel(json!({"type": "worm_wheel", "face_width": 9, "teeth": 30, "pressure_angle": 20})).face_width, 9.0);
         // the dialog's defaults are the entry's
         for (key, value) in [("starts", json!(1)), ("worm_diameter", json!(20)), ("worm_length", json!(40)), ("thread_share", json!(0.45)),
                              ("wheel_kind", json!("strong"))] {

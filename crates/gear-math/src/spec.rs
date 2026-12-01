@@ -713,6 +713,21 @@ impl GearSpec {
                 Some((hub_d, _)) if reach > hub_d / 2.0 - KEYWAY_HUB_MARGIN => {
                     return err("keyway_depth", format!("the keyway must end at least {KEYWAY_HUB_MARGIN} mm inside the hub"));
                 }
+                // a worm's keyway is judged as its bore is: by the core wall it leaves
+                None if self.gear_type == GearType::Worm => {
+                    let rf1 = crate::worm::thread(self).rf1;
+                    if reach > rf1 - WORM_CORE_WALL_MIN + ROUNDING {
+                        let deepest = ((rf1 - WORM_CORE_WALL_MIN - (d + self.print.bore_oversize) / 2.0) * 100.0).floor() / 100.0;
+                        return err(
+                            "keyway_depth",
+                            format!(
+                                "the keyway leaves a core wall of {:.3} mm under the thread: make it at most {} mm deep",
+                                (rf1 - reach).max(0.0),
+                                crate::worm::mm(deepest.max(0.0))
+                            ),
+                        );
+                    }
+                }
                 None if reach > root_r - self.module => {
                     return err("keyway_depth", "the keyway must end at least 1 module below the root circle");
                 }
@@ -1758,6 +1773,20 @@ mod tests {
         let d = 2.0 * reach - 0.2;
         assert!(d + 0.2 > 2.0 * thread(&big).rf1 - 2.0 * 5.0);
         accepted(&GearSpec { centre: Centre { bore: Bore::Round { d }, ..big.centre.clone() }, ..big });
+        // a keyway is judged by the core wall too: module 1.25, pitch diameter 25 (root radius
+        // 10.939445), a round 5 mm bore (cut 5.2): at most 10.939445 − 2 − 2.6 = 6.339 mm deep
+        let fine = GearSpec { module: 1.25, worm_diameter: 25.0, ..worm() };
+        let keyed = |depth: f64| GearSpec { centre: Centre { bore: Bore::Round { d: 5.0 }, keyway: Some((2.0, depth)), ..fine.centre.clone() }, ..fine.clone() };
+        accepted(&keyed(6.33));
+        let e = keyed(7.0).validate().unwrap_err();
+        assert_eq!(e.field, "keyway_depth");
+        assert_eq!(e.reason, "the keyway leaves a core wall of 1.339 mm under the thread: make it at most 6.33 mm deep");
+        assert_eq!(field(&keyed(6.35)), "keyway_depth");
+        // at module 5 the core wall allows a deeper keyway than the wheels' "1 module under the root"
+        let big = worm_of_module(5.0);
+        let deep = thread(&big).rf1 - WORM_CORE_WALL_MIN - 2.6 - 0.01;
+        assert!(2.6 + deep > thread(&big).rf1 - 5.0);
+        accepted(&GearSpec { centre: Centre { bore: Bore::Round { d: 5.0 }, keyway: Some((2.0, deep)), ..big.centre.clone() }, ..big });
         // no spokes or holes, no chamfer
         let spokes = GearSpec { centre: Centre { body: BodyStyle::Spokes { count: 5 }, rim_thickness: 3.0, ..worm().centre }, ..worm() };
         assert_eq!(field(&spokes), "body_style");
