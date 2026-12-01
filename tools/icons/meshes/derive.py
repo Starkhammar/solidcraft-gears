@@ -57,8 +57,8 @@ wide, bore 6; it builds in about 15 s), placed by mate at a centre distance of 2
     mate   {gear_id: g1, relation: worm_drive, teeth: 13, own_face_width: true, face_width: 10,
             bore_diameter: 6}
     list   {}
-    -> --sections drive.stl worm-wheel.json "23,-5,12;0,1,0"
-    -> --steps 120 --pair drive.stl worm-drive.json "0,0,0;0,0,1" "23,-5,12;0,1,0;sections"
+    -> --sections worm-drive.stl worm-wheel.json "23,-5,12;0,1,0"
+    -> --steps 120 --pair worm-drive.stl worm-drive.json "0,0,0;0,0,1" "23,-5,12;0,1,0;sections"
 
 Every type is a twisted extrusion of one tooth outline (a double helical gear: two rows joined by
 a groove cylinder; a worm: one thread), so a gear is kept as: its outline at the bottom (the slice

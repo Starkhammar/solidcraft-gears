@@ -884,9 +884,11 @@ def loft(rings, frame, heights, fill_of, caps=(None, FACE)):
     return faces
 
 
-def kept_samples(rings, tol):
-    """The indices of the points to keep of outlines sampled at the same angles: a point is dropped
-    while every outline stays within tol without it (Douglas-Peucker on all of them at once)."""
+def kept_samples(rings, tol, land=0.05):
+    """The indices of the points to keep of outlines sampled at the same angles: the first and the
+    last point of every tooth's tip land (within land of a ring's tip radius, on any ring), so
+    that no tooth is drawn pointed; between them a point is dropped while every outline stays
+    within tol without it (Douglas-Peucker on all of them at once)."""
     n = len(rings[0])
     def far(i, j, k):                   # how far point k of the rings lies off the chord i..j
         worst = 0.0
@@ -901,8 +903,15 @@ def kept_samples(rings, tol):
             return [i]
         d, k = max((far(i, j, k), k) for k in range(i + 1, j))
         return [i] if d <= tol else dp(i, k) + dp(k, j)
-    start = max(range(n), key=lambda k: math.hypot(*rings[0][k]))
-    return sorted(k % n for k in dp(start, start + n // 2) + dp(start + n // 2, start + n))
+    top = [False] * n                   # on a tip land of any ring
+    for r in rings:
+        radii = [math.hypot(*p) for p in r]
+        top = [t or x >= max(radii) - land for t, x in zip(top, radii)]
+    fixed = [k for k in range(n) if top[k] and not (top[k - 1] and top[(k + 1) % n])]   # land ends
+    keep = []
+    for a, b in zip(fixed, fixed[1:] + [fixed[0] + n]):
+        keep += dp(a, b)
+    return sorted(set(k % n for k in keep))
 
 
 def plugin_wheel(data, frame, tol=0.3):
@@ -930,7 +939,8 @@ def regrouped(shapes, room=2.0):
     """The shapes as few paths, reordered: a shape must stay after every earlier shape it touches
     on screen (their convex hulls lie within room pixels of the 64-pixel icon, scaled as svg()
     scales them: room for both their outlines), and among the shapes free to come next the
-    one of the style just drawn is taken first; then each run of one style is one path. The picture
+    one of the style just drawn is taken first; then each run of one style is one path. Outline
+pieces shorter than a pixel are left out. Otherwise the picture
     is the same, as only shapes that touch depend on their order. (compacted() only moves a shape
     back to the last path of its style; this also moves shapes forward.)"""
     flat = []
@@ -939,7 +949,10 @@ def regrouped(shapes, room=2.0):
             flat.append((fill, w, ring, kind))
     xs = [x for _, _, r, _ in flat for x, _ in r]
     ys = [y for _, _, r, _ in flat for _, y in r]
-    margin = room * max(max(xs) - min(xs), max(ys) - min(ys)) / 57.0
+    px = max(max(xs) - min(xs), max(ys) - min(ys)) / 57.0       # one pixel of the icon
+    margin = room * px
+    # an outline piece shorter than a pixel is a crease flicker (a bead of round caps), not an edge
+    flat = [e for e in flat if e[3] != "open" or sum(math.dist(a, b) for a, b in zip(e[2], e[2][1:])) >= px]
     hulls = [hull(r) for _, _, r, _ in flat]
     boxes = [(min(x for x, _ in r) - margin, min(y for _, y in r) - margin,
               max(x for x, _ in r) + margin, max(y for _, y in r) + margin) for _, _, r, _ in flat]
@@ -1197,13 +1210,15 @@ def culled_scene(faces, project):
 
 def icon_worm():
     data = load("worm")
-    faces, bore_shapes = plugin_gear(data, standing(data["height"]), tol=0.8, most=math.radians(36))
+    faces, bore_shapes = plugin_gear(data, standing(data["height"]), tol=0.45, most=math.radians(36))
+    # the bore is painted last: its end face is the nearest face of the worm
     return "Worm", culled_scene(faces, view) + bore_shapes, 1
 
 
 def icon_worm_wheel():
     data = load("worm-wheel")
     faces, bore_shapes = plugin_wheel(data, standing(data["height"]), tol=0.5)
+    # the bore is painted last: its front face is the nearest face of the wheel
     return "Worm wheel", culled_scene(faces, view) + bore_shapes, 1
 
 
@@ -1221,6 +1236,8 @@ def icon_worm_drive():
     wheel = dict(wheel, sections=wheel["sections"][::2])
     wheel_faces, wheel_bore = plugin_wheel(wheel, frames[1], tol=1.0)
     heights = [h for h, _ in wheel["sections"]]
+    # the bores are painted last, over everything: in this view nothing lies in front of either
+    # (the wheel's is on its front face, the worm's on its near end face, clear of the wheel)
     return "Worm drive", threaded_scene(wheel_faces, frames[1], heights, worm_faces, view) + worm_bore + wheel_bore, 1
 
 
