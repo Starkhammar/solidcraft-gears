@@ -1,0 +1,6 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "worm", "starts": 1, "module": 2, "worm_diameter": 20, "pressure_angle": 25, "thread_share": 0.45, "worm_length": 40, "hand": "right", "bore_type": "round", "bore_diameter": 5, "pos_x": 0, "pos_y": 0, "pos_z": 0, "axis": "X"}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40, "wheel_kind": "strong", "angle": 0, "bore_type": "round", "bore_diameter": 8, "hub": true, "hub_diameter": 20, "hub_height": 6, "set_screw": "M3"}}},
+  {"command": "browser.visibility", "params": {"visible": false, "folder": "sketches"}},
+  {"command": "browser.visibility", "params": {"visible": false, "folder": "joints"}}
+]}

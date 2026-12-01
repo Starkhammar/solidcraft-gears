@@ -24,19 +24,29 @@ Two examples of the trap, both checked on SolidCraft 0.51.2 (the rule is unchang
 - `mate {"gear_id": "g1", "ratio": 2}` on a 20-tooth gear builds a **20-tooth** partner at 40 mm. `ratio` counts only when `size_by` is `"ratio"`, so it was dropped, and the partner took the default `teeth: 20`. Send `{"gear_id": "g1", "relation": "meshes", "size_by": "ratio", "ratio": 2}` instead, which builds the 40-tooth partner at 60 mm.
 - `create {"hub_diameter": 16}` builds a gear **with no hub**. Send `{"hub": true, "hub_diameter": 16}`.
 
-The tables below are generated from the manifest (`gears/plugin.json`). "Safe alone" marks a field that counts even when its controllers are left out, because it is shown while they are at their defaults. Every field without a controller is safe alone too: create's `type`, `module`, `teeth`, `pressure_angle`, `face_width`, `addendum`, `dedendum`, `backlash`, `pos_x`, `pos_y`, `pos_z` and `axis`, and mate's `gear`, `relation` and `type`. `gear_id` is never dropped. For a ring gear or a rack always send `type` (and `form`): its own fields count only when `type` says `ring` or `rack`, and the wheel's centre, shift, oversize, chamfer and fillet fields are dropped for it.
+The tables below are generated from the manifest (`gears/plugin.json`). "Safe alone" marks a field that counts even when its controllers are left out, because it is shown while they are at their defaults. Every field without a controller is safe alone too: create's `type`, `module`, `pressure_angle`, `addendum`, `dedendum`, `backlash`, `pos_x`, `pos_y`, `pos_z` and `axis`, and mate's `gear` and `relation`. Since 0.4.0 create's `teeth` and `face_width` have a controller (`type`: a worm has neither; its starts and length take their place), and so has mate's `type` (`relation`: a worm drive has no partner type); all three are shown at their controller's default, so they are still safe alone. `gear_id` is never dropped. For a ring gear, a rack, a worm or a worm wheel always send `type` (and for a ring or rack `form`): its own fields count only when `type` names it, and the fields it has not got are dropped for it.
+
+**An edit from a script sends `type`.** `create` with `gear_id` rebuilds the gear from the values sent, and a key left out takes the schema's default, not the gear's saved value (only the position is filled in from where the gear stands, see "Create Gear"). Without `type` the rebuild asks for a spur gear: a linked worm or worm wheel refuses it (it cannot change type), but a worm without a wheel would be rebuilt as a spur gear, its own fields dropped with their controller. Send every value as the `edit` reply's `params` give it, and change only what you mean to change (see "Scripted edits of a worm pair").
 
 **Create Gear**
 
 | Controlling field | Fields it governs | They count when | Safe alone |
 |---|---|---|---|
-| `type` | `helix_angle`, `hand` | `type` is `helical`, `herringbone` or `double_helical`, or `type` is `ring` or `rack` and `form` is `helical` or `herringbone` | no |
+| `type` | `teeth`, `face_width` | `type` is not `worm` | yes |
+| | `helix_angle` | `type` is `helical`, `herringbone` or `double_helical`, or `type` is `ring` or `rack` and `form` is `helical` or `herringbone` | no |
+| | `hand` | as `helix_angle`, or `type` is `worm` or `worm_wheel` | no |
 | | `groove_width` | `type` is `double_helical` | no |
 | | `form` | `type` is `ring` or `rack` | no |
 | | `ring_rim` | `type` is `ring` | no |
 | | `rack_height` | `type` is `rack` | no |
-| | `profile_shift_mode`, `bore_type`, `hub`, `body_style`, `bore_oversize`, `root_fillet` | `type` is not `ring` or `rack` | yes |
-| | `tooth_chamfer` | `type` is not `helical`, `herringbone`, `double_helical`, `ring` or `rack` | yes |
+| | `starts`, `worm_diameter`, `thread_share` | `type` is `worm` or `worm_wheel` | no |
+| | `worm_length` | `type` is `worm` | no |
+| | `wheel_kind` | `type` is `worm_wheel` | no |
+| | `bore_type`, `hub`, `bore_oversize` | `type` is not `ring` or `rack` | yes |
+| | `profile_shift_mode`, `body_style` | `type` is not `ring`, `rack`, `worm` or `worm_wheel` | yes |
+| | `root_fillet` | `type` is not `ring`, `rack`, `worm` or `worm_wheel`, or `type` is `worm_wheel` and `wheel_kind` is `plain` | yes |
+| | `tooth_chamfer` | `type` is not `helical`, `herringbone`, `double_helical`, `ring`, `rack`, `worm` or `worm_wheel` | yes |
+| `wheel_kind` (needs `type`) | `root_fillet` | see `type` | yes |
 | `form` (needs `type`) | `helix_angle`, `hand` | see `type` | no |
 | `profile_shift_mode` | `profile_shift` | `profile_shift_mode` is `manual` | no |
 | `bore_type` | `bore_diameter` | `bore_type` is not `none` (and `type` is not `ring` or `rack`) | yes |
@@ -52,12 +62,14 @@ The tables below are generated from the manifest (`gears/plugin.json`). "Safe al
 | Controlling field | Fields it governs | They count when | Safe alone |
 |---|---|---|---|
 | `relation` | `size_by`, `angle`, `own_face_width` | `relation` is not `same_shaft` | yes |
+| | `type` | `relation` is not `worm_drive` | yes |
+| | `wheel_kind`, `starts`, `worm_length` | `relation` is `worm_drive` | no |
 | | `teeth` | `relation` is `same_shaft`, or `size_by` is not `ratio` | yes |
 | | `side`, `gap`, `module`, `pressure_angle`, `profile_shift_mode`, `addendum`, `dedendum`, `backlash` | `relation` is `same_shaft` | no |
 | | `helix_angle`, `hand` | `relation` is `crossed`, or `relation` is `same_shaft` and `type` is `helical`, `herringbone` or `double_helical` | no |
 | | `face_width` | `relation` is `same_shaft`, or `own_face_width` is `true` | no |
 | | `groove_width` | `relation` is `same_shaft` and `type` is `double_helical` | no |
-| | `rack_offset` | `relation` is not `crossed` or `same_shaft`, and `type` is not `ring` or `rack` | yes |
+| | `rack_offset` | `relation` is not `crossed`, `same_shaft` or `worm_drive`, and `type` is not `ring` or `rack` | yes |
 | `size_by` | `ratio` | `size_by` is `ratio` | no |
 | `type` | `helix_angle`, `hand` | `relation` is `same_shaft` and `type` is `helical`, `herringbone` or `double_helical` (or `relation` is `crossed`) | no |
 | | `groove_width` | `relation` is `same_shaft` and `type` is `double_helical` | no |
@@ -77,6 +89,8 @@ The tables below are generated from the manifest (`gears/plugin.json`). "Safe al
 | `body_style` | `body_count`, `rim_thickness`, `web_thickness` | `body_style` is `spokes` or `holes` | no |
 
 Mate's `bore_type` defaults to `same` (the picked gear's bore), which shows none of the bore fields. To give a partner a bore of its own, send `bore_type` with them.
+
+Some defaults follow another field (the dialogs' conditional defaults): create's `pressure_angle` is 25 for a worm (20 otherwise) and its `wheel_kind` `plain` when `starts` is 2 to 4; mate's `teeth` is 40 in a worm drive (20 otherwise). They reach a script through the dialogs' helper, which runs before `create` and `mate` (see "The ratio in the dialogs"), but not for every case: a worm wheel's `pressure_angle` gets no such default, so an edit of a wheel sends it (25 for the default pair), and a script that wants a value sends it rather than relying on a default.
 
 Other notes for scripts:
 
@@ -104,6 +118,26 @@ Choose **Ring** or **Rack** as the `type`. The dialog then shows the tooth `form
 - **Hand.** A ring's hand is the hand of its tooth spaces, which is the hand of the pinion that meshes with it (a right-hand ring takes a right-hand pinion). A rack's `hand` names its own teeth: a left-hand rack's teeth lean towards +x going up its width, and it meshes with a right-hand pinion.
 - **Conventions** (checked on built bodies, see `docs/reference/commands.md`): a fresh ring has a tooth space centred on its frame's +x at its lower face, as a wheel has a tooth there; a positive joint value turns a ring anticlockwise seen from +axis; a rack's tooth spaces are centred at x = 0, p, 2p, ... with its reference line at y = 0, the tips at y = addendum × module.
 - **Large rings.** A ring's flanks are built within 0.0015 × module of their exact shape (at least 0.001 mm, at most 0.0075 mm), slightly fuller: with the tighter fit used for wheels SolidCraft's kernel refused large rings. Below four times that backlash `create` warns `ring_fit` (a pinion may bind), so keep a ring's backlash at least that large: 0.012 mm at module 2, 0.03 mm at module 20 (the default 0.1 mm is far above). Should SolidCraft still refuse to build a gear's solid, the run fails with nothing changed and says so in words, with SolidCraft's message, suggesting a slightly different tooth count or a smaller module.
+
+### Worms
+
+Choose **Worm** as the `type`. A worm is a screw-like gear: its thread winds round it, and as it turns it pushes the teeth of a worm wheel at right angles to it, one tooth per turn for each thread. Create Gear makes the worm; its wheel is made by Mate Gear from it (Worm drive), so Create Gear does not offer the type Worm wheel.
+
+The dialog shows the worm's own fields in place of the teeth and the width: `starts` (how many threads wind round it side by side, 1 to 4), `worm_diameter` (its pitch diameter: where its thread meets the wheel), `thread_share` (how much of the pitch the thread fills; the wheel's teeth fill the rest), `worm_length` (along its axis) and `hand`, besides the module (the axial module: the thread's pitch along the axis is π × module), the pressure angle, the heights, the backlash, the centre (bore, keyway, hub, set screw, nut trap; no spokes or holes) and the position. The defaults are a worm for a turntable drive, the one the dialog shows first:
+
+| | Default | Why |
+|---|---|---|
+| Module | 2 mm | prints well with an ordinary 0.4 mm nozzle |
+| Starts | 1 | the largest ratio (40 : 1 with a 40-tooth wheel), and the most likely to hold its wheel still |
+| Pitch diameter | 20 mm (the dialog takes 10 × module; the schema's own default is 20) | room for a 5 mm motor shaft and a hub with a set screw |
+| Pressure angle | 25° (20° for the other types) | stronger teeth on the wheel |
+| Thread share | 0.45 | leaves the wheel's teeth a little more than half the pitch |
+| Length | 40 mm | covers a 40-tooth wheel with some to spare |
+| Backlash | 0.1 mm | as for the other gears |
+
+The default worm has a lead (how far its thread advances in one turn) of 6.283 mm and a lead angle of 5.71°; the dialog's Pitch diameter field shows both as you type. Its component is named like `Worm m2 1 start` (`Worm m2 2 starts`). It turns on a revolute joint `<id> Axis` along its axis, which runs from its lower end (the position) along `axis` for its length. The reply's `dims` give `pitch_diameter`, `tip_diameter`, `root_diameter`, `lead`, `lead_angle` (degrees) and `length`. Refused, naming the field: the limits of [Limits](limits.md#worm-gears) (a pitch diameter outside 6 to 20 modules, a lead angle over 45°, a length of more than 20 leads, a bore that leaves less than 2 mm of core round it, which names the largest bore that fits); warned: a thread tip under 0.8 mm wide (`thin_thread_tip`).
+
+**A worm wheel in Edit Gear.** A worm wheel made by Mate Gear is edited like any gear: its Edit form shows its teeth, width, `wheel_kind`, centre and print settings; its starts, pitch diameter and thread share are its worm's, and they are greyed with what the pair shares (type, module, pressure angle, hand, heights, backlash): edit the worm, and the wheel is made for it again. `wheel_kind` offers `strong` only when its worm has 1 start. What an edit of a worm or its wheel moves is in "Editing linked gears", under "A worm pair follows too".
 
 ## Mate Gear
 
@@ -330,23 +364,28 @@ The Create Gear fields. Lengths are in mm, angles in degrees. "Applies when" say
 
 | Key | Meaning | Default | Limits | Applies when |
 |---|---|---|---|---|
-| `type` | Gear type: `spur`, `helical`, `herringbone`, `double_helical` (two helical rows of opposite hand with a groove between them), `ring` (a ring gear, internal teeth), `rack` | `spur` | | always |
+| `type` | Gear type: `spur`, `helical`, `herringbone`, `double_helical` (two helical rows of opposite hand with a groove between them), `ring` (a ring gear, internal teeth), `rack`, `worm`, `worm_wheel` (made by Mate Gear from its worm: Create Gear offers it only to edit a wheel) | `spur` | | always |
 | `form` | A ring's or rack's tooth form: `straight`, `helical`, `herringbone` (rings only) | `straight` | | `type` is `ring` or `rack` |
-| `module` | Tooth size (pitch diameter / teeth), mm | 2 | 0.3 to 20 | always |
-| `teeth` | Number of teeth | 20 | 4 to 400; a ring 10 to 400, a rack 4 to 200 (its length is teeth × pitch, at most 2000 mm) | always |
-| `pressure_angle` | Pressure angle, degrees | 20 | 14.5 to 30 | always |
-| `face_width` | Gear thickness along the axis, mm | 10 | above 0, at most 500; the teeth may twist at most 4 turns over the width (over one half for herringbone, over one row for double helical) | always |
+| `module` | Tooth size (pitch diameter / teeth), mm; for a worm and its wheel the axial module (the thread's pitch along the worm is π × module) | 2 | 0.3 to 20; a worm's axial module 1.25 to 5 | always |
+| `starts` | A worm's threads, side by side; the wheel turns one tooth per start for each turn of the worm | 1 | 1 to 4; the strong wheel 1 only | `type` is `worm` or `worm_wheel` |
+| `worm_diameter` | A worm's pitch diameter, where its thread meets the wheel, mm | 20 (the dialog: 10 × module) | 6 to 20 axial modules; the lead angle at most 45° | `type` is `worm` or `worm_wheel` |
+| `teeth` | Number of teeth | 20 (a worm wheel 40) | 4 to 400; a ring 10 to 400, a rack 4 to 200 (its length is teeth × pitch, at most 2000 mm); a worm wheel 12 to 80 (17 at 20°) | `type` is not `worm` (a worm has `starts`) |
+| `pressure_angle` | Pressure angle, degrees | 20 (25 for a worm) | 14.5 to 30 | always |
+| `thread_share` | How much of a worm's axial pitch its thread fills at the pitch diameter; the wheel's teeth fill the rest | 0.45 | 0.4 to 0.5; a thread tip under 0.8 mm is warned | `type` is `worm` or `worm_wheel` |
+| `face_width` | Gear thickness along the axis, mm | 10 (a worm wheel: half its worm's tip diameter, to 0.5 mm) | above 0, at most 500; the teeth may twist at most 4 turns over the width (over one half for herringbone, over one row for double helical); a worm wheel at most 0.7 times its worm's tip diameter, and a strong one wider than 12 mm at least 17 teeth | `type` is not `worm` (a worm has `worm_length`) |
+| `worm_length` | A worm's length along its axis, mm | 40 | at most 20 leads; it must cover the length of it the wheel's teeth reach | `type` is `worm` |
+| `wheel_kind` | A worm wheel's kind: `strong` (teeth calculated from the worm's thread, hollowed tops; 1-start worms only) or `plain` (a helical gear at the worm's lead angle) | `strong` (`plain` for 2 to 4 starts) | strong: backlash at least 0.1 mm | `type` is `worm_wheel` |
 | `helix_angle` | Tooth slant, degrees | 20 | 0 to 45 | `type` is `helical`, `herringbone` or `double_helical`, or a ring or rack whose `form` is `helical` or `herringbone` |
-| `hand` | `right` or `left`; for herringbone and double helical, the hand of the lower half or row (the other has the opposite hand); for a ring the hand of its spaces (the pinion's), for a rack the hand of its own teeth (it meshes with a pinion of the opposite hand) | `right` | | as `helix_angle` |
+| `hand` | `right` or `left`; for herringbone and double helical, the hand of the lower half or row (the other has the opposite hand); for a ring the hand of its spaces (the pinion's), for a rack the hand of its own teeth (it meshes with a pinion of the opposite hand); for a worm the hand of its thread (its wheel takes the same) | `right` | | as `helix_angle`, or `type` is `worm` or `worm_wheel` |
 | `groove_width` | Width of the groove between the two rows, mm; `face_width` is the total, each row is (face width - groove width) / 2 | 3 | at least 0.5; each row at least 1 mm wide | `type` is `double_helical` |
-| `profile_shift_mode` | `none`, `auto` or `manual`. Auto shifts the teeth to avoid undercut on small gears | `auto` | | `type` is not `ring` or `rack` (they have no shift) |
+| `profile_shift_mode` | `none`, `auto` or `manual`. Auto shifts the teeth to avoid undercut on small gears | `auto` | | `type` is not `ring`, `rack`, `worm` or `worm_wheel` (they have no shift) |
 | `profile_shift` | Shift amount (fraction of module) | 0 | -0.6 to 1 | `profile_shift_mode` is `manual` |
 | `addendum` | Tooth height above the pitch circle, in modules | 1.0 | above 0, at most 1.5; the tip circle must be outside the base circle | always |
 | `dedendum` | Tooth depth below the pitch circle, in modules | 1.25 | at least the addendum + 0.1, at most 2; the root circle must stay outside the centre, and the tooth spaces must not close above it | always |
 | `ring_rim` | A ring gear's rim outside its tooth roots, mm | 5 | at least one module; the ring at most 2000 mm across | `type` is `ring` |
 | `rack_height` | A rack's whole height from its tooth tips to its back, mm | 12 | at least the tooth depth (addendum + dedendum) × module + 1 mm | `type` is `rack` |
 | `bore_type` | `none`, `round`, `d` (D shaft) or `hex` | `round` | | `type` is not `ring` or `rack` |
-| `bore_diameter` | Bore size (across flats for hex), mm | 5 | above 0; the bore plus `bore_oversize` must leave at least 1 module of material below the root circle. A hex bore counts by its corners (across flats + oversize, times 2/√3) in this and every other size rule | `bore_type` is not `none` |
+| `bore_diameter` | Bore size (across flats for hex), mm | 5 | above 0; the bore plus `bore_oversize` must leave at least 1 module of material below the root circle (a worm: a core wall of at least 2 mm under its thread's root). A hex bore counts by its corners (across flats + oversize, times 2/√3) in this and every other size rule | `bore_type` is not `none` |
 | `d_flat_depth` | Depth of the flat on a D bore, mm | 0.5 | above 0, below half the bore diameter | `bore_type` is `d` |
 | `keyway` | Cut a keyway | off | | `bore_type` is `round` |
 | `keyway_width` | Keyway width, mm | 2 | above 0, below the bore diameter | `keyway` is on |
@@ -356,14 +395,14 @@ The Create Gear fields. Lengths are in mm, angles in degrees. "Applies when" say
 | `hub_height` | Hub height above the gear, mm | 6 | above 0 | `hub` is on |
 | `set_screw` | `none`, `M3` or `M4` radial hole through the hub | `none` | hub at least screw diameter + 3 mm high | `hub` is on |
 | `nut_trap` | Add a nut pocket for the set screw | off | hub wall at least nut thickness + 2 mm, and the nut's slot must stay inside the hub (a wider hub) | `set_screw` is `M3` or `M4` |
-| `body_style` | `solid`, `spokes` or `holes` | `solid` | | `type` is not `ring` or `rack` |
+| `body_style` | `solid`, `spokes` or `holes` | `solid` | | `type` is not `ring`, `rack`, `worm` or `worm_wheel` |
 | `body_count` | Number of spokes or holes | 5 | 3 to 12 | `body_style` is `spokes` or `holes` |
 | `rim_thickness` | Rim width outside the pockets, mm | 3 | at least 1 module; leaves at least 3 mm to the hub or bore, and a ring at least 2 mm wide for the pockets | `body_style` is `spokes` or `holes` |
 | `web_thickness` | Solid web left under the pockets, mm (0 = open) | 0 | at least 0, below the face width | `body_style` is `spokes` or `holes` |
 | `backlash` | Print clearance per mesh, mm; each gear's teeth lose half (a ring's spaces are widened by half, a rack's teeth thinned by half) | 0.1 | 0 to 1; a ring pair needs at least four times the ring's flank fit | always |
 | `bore_oversize` | Extra bore diameter so a shaft fits a printed hole, mm | 0.2 | 0 to 1 | `type` is not `ring` or `rack` |
 | `tooth_chamfer` | Chamfer on the tooth ends, mm | 0 | at least 0, below 0.4 module and below half the face width | `type` is `spur` |
-| `root_fillet` | Round the tooth roots | on | | `type` is not `ring` or `rack` (they have none) |
+| `root_fillet` | Round the tooth roots | on | | `type` is not `ring`, `rack`, `worm` or `worm_wheel` (they have none), or a `plain` worm wheel |
 | `pos_x`, `pos_y`, `pos_z` | Gear centre, mm | 0 | | always (ignored by a rebuild) |
 | `axis` | Gear axis: `X`, `Y` or `Z` | `Z` | | always (ignored by a rebuild) |
 
@@ -381,6 +420,10 @@ The gear is still made; these are hints.
 - **Fillet left out** (`fillet_left_out`): the root fillet that fits the tooth space at this dedendum is too small to draw, so the gear is built without one; use a smaller dedendum to have one.
 - **Shaft gap** (`shaft_gap`, an edit of a gear on a shaft): the gap to the neighbour on the shaft changed, for example "the gap to gear g2 on the same shaft is now 2.00 mm". The neighbour is not moved.
 - An edit that moves gears to fit a new tooth count warns `overlaps_gear` for each moved gear that now reaches into a gear it does not mesh with and is not on its shaft (`gear g3 now overlaps gear g5`).
+- **Thin thread tip** (`thin_thread_tip`, a worm): the top of its thread is under 0.8 mm wide, finer than a 0.4 mm nozzle prints well; a larger thread share or a smaller pressure angle widens it.
+- **Plain wheel play** (`plain_wheel_play`, a plain worm wheel): its worm's thread share is not 0.5, so the pair has the play the message names in mm; a worm made with share 0.5 has none, and the strong wheel is made to the thread whatever its share.
+- **Strong wheel on Run** (`strong_wheel_on_run`, a preview of Mate Gear's worm drive or of an edit): the preview shows the plain wheel; Run calculates the strong one, in about the time the message gives.
+- **Wheel rebuilt, made plain, stays plain; strong wheel moved, rebuilt** (`wheel_rebuilt`, `wheel_made_plain`, `wheel_stays_plain`, `strong_wheel_moved`, `strong_wheel_rebuilt`, an edit of a worm pair): what the edit did to the wheel and how long SolidCraft took for it; see "A worm pair follows too".
 
 ## Things worth knowing
 

@@ -1137,7 +1137,7 @@ pub fn reply_bytes(store: &crate::store::Store) -> usize {
         return usize::MAX;
     }
     json!({"blobs": [], "document": keep.0, "format": 1, "name": "Gears", "plugin": "gears", "plugin_format": 1,
-           "plugin_version": "0.3.0", "read_only": false})
+           "plugin_version": "0.4.0", "read_only": false})
     .to_string()
     .len()
 }

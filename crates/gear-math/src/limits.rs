@@ -425,6 +425,55 @@ mod tests {
         }
     }
 
+    /// The worm figures docs/limits.md and the README quote besides the limits above: the
+    /// self-holding lead angle, the default worm's lead angle, the preview's estimate for the
+    /// default wheel and the time an edit adds to move a strong wheel.
+    #[test]
+    fn the_documents_quote_the_worm_figures() {
+        use crate::spec::WheelKind;
+        let lead = crate::worm::lead_angle(2.0, 1, 20.0).to_degrees();
+        let default_lead = format!("{:.1}°", lead);
+        let wheel = GearSpec { teeth: 40, face_width: 12.0, wheel_kind: WheelKind::Strong, ..GearSpec::default() };
+        let estimate = crate::wheel_sections::strong_wheel_seconds(&wheel);
+        let at_20 = GearSpec { pressure_angle_deg: 20.0, ..crate::worm::turntable_worm(1) };
+        let least_20 = crate::wheel_sections::least_wheel_teeth(&at_20);
+        let limits = include_str!("../../../docs/limits.md");
+        for quoted in [
+            format!("lead angle is under about {SELF_HOLDING_LEAD_ANGLE}° (the default worm's is {default_lead})"),
+            format!("({estimate} s for the default 40 teeth)"),
+            format!("takes SolidCraft about {STRONG_WHEEL_MOVE_SECONDS} s more"),
+        ] {
+            assert!(limits.contains(&quoted), "limits.md does not say {quoted:?}");
+        }
+        let readme = include_str!("../../../README.md");
+        for quoted in [
+            format!("a worm has {WORM_STARTS_MIN} to {WORM_STARTS_MAX} starts and an axial module of {WORM_MODULE_MIN} to {WORM_MODULE_MAX}"),
+            format!("its wheel has {WORM_WHEEL_TEETH_FLOOR} to {WORM_WHEEL_TEETH_MAX} teeth (at least {least_20} at a pressure angle of 20°)"),
+            format!("made for {STRONG_WHEEL_STARTS_MAX}-start worms only (a worm of {} to {WORM_STARTS_MAX} starts", STRONG_WHEEL_STARTS_MAX + 1),
+            format!("wider than {WHEEL_FIVE_PLANES_WIDTH} mm needs at least {WHEEL_FIVE_PLANES_TEETH_MIN} teeth"),
+            format!("under about {SELF_HOLDING_LEAD_ANGLE}°, as the default's {default_lead}"),
+            format!("with the default {STRONG_WHEEL_STARTS_MAX}-start worm and a 40-tooth wheel the worm turns 40 times"),
+        ] {
+            assert!(readme.contains(&quoted), "README.md does not say {quoted:?}");
+        }
+        let usage = include_str!("../../../docs/usage.md");
+        for quoted in [
+            format!("a worm's axial module {WORM_MODULE_MIN} to {WORM_MODULE_MAX}"),
+            format!("| {WORM_STARTS_MIN} to {WORM_STARTS_MAX}; the strong wheel {STRONG_WHEEL_STARTS_MAX} only |"),
+            format!("| {WORM_DIAMETER_MODULES_MIN} to {WORM_DIAMETER_MODULES_MAX} axial modules; the lead angle at most {LEAD_ANGLE_MAX}° |"),
+            format!("| {THREAD_SHARE_MIN} to {THREAD_SHARE_MAX}; a thread tip under {THIN_THREAD_TIP} mm is warned |"),
+            format!("at most {WHEEL_WIDTH_PER_TIP_DIAMETER} times its worm's tip diameter, and a strong one wider than {WHEEL_FIVE_PLANES_WIDTH} mm at least {WHEEL_FIVE_PLANES_TEETH_MIN} teeth"),
+            format!("| at most {WORM_TURNS_MAX} leads;"),
+            format!("strong: backlash at least {STRONG_WHEEL_BACKLASH_MIN} mm"),
+            format!("a core wall of at least {WORM_CORE_WALL_MIN} mm under its thread's root"),
+            format!("a thread tip under {THIN_THREAD_TIP} mm wide (`thin_thread_tip`)"),
+            format!("the top of its thread is under {THIN_THREAD_TIP} mm wide"),
+            format!("a lead angle of {:.2}°", lead),
+        ] {
+            assert!(usage.contains(&quoted), "usage.md does not say {quoted:?}");
+        }
+    }
+
     /// The worm limits that the reference quotes but no rule holds yet are quoted from their
     /// constants (`WHEEL_PLANE_OVERREACH` and `WHEEL_OUTER_ADDENDUM` are also held by the wheel
     /// sections' tests, `LEAD_ANGLE_MAX` by the rule of a worm's pitch diameter).

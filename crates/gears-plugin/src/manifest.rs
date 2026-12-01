@@ -118,6 +118,19 @@ fn icons_follow_the_app_rules() {
     assert_eq!(manual["input_schema"]["x-solidcraft-icon"], "icons/manual.svg");
 }
 
+/// The manifest states the crates' version (gear-math and gears-plugin share it), and its
+/// description fits the 240 characters it is given.
+#[test]
+fn the_manifest_states_the_crates_version() {
+    let manifest = manifest();
+    assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+    let math = include_str!("../../gear-math/Cargo.toml");
+    assert!(math.contains(&format!("\nversion = \"{}\"\n", env!("CARGO_PKG_VERSION"))), "gear-math's version");
+    let description = manifest["description"].as_str().unwrap();
+    assert!(description.chars().count() <= 240, "{} characters", description.chars().count());
+    assert!(description.contains("worm"), "{description}");
+}
+
 /// The worm, the worm wheel and the worm drive have icons of their own, drawn from the plugin's
 /// own solids, not copies of the helical or crossed icon that stood in for them.
 #[test]

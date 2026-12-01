@@ -1190,8 +1190,8 @@ pub(crate) mod tests {
 
     /// The stored shape: a worm's and a worm wheel's records carry their own `type`, `worm` and
     /// `worm_wheel`. That Gears 0.3.0 lists such a record as unreadable and keeps it unchanged is
-    /// 0.3.0's behaviour, which only a run of the released 0.3.0 package can show (checked by hand
-    /// on real designs; to be pinned by that run), not a test of this code.
+    /// 0.3.0's behaviour, which only a run of a 0.3.0 build can show, not a test of this code: it
+    /// was run on worm-drive.sc and on a helical gear given a worm (docs/versions.md).
     #[test]
     fn a_worm_record_is_unknown_to_0_3_0() {
         let placement = Placement { origin: [0.0; 3], axis: Axis::Z };
