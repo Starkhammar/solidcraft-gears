@@ -25,7 +25,7 @@ A plugin for the SolidCraft CAD app that makes spur, helical, herringbone, doubl
 | ![The manual's Backlash page](docs/images/manual-backlash.png) | ![The manual's Pinion in a ring gear page](docs/images/manual-pinion-in-ring.png) |
 | A manual page as drawn (headless render): Backlash | A manual page as drawn (headless render): Pinion in a ring gear |
 
-![The plugin's 14 icons](docs/images/icons.png)
+![The plugin's 17 icons](docs/images/icons.png)
 
 The icons of the ribbon menu and the dialogs.
 

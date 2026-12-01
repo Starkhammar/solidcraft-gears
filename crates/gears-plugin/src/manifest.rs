@@ -118,6 +118,27 @@ fn icons_follow_the_app_rules() {
     assert_eq!(manual["input_schema"]["x-solidcraft-icon"], "icons/manual.svg");
 }
 
+/// The worm, the worm wheel and the worm drive have icons of their own, drawn from the plugin's
+/// own solids, not copies of the helical or crossed icon that stood in for them.
+#[test]
+fn worm_icons_are_their_own() {
+    let manifest = manifest();
+    let option_icon = |name: &str, key: &str, constant: &str| -> String {
+        let options = props(&manifest, name)[key]["oneOf"].as_array().unwrap().clone();
+        let option = options.iter().find(|o| o["const"] == constant).unwrap_or_else(|| panic!("{name} {key}={constant}"));
+        option["x-solidcraft-icon"].as_str().unwrap().to_string()
+    };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gears");
+    let read = |path: &str| std::fs::read_to_string(dir.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let worm = [option_icon("create", "type", "worm"), option_icon("create", "type", "worm_wheel"), option_icon("mate", "relation", "worm_drive")];
+    let stand_ins = [read("icons/helical.svg"), read("icons/crossed.svg")];
+    for (k, path) in worm.iter().enumerate() {
+        let svg = read(path);
+        assert!(!stand_ins.contains(&svg), "{path} is a copy of a stand-in icon");
+        assert!(worm[..k].iter().all(|other| read(other) != svg), "{path} is a copy of another worm icon");
+    }
+}
+
 #[test]
 fn an_icon_without_its_own_fill_breaks_the_rules() {
     let svg = format!("{ROOT}\n  <path d=\"M1 1L2 2Z\" stroke=\"#34465b\" stroke-width=\"2\"/>\n</svg>\n");
@@ -292,14 +313,13 @@ const FIELD_TOPICS: &[(&str, &str, &str)] = &[
     ("create", "type=double_helical", "Double helical gear"),
     ("create", "type=ring", "Ring gear"),
     ("create", "type=rack", "Rack"),
-    // the worm fields still point at the nearest older pages: their own pages are AWAITING_FIELDS
-    ("create", "type=worm", "Start here"),
-    ("create", "type=worm_wheel", "Start here"),
-    ("create", "wheel_kind", "Start here"),
-    ("create", "starts", "Teeth"),
-    ("create", "worm_diameter", "Teeth"),
-    ("create", "thread_share", "Backlash"),
-    ("create", "worm_length", "Face width"),
+    ("create", "type=worm", "Worm"),
+    ("create", "type=worm_wheel", "Worm drive"),
+    ("create", "wheel_kind", "Worm drive"),
+    ("create", "starts", "Worm"),
+    ("create", "worm_diameter", "Worm"),
+    ("create", "thread_share", "Worm"),
+    ("create", "worm_length", "Worm"),
     ("create", "form", "Ring gear"),
     ("create", "module", "Module"),
     ("create", "teeth", "Teeth"),
@@ -343,11 +363,10 @@ const FIELD_TOPICS: &[(&str, &str, &str)] = &[
     ("mate", "relation=meshes", "Meshing side by side"),
     ("mate", "relation=crossed", "Crossed helical gears"),
     ("mate", "relation=same_shaft", "Same shaft"),
-    // the worm drive's fields still point at the nearest older pages (AWAITING_FIELDS)
-    ("mate", "relation=worm_drive", "Start here"),
-    ("mate", "wheel_kind", "Start here"),
-    ("mate", "starts", "Teeth"),
-    ("mate", "worm_length", "Face width"),
+    ("mate", "relation=worm_drive", "Worm drive"),
+    ("mate", "wheel_kind", "Worm drive"),
+    ("mate", "starts", "Worm"),
+    ("mate", "worm_length", "Worm"),
     ("mate", "type", "Start here"),
     ("mate", "type=spur", "Spur gear"),
     ("mate", "type=helical", "Helical gear"),
@@ -421,9 +440,9 @@ fn each_field_names_its_pinned_topic() {
     assert_eq!(named, pinned);
 }
 
-/// Pages no field points to yet: the worm fields still name placeholder pages until their
-/// descriptions are changed to these (then this list is emptied, which the test below demands).
-const AWAITING_FIELDS: &[&str] = &["Worm", "Worm drive"];
+/// Pages no field points to yet (none: every page is named by a field or an option, which the
+/// test below demands of a released version).
+const AWAITING_FIELDS: &[&str] = &[];
 
 /// The manual has no page that no field or option of Create, Mate or Edit points to.
 #[test]
