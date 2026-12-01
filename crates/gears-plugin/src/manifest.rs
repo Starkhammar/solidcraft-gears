@@ -617,7 +617,7 @@ fn create_offers_the_strong_wheel_by_its_starts() {
 
 /// SolidCraft refuses every script run whose choice field takes a default its own conditions do
 /// not offer, even when the script sends nothing for it (seen with solidcraft-cli 0.53.0:
-/// commands.md, "Unavailable choices"): with every field at its default, each choice field's
+/// commands.md, "Choices and greyed fields"): with every field at its default, each choice field's
 /// default is offered.
 #[test]
 fn every_default_choice_is_offered() {

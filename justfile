@@ -142,7 +142,7 @@ ring-hand-check: build
 # bore, the most gears), Mate on the last gear and Edit of it; a star of the smallest, Edit of its
 # hub (every gear its partner). One gear more than the largest gives no hint, and placements over
 # the limit no position. hook-times.txt keeps each run's time.
-hook-check:
+hook-check: build
     #!/bin/sh
     set -e
     cargo build --release --target wasm32-unknown-unknown -p gears-plugin --features hook-echo --target-dir target/hook-echo
@@ -171,8 +171,8 @@ hook-check:
     printf '%s\n' \
         'teeth: This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1' \
         'ratio: Partner: 19 teeth · This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1' \
-        'teeth: Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3 · A new tooth count moves the partners to fit | at 98.0, 0.0, 0.0, Z' \
-        'teeth: Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1, g3 turns the same way as g1 · g1 turns 1.5 times for each turn of g3 · A new tooth count moves the partners to fit | at 98.0, 0.0, 0.0, Z' \
+        'teeth: A new tooth count moves the partners to fit · Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3 | at 98.0, 0.0, 0.0, Z' \
+        'teeth: A new tooth count moves the partners to fit · Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1, g3 turns the same way as g1 · g1 turns 1.5 times for each turn of g3 | at 98.0, 0.0, 0.0, Z' \
         'none' > owner.expected
     if diff owner.expected owner.txt; then
         echo "hook: Mate (picked and by ratio) and Edit on the owner's train give the expected hints, Edit g3's position, a new gear none"
@@ -211,6 +211,28 @@ hook-check:
         echo "hook: a worm asked to mesh is refused by SolidCraft, naming relation"
     else
         echo "hook: FAILED, a worm asked to mesh: $(cat worm-meshes.err)"; exit 1
+    fi
+    # a 2-start worm (its wheel deleted, then given 2 starts by Gears itself) with no relation:
+    # Worm drive and the plain wheel, worked out in the same reply, not the schema's strong one
+    gears="$(cd ../../gears && pwd)"; ag=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
+    { echo '{"command": "component.delete", "params": {"component": "Worm wheel m2 z40 (g2)"}}'
+      run "$gears" "$ag" create '{"gear_id": "g1", "type": "worm", "bore_type": "round", "bore_diameter": 5, "starts": 2}'
+      run "$half" "$ah" mate '{"gear_id": "g1"}'; } | jq -s '{commands: .}' > worm-two.json
+    solidcraft-cli run worm-two.json --in ../../gears/tests/worm-drive.sc --results --json-out worm-two.out --quiet
+    if jq -e '.[2].result.relation == "worm_drive" and .[2].result.wheel_kind == "plain"' worm-two.out > /dev/null; then
+        echo "hook: a 2-start worm's Mate with no relation takes Worm drive and the plain wheel"
+    else
+        echo "hook: FAILED, a 2-start worm's Mate with no relation was given $(jq -c '.[2].result' worm-two.out) (target/hook-check/worm-two.out)"
+        exit 1
+    fi
+    # a wheel whose worm was deleted by hand (its link still saved) still takes a worm
+    { echo '{"command": "component.delete", "params": {"component": "Worm m2 1 start"}}'
+      run "$half" "$ah" mate '{"gear_id": "g2", "relation": "worm_drive", "wheel_kind": "plain"}'; } | jq -s '{commands: .}' > worm-gone.json
+    if solidcraft-cli run worm-gone.json --in ../../gears/tests/worm-drive.sc --results --json-out worm-gone.out --quiet 2> worm-gone.err \
+        && jq -e '.[1].result.relation == "worm_drive"' worm-gone.out > /dev/null; then
+        echo "hook: a wheel whose worm was deleted by hand takes a worm again"
+    else
+        echo "hook: FAILED, a wheel whose worm was deleted: $(cat worm-gone.err) (target/hook-check/worm-gone.out)"; exit 1
     fi
     : > hook-times.txt
     storage_max=$(sed -n 's/^pub const STORAGE_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)

@@ -1716,7 +1716,25 @@ with Gears itself (`just hook-check`, the plugin cases).
   schema defaults: its defaults then fill left-out keys. A worm picked in Mate Gear with no
   relation runs as Worm drive (the only relation the hook offers it, as its default) with the
   wheel's 40 teeth (the conditional default of Teeth, which follows it), while the hook's hint was
-  worked out for the schema's Meshes with (`just hook-check`).
+  worked out for the schema's Meshes with (`just hook-check`). The hook therefore works out the
+  fields of the relation it gives as the default in the same reply: a 2-start worm with no
+  relation gets the plain wheel as Wheel's default, and SolidCraft applies it although Wheel was
+  hidden (Meshes with) when the hook ran (`just hook-check`, a worm deleted its wheel's component
+  and given 2 starts).
+- **Links to gears deleted by hand.** The saved gears data keeps them until the next Create, Mate
+  or Edit saves it again, after reconciling with the design. Before a link narrows or greys
+  anything, the hook confirms that the gears near the one in the dialog are still there as the
+  entries' reconcile judges it (`store::gear_is_there`: the component of the stored name, by
+  placement id when saved, with a body), by looking for each of their component names in
+  `component.list {compact: true}` (`dialog::find_named`, about 2.5 fuel a byte); it does so only
+  when those names times the reply's bytes are at most 200,000 (`dialog::CONFIRM_MAX`), and
+  otherwise lets no link narrow or grey anything (the entries' refusals remain). Seen on
+  `worm-drive.sc` with the worm's component deleted: Mate on the wheel with Worm drive builds a
+  worm as before 0.4.0 (`just hook-check`). Measured (solidcraft-cli 0.53.0, fuel bisected to
+  10,000): a chain of 70 gears with placements of 191,682 bytes, Mate on the last gear 3,710,000
+  and Edit of it 4,190,000 (each confirming one neighbour); at the limits above, where nothing is
+  confirmed, Edit of the star's hub 4,500,000, of the chain's last gear 4,160,000, Mate
+  2,900,000.
 - **Not seen headless (owner checks).** How the app draws a greyed row and its hint, a narrowed
   list, and what the open dialog does when the current choice leaves the list (the plugin
   reference: a conditional default or the first available option, for `x-solidcraft-when`; for the

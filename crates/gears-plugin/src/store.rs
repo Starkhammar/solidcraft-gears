@@ -87,6 +87,26 @@ pub struct Untracked {
     pub coupling: String,
 }
 
+/// A component of the design as [`gear_is_there`] reads it: its name, how many bodies it holds and
+/// the ids of its placements.
+pub(crate) struct Listed<'a> {
+    pub name: &'a str,
+    pub bodies: usize,
+    pub occurrences: Vec<u64>,
+}
+
+/// Whether the gear whose record names `component` (and its placement's id, when it has one) is
+/// still in the design whose components are `listed`: by the placement's id when the record has
+/// one (its own component, still of the stored name: a renamed component counts as gone), else
+/// by the component's name; and with a body in it. [`Store::reconcile`] drops a gear that is not;
+/// the dialog hook takes no link to it as a reason to narrow or grey anything (`crate::dialog`).
+pub(crate) fn gear_is_there(component: &str, occurrence_id: Option<u64>, listed: &[Listed]) -> bool {
+    match occurrence_id {
+        Some(id) => listed.iter().any(|c| c.occurrences.contains(&id) && c.name == component && c.bodies > 0),
+        None => listed.iter().filter(|c| c.name == component).any(|c| c.bodies > 0),
+    }
+}
+
 /// The coupling type of SolidCraft's link for a stored link of `kind`: `rack_pinion` for a rack
 /// link, `gear` for the other meshing kinds (none for a shaft link or a kind this version does
 /// not know).
@@ -370,6 +390,24 @@ impl Store {
     /// Every component name seen is kept in `component_names`. Nothing is saved here.
     pub fn reconcile(&mut self, host: &mut dyn Host) -> Result<Reconciled, HostError> {
         let reply = host.run("component.list", json!({}))?;
+        let listed: Vec<Listed> = reply["components"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                Some(Listed {
+                    name: c["name"].as_str()?,
+                    bodies: c["bodies"].as_array().map_or(0, Vec::len),
+                    occurrences: c["occurrences"].as_array().into_iter().flatten().filter_map(|o| o["id"].as_u64()).collect(),
+                })
+            })
+            .collect();
+        self.reconcile_with(&reply, &listed)
+    }
+
+    /// [`Store::reconcile`] with the `component.list` reply read, and its components as
+    /// [`gear_is_there`] reads them.
+    fn reconcile_with(&mut self, reply: &Value, listed: &[Listed]) -> Result<Reconciled, HostError> {
         let mut bodies: BTreeMap<String, Vec<String>> = BTreeMap::new();
         // Each placement id with its component's name and bodies.
         let mut placed: BTreeMap<u64, (String, Vec<String>)> = BTreeMap::new();
@@ -392,24 +430,18 @@ impl Store {
             .collect();
         let mut result = Reconciled::default();
         for (id, record) in self.gears.iter_mut() {
-            // By the placement's id when the record has one: its own component, still of the
-            // stored name (a renamed component counts as gone); else by name.
+            if !gear_is_there(&record.component, record.occurrence_id, listed) {
+                result.dropped.push(id.clone());
+                continue;
+            }
             let own = match record.occurrence_id {
-                Some(occurrence) => placed.get(&occurrence).filter(|(name, _)| *name == record.component).map(|(_, b)| b),
+                Some(occurrence) => placed.get(&occurrence).map(|(_, b)| b),
                 None => bodies.get(&record.component),
             };
-            let names = match own {
-                None => {
-                    result.dropped.push(id.clone());
-                    continue;
-                }
-                Some(names) if names.is_empty() => {
-                    result.dropped.push(id.clone());
-                    continue;
-                }
-                Some(names) if names.contains(&record.body) => continue,
-                Some(names) => names,
-            };
+            let Some(names) = own else { continue };
+            if names.contains(&record.body) {
+                continue;
+            }
             let others: BTreeSet<&str> = claimed.iter().filter(|(g, _)| g != id).map(|(_, b)| b.as_str()).collect();
             let free: Vec<&String> = names.iter().filter(|n| !others.contains(n.as_str())).collect();
             let prefix = format!("{id} ");

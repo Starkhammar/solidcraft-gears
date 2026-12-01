@@ -991,7 +991,11 @@ pub(crate) mod tests {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({})).unwrap();
         let reason = refused_type(&mut host, json!({"gear_id": "g1", "type": "rack", "form": "straight", "teeth": 10}));
-        assert!(reason.contains("a rack slides") && reason.contains("create a new gear"), "{reason}");
+        // Gears' own refusal behind SolidCraft's in the case edit-spur-to-rack, nothing deleted or built
+        assert_eq!(
+            reason,
+            "a rack slides on a slider joint and every other gear turns on a revolute joint, so gear g1 cannot change to or from a rack: create a new gear instead"
+        );
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({"type": "rack", "form": "straight", "teeth": 10})).unwrap();
         for other in [json!({"gear_id": "g1", "type": "spur"}), json!({"gear_id": "g1", "type": "ring", "form": "straight", "teeth": 60, "ring_rim": 5})] {

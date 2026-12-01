@@ -1,11 +1,11 @@
 {
-  "description": "A worm wheel is made from its worm, not on its own: create with type worm_wheel and no gear_id is refused on type before any host call, saying it is made by Mate Gear from its worm, or from Create as a helical gear that a worm is then mated to. Since 0.4.0 the dialog hook leaves this choice out for this gear (its hint says why), so SolidCraft refuses the script before Gears runs, naming the field; Gears' own refusal behind it (made by Mate Gear) is pinned by the native tests.",
+  "description": "A worm wheel is made from its worm, not on its own: create with type worm_wheel and no gear_id is refused on type before any host call, saying it is made by Mate Gear from its worm, or from Create as a helical gear that a worm is then mated to. The dialog hook offers Worm wheel in Create Gear only while the dialog already holds it (an Edit form of a wheel whose gear_id it might not see), so a script asking for it meets this refusal of Gears' own.",
   "entry": "create",
   "params": {
     "type": "worm_wheel"
   },
   "expect": {
     "error": "invalid_input",
-    "message": "`type` is outside the dialog hook's available choices"
+    "message": "made by Mate Gear"
   }
 }

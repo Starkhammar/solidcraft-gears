@@ -74,8 +74,7 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let spec = &picked.record.spec;
     // The choices the picked gear cannot take, refused before anything is read further (the
     // dialog hook offers only the others: crate::dialog).
-    let joint = joints.ids.get(&picked.record.joint);
-    let ties = Ties { worm: worm_of(&store, &picked.id), driven: joint.is_some_and(|j| joints.links.iter().any(|(_, b, _)| b == j)) };
+    let ties = picked_ties(&store, &joints, &picked);
     let by_ratio = matches!(params.size, Size::Ratio(_));
     choice_rules(&picked.id, spec, &ties, params.relation, params.gear_type.as_ref(), by_ratio, target_field(&params.target))
         .map_err(EntryError::Invalid)?;
@@ -120,6 +119,7 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let dims = cyl_dims(&partner);
     let mut notes = overlap_warnings(&store, &list, &id, &partner, &placed, &[picked.id.as_str()]);
     notes.extend(built_notes);
+    notes.extend(ignored_warnings(spec, &params));
     let link = Link { a: picked.id.clone(), b: id.clone(), kind: kind.into() };
     let mut reply = json!({
         "gear": id,
@@ -171,6 +171,27 @@ fn plan_mesh(picked: &Picked, params: &MateParams) -> Result<Planned, EntryError
         _ => plan_meshes(picked, params, teeth)?,
     };
     Ok(plan)
+}
+
+/// A pinion on a picked rack stands along it by `rack_offset`, so a nonzero `angle` was not
+/// applied; `rack_offset` counts only for a picked rack. The dialog greys the field that does not
+/// count; a value left in it (or a script's) is not used, and the reply says so, as an edit says
+/// `placement_ignored`.
+fn ignored_warnings(picked: &GearSpec, params: &MateParams) -> Vec<Value> {
+    let mut notes = Vec::new();
+    if params.relation != Relation::Meshes {
+        return notes;
+    }
+    let rack = picked.gear_type == GearType::Rack;
+    if rack && params.angle_deg != 0.0 {
+        let message = format!("a pinion on a rack stands along it by rack_offset, so angle {} was not applied", params.angle_deg);
+        notes.push(json!({"code": "angle_ignored", "message": message}));
+    }
+    if !rack && params.rack_offset != 0.0 {
+        let message = format!("rack_offset is used only when the picked gear is a rack, so {} mm was not applied", params.rack_offset);
+        notes.push(json!({"code": "rack_offset_ignored", "message": message}));
+    }
+    notes
 }
 
 /// Saves the new gear `id` and its link, fits the view and returns `reply`: the end of every
@@ -550,6 +571,21 @@ pub(crate) struct Ties {
     pub driven: bool,
 }
 
+/// Whether a gear of `gear_type` is one a worm drives in a worm drive: a worm wheel, or a helical
+/// gear made with Create (the dialog hook greys a worm drive's wheel fields for it).
+pub(crate) fn takes_a_worm(gear_type: &GearType) -> bool {
+    matches!(gear_type, GearType::WormWheel | GearType::Helical)
+}
+
+/// The ties of the picked gear as Mate reads them, from the reconciled gears data and SolidCraft's
+/// links: its worm (or a worm's wheel), and whether a link drives its axis joint. The dialog hook
+/// reads them from the saved links of gears it has confirmed are there (`crate::dialog`), held to
+/// these by `the_hook_offers_what_mate_takes`.
+pub(crate) fn picked_ties(store: &Store, joints: &Joints, picked: &Picked) -> Ties {
+    let joint = joints.ids.get(&picked.record.joint);
+    Ties { worm: worm_of(store, &picked.id), driven: joint.is_some_and(|j| joints.links.iter().any(|(_, b, _)| b == j)) }
+}
+
 /// The rules of Mate Gear that the kind of the picked gear `id` (its type and form, a worm's
 /// starts), its `ties` and the dialog's choices decide, before any partner is sized: the relation,
 /// the partner's type and whether it may be sized by ratio. A refusal names the field to change
@@ -621,7 +657,7 @@ pub(crate) fn choice_rules(
                     return refuse("size_by", "the wheel has its teeth: choose the worm's starts".into());
                 }
             }
-            if !matches!(picked.gear_type, GearType::Worm | GearType::WormWheel | GearType::Helical) {
+            if picked.gear_type != GearType::Worm && !takes_a_worm(&picked.gear_type) {
                 return refuse("relation", NEEDS_A_WORM.into());
             }
             Ok(())
@@ -1187,6 +1223,11 @@ mod tests {
             assert_eq!(invalid(execute(&mut host, "mate", &params)).field, field, "{params}");
             assert!(find(&host, "component.create").is_empty() && find(&host, "storage.set").is_empty(), "{params}");
         }
+        // Gears' own refusal behind SolidCraft's in the case mate-wrong-family
+        let mut host = with_g1(json!({}));
+        let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "type": "helical"})));
+        assert_eq!(e.reason, "a spur gear meshes on a parallel axis only with another spur gear");
+        assert!(find(&host, "component.create").is_empty() && find(&host, "storage.set").is_empty());
         let mut host = with_g1(json!({}));
         host.joints.retain(|j| j.name != "g1 Axis");
         let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1"})));
@@ -2655,7 +2696,8 @@ mod tests {
     /// The dialog hook's reply for Mate on `host`'s design with `values`.
     fn hook(host: &FakeHost, values: &Value) -> Value {
         let storage = json!({"document": host.document, "format": 1, "plugin_format": 1, "read_only": false}).to_string();
-        let reply = crate::dialog::update_fields("mate", values, &storage, None);
+        let listed = host.clone().run("component.list", json!({"compact": true})).unwrap().to_string();
+        let reply = crate::dialog::update_fields("mate", values, &storage, Some(&listed));
         crate::dialog::check_reply("mate", values, &reply);
         reply
     }
@@ -2663,6 +2705,73 @@ mod tests {
     /// Whether the hook's `reply` offers `value` on `field` (a field it does not narrow offers all).
     fn offers(reply: &Value, field: &str, value: &str) -> bool {
         reply[field]["choices"].as_array().is_none_or(|c| c.iter().any(|v| v == value))
+    }
+
+    /// Deletes gear `id`'s component by hand, as SolidCraft does: its placement, its joints and
+    /// the links on them go; the gears data still names it until the next run saves it again.
+    fn delete_by_hand(host: &mut FakeHost, id: &str) {
+        let record = host.document["gears"][id].clone();
+        let component = record["component"].as_str().unwrap().to_string();
+        host.parts.retain(|p| p.name != component);
+        let gone: Vec<u64> = host.joints.iter().filter(|j| j.name.starts_with(&format!("{id} "))).map(|j| j.id).collect();
+        host.joints.retain(|j| !gone.contains(&j.id));
+        host.motion_links.retain(|l| !gone.contains(&l.a) && !gone.contains(&l.b));
+    }
+
+    /// A gear deleted by hand is not a reason to narrow anything (the gears data keeps its links
+    /// until the next run saves it): the hook offers what Mate, which reconciles first, takes, as
+    /// before the choices were narrowed. A wheel whose worm was deleted takes a new one; a gear
+    /// whose driving gear was deleted takes a worm; a gear whose shaft partner was deleted may
+    /// become a ring or a worm.
+    #[test]
+    fn a_gear_deleted_by_hand_narrows_nothing() {
+        let lead = json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "bore_type": "none"});
+        // the worm of wheel g2 deleted
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "worm", "bore_type": "none"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "wheel_kind": "plain"})).unwrap();
+        delete_by_hand(&mut host, "g1");
+        let values = json!({"gear_id": "g2", "relation": "worm_drive", "wheel_kind": "plain"});
+        let reply = hook(&host, &values);
+        assert!(offers(&reply, "relation", "worm_drive"), "{reply}");
+        assert!(!reply["starts"]["hint"].as_str().unwrap_or("").contains("already has its worm"), "{reply}");
+        let mut run = host.clone();
+        assert_eq!(execute(&mut run, "mate", &values).unwrap()["relation"], "worm_drive");
+        // the gear driving helical gear g2 deleted
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &lead).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "teeth": 40, "bore_type": "none"})).unwrap();
+        delete_by_hand(&mut host, "g1");
+        let values = json!({"gear_id": "g2", "relation": "worm_drive"});
+        assert!(offers(&hook(&host, &values), "relation", "worm_drive"));
+        let mut run = host.clone();
+        assert_eq!(execute(&mut run, "mate", &values).unwrap()["relation"], "worm_drive");
+        // the gear on spur g1's shaft deleted: Edit offers each type Edit takes
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"bore_type": "none"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 18, "face_width": 10, "bore_type": "none"})).unwrap();
+        delete_by_hand(&mut host, "g2");
+        let form = execute(&mut host, "edit", &json!({"gear_id": "g1"})).unwrap()["params"].clone();
+        let storage = json!({"document": host.document, "format": 1, "plugin_format": 1, "read_only": false}).to_string();
+        let listed = host.clone().run("component.list", json!({"compact": true})).unwrap().to_string();
+        let mut values = form.clone();
+        values["gear_id"] = json!("g1");
+        let reply = crate::dialog::update_fields("create", &values, &storage, Some(&listed));
+        crate::dialog::check_reply("create", &values, &reply);
+        for t in ["ring", "worm"] {
+            assert!(offers(&reply, "type", t), "{t}: {reply}");
+            let mut params = form.clone();
+            params["gear_id"] = json!("g1");
+            params["type"] = json!(t);
+            let mut run = host.clone();
+            let result = execute(&mut run, "create", &params);
+            assert!(!matches!(&result, Err(EntryError::Invalid(e)) if e.field == "type"), "{t}: {result:?}");
+        }
+        // with the gears there, as before: no worm for a wheel that has one, none on a shaft
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "worm", "bore_type": "none"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "wheel_kind": "plain"})).unwrap();
+        assert!(!offers(&hook(&host, &json!({"gear_id": "g2", "relation": "same_shaft", "type": "spur"})), "relation", "worm_drive"));
     }
 
     /// The single source of the choices: for every kind of picked gear (each type and form, a
@@ -2728,7 +2837,23 @@ mod tests {
                         let offered = offers(&reply, "relation", relation)
                             && (relation == "worm_drive" || offers(&reply, "type", t))
                             && (relation == "same_shaft" || offers(&reply, "size_by", size_by));
+                        // the choice rules as the entry applies them, to the gear it picks and its ties
                         let mut run = host.clone();
+                        let entry_rules = match parse_mate(&values) {
+                            Err(e) => Err(e),
+                            Ok(params) => {
+                            let mut store = Store::load(&mut run).unwrap();
+                            store.reconcile(&mut run).unwrap();
+                            let joints = read_joints(&mut run).unwrap();
+                            store.check_links(&joints);
+                            let list = run.run("component.list", json!({})).unwrap();
+                            let picked = pick(&store, &joints, &params.target, &list).unwrap();
+                            let ties = picked_ties(&store, &joints, &picked);
+                            let by_ratio = matches!(params.size, Size::Ratio(_));
+                            choice_rules(&picked.id, &picked.record.spec, &ties, params.relation, params.gear_type.as_ref(), by_ratio, "gear_id")
+                            }
+                        };
+                        assert_eq!(offered, entry_rules.is_ok(), "{what} {values}: offered {offered}, the entry's rules {entry_rules:?}");
                         run.calls.clear();
                         let result = execute(&mut run, "mate", &values);
                         let refused_choice = matches!(&result, Err(EntryError::Invalid(e)) if choice_fields.contains(&e.field) && !run.calls.iter().any(|(c, _)| c == "component.create"));
@@ -2751,7 +2876,7 @@ mod tests {
 
     /// The dialog greys Angle for a picked rack (a pinion is placed along it by its offset) and
     /// Offset along the rack for any other gear: a value left in either is not used, and the run
-    /// is the one without it.
+    /// is the one without it but for the warning that says so.
     #[test]
     fn greyed_angle_and_rack_offset_are_not_used() {
         let rack = json!({"type": "rack", "form": "straight", "teeth": 10});
@@ -2770,7 +2895,13 @@ mod tests {
             let mut plain = with_g1(g1.clone());
             let without = execute(&mut plain, "mate", &params(&json!({}))).unwrap();
             let mut host = with_g1(g1.clone());
-            let with = execute(&mut host, "mate", &params(&greyed)).unwrap();
+            let mut with = execute(&mut host, "mate", &params(&greyed)).unwrap();
+            // said, and nothing else differs
+            let all = with["warnings"].as_array().unwrap().clone();
+            let (said, rest): (Vec<Value>, Vec<Value>) = all.into_iter().partition(|w| w["code"] == "angle_ignored" || w["code"] == "rack_offset_ignored");
+            with["warnings"] = json!(rest);
+            let note = said.first().expect("a warning").clone();
+            assert!(note["message"].as_str().unwrap().contains(if greyed.get("angle").is_some() { "angle 30 was not applied" } else { "so 1 mm was not applied" }), "{note}");
             assert_eq!(with, without, "{g1} {greyed}");
             assert_eq!(host.calls, plain.calls, "{g1} {greyed}");
         }
