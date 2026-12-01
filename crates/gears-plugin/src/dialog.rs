@@ -42,6 +42,11 @@ pub const SET_BY_THE_PICKED_WHEEL: &str = "Set by the picked wheel";
 pub const PLACED_ALONG_THE_RACK: &str = "A pinion on a rack is placed along it by Offset along the rack";
 /// The hint of Mate's Offset along the rack, greyed for any other picked gear.
 pub const FOR_A_PICKED_RACK: &str = "Used when a rack is picked";
+/// The hint of Mate's Angle for a picked rack while it holds a value other than 0 (then it stays
+/// open, so it can be cleared).
+pub const ANGLE_NOT_USED: &str = "Not used for a picked rack: set it to 0";
+/// The hint of Offset along the rack for another picked gear while it holds a value other than 0.
+pub const OFFSET_NOT_USED: &str = "Used only when a rack is picked: set it to 0";
 
 /// Mate's relations, in the dialog's order.
 const RELATIONS: [(&str, Relation); 4] =
@@ -153,9 +158,9 @@ struct Gear<'a> {
     occurrence_id: Option<u64>,
     #[serde(default, borrow)]
     joint: Cow<'a, str>,
-    /// Set on a gear locked to another's shaft (only whether it is there is read).
-    #[serde(default)]
-    lock: Option<serde::de::IgnoredAny>,
+    /// The rigid joint of a gear locked to another's shaft.
+    #[serde(default, borrow)]
+    lock: Option<Cow<'a, str>>,
 }
 
 #[derive(Deserialize)]
@@ -311,18 +316,22 @@ struct Design<'a> {
     /// the gears data was saved), when confirmed against `component.list` ([`Design::confirm`]);
     /// None when that could not be read: no link then narrows or greys anything.
     gone: Option<BTreeSet<String>>,
+    /// SolidCraft's joints and links (`joint.list`), read with `gone`: only a link SolidCraft
+    /// still holds, and a lock it still holds, narrow or grey anything, as the entries'
+    /// `check_links` judges them.
+    joints: Option<crate::store::Joints>,
 }
 
 impl<'a> Design<'a> {
     /// None when the reply cannot be read, or holds data of a newer Gears.
     fn read(storage: &'a str) -> Option<Design<'a>> {
         let newer = |format: Option<u64>, plugin: Option<u64>| matches!((format, plugin), (Some(d), Some(p)) if d > p);
-        let empty = || Design { next_id: 1, gears: BTreeMap::new(), links: Vec::new(), gone: None };
+        let empty = || Design { next_id: 1, gears: BTreeMap::new(), links: Vec::new(), gone: None, joints: None };
         if let Ok(reply) = serde_json::from_str::<WholeReply>(storage) {
             if newer(reply.format, reply.plugin_format) {
                 return None;
             }
-            return Some(reply.document.map_or_else(empty, |d| Design { next_id: d.next_id, gears: d.gears, links: d.links, gone: None }));
+            return Some(reply.document.map_or_else(empty, |d| Design { next_id: d.next_id, gears: d.gears, links: d.links, gone: None, joints: None }));
         }
         if storage.len() > STORAGE_MAX / 2 {
             return None;
@@ -334,7 +343,7 @@ impl<'a> Design<'a> {
         let Some(raw) = reply.document else { return Some(empty()) };
         let gears = raw.gears.into_iter().filter_map(|(id, g)| Some((id, serde_json::from_str(g.get()).ok()?))).collect();
         let links = raw.links.into_iter().filter_map(|l| serde_json::from_str(l.get()).ok()).collect();
-        Some(Design { next_id: raw.next_id, gears, links, gone: None })
+        Some(Design { next_id: raw.next_id, gears, links, gone: None, joints: None })
     }
 
     /// The id the next gear gets ([`crate::store::Store::new_id`]; a record that cannot be read
@@ -360,7 +369,20 @@ impl<'a> Design<'a> {
     /// the gears data with the design first, then judge alone).
     fn rule_links(&self) -> impl Iterator<Item = &StoredLink<'a>> {
         let gone = self.gone.as_ref();
-        self.links.iter().filter(move |l| gone.is_some_and(|g| !g.contains(&*l.a) && !g.contains(&*l.b)))
+        let joints = self.joints.as_ref();
+        let gear = |id: &str| self.gears.get(id).map(|g| (&*g.joint, g.lock.as_deref()));
+        self.links.iter().filter(move |l| match (gone, joints) {
+            (Some(gone), Some(joints)) => {
+                !gone.contains(&*l.a) && !gone.contains(&*l.b) && crate::store::link_held(&l.kind, &l.a, &l.b, gear, joints)
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether gear `g` has lost its lock (none when the joints were not read).
+    fn lock_lost(&self, g: &str) -> bool {
+        let lock = self.gears.get(g).and_then(|g| g.lock.as_deref());
+        self.joints.as_ref().is_some_and(|joints| crate::store::lock_lost(lock, joints))
     }
 
     /// The gears near gear `id` whose links the rules read: those of its shaft (shaft links, and
@@ -394,12 +416,27 @@ impl<'a> Design<'a> {
     /// gear `id` are still there, as `Store::reconcile` judges it (`store::gear_is_there`); the
     /// others are `gone`. With no `components`, or more to look through than [`CONFIRM_MAX`],
     /// nothing is confirmed.
-    fn confirm(&mut self, id: &str, components: Option<&str>) {
+    fn confirm(&mut self, id: &str, components: Option<&str>, joint_list: &mut dyn FnMut() -> Option<String>) {
         let Some(components) = components else { return };
         let near: Vec<&str> = self.near(id).into_iter().filter(|g| *g != id && self.gears.contains_key(*g)).collect();
         if near.len() * components.len() > CONFIRM_MAX {
             return;
         }
+        // SolidCraft's links and locks, as the entries read them (`store::read_joints`), for the
+        // joints of the gear and the gears near it
+        let names: BTreeSet<&str> = self
+            .near(id)
+            .into_iter()
+            .filter_map(|g| self.gears.get(g))
+            .flat_map(|g| [Some(&*g.joint), g.lock.as_deref()])
+            .flatten()
+            .filter(|n| !n.is_empty())
+            .collect();
+        let Some(text) = joint_list() else { return };
+        if near.len() * components.len() + names.len() * text.len() > CONFIRM_MAX {
+            return;
+        }
+        let Some(joints) = read_joint_list(&text, &names) else { return };
         let gone: BTreeSet<String> = near
             .into_iter()
             .filter(|g| {
@@ -418,6 +455,7 @@ impl<'a> Design<'a> {
             .map(String::from)
             .collect();
         self.gone = Some(gone);
+        self.joints = Some(joints);
     }
 
     /// The gear a `worm` link joins gear `id` to, either way round.
@@ -433,9 +471,33 @@ impl<'a> Design<'a> {
         })
     }
 
-    /// What Mate's choice rules read of picked gear `id` besides its kind.
+    /// What Mate's choice rules read of picked gear `id` besides its kind, as Mate reads them
+    /// (`mate::picked_ties`): its worm by a confirmed link, and whether a link SolidCraft holds
+    /// drives its axis joint; nothing unconfirmed.
     fn ties(&self, id: &str) -> Ties {
-        Ties { worm: self.worm_of(id), driven: driven(self, id) }
+        let driven = match (&self.joints, self.gears.get(id)) {
+            (Some(joints), Some(gear)) => crate::store::joint_driven(&gear.joint, joints),
+            _ => false,
+        };
+        Ties { worm: self.worm_of(id), driven }
+    }
+
+    /// The ties a hint names: [`Design::ties`] when they are confirmed, else read from the saved
+    /// links (only words: nothing is narrowed or greyed by them).
+    fn hint_ties(&self, id: &str) -> Ties {
+        if self.joints.is_some() {
+            return self.ties(id);
+        }
+        let worm = self.links.iter().filter(|l| l.kind == kinds::WORM).find_map(|l| {
+            if l.a == id {
+                Some(l.b.to_string())
+            } else if l.b == id {
+                Some(l.a.to_string())
+            } else {
+                None
+            }
+        });
+        Ties { worm, driven: driven(self, id) }
     }
 
     /// What the edit rules read of gear `id`'s links and shaft (no untracked link: the hook reads
@@ -444,9 +506,10 @@ impl<'a> Design<'a> {
         let gear = self.gears.get(id)?;
         // as `Store::shaft_members` (held to it by `the_hook_greys_what_an_edit_refuses`): the
         // other gears naming its joint that are still there
-        let there = |g: &str| self.gone.as_ref().is_some_and(|gone| !gone.contains(g));
+        // (a gear that lost its lock is on no shaft, nor counts on one; nothing unconfirmed counts)
+        let there = |g: &str| self.gone.as_ref().is_some_and(|gone| !gone.contains(g)) && !self.lock_lost(g);
         let shared = gear.lock.is_some()
-            || self.gears.iter().any(|(g, other)| g != id && !gear.joint.is_empty() && other.joint == gear.joint && there(g));
+            || (there(id) && self.gears.iter().any(|(g, other)| g != id && !gear.joint.is_empty() && other.joint == gear.joint && there(g)));
         let links = self.rule_links().map(|l| (&*l.a, &*l.b, &*l.kind));
         Some(EditTies::from_links(id, gear.joint.to_string(), links, shared, None))
     }
@@ -530,11 +593,59 @@ fn find_named<'c>(components: &'c str, quoted: &str) -> Vec<Listed<'c>> {
         .collect()
 }
 
-/// The most bytes of `component.list` the hook looks through to confirm the gears near the one in
-/// the dialog, all the names it looks for together ([`Design::confirm`]): about 500,000 fuel. In a
+/// The most bytes of `component.list` and `joint.list` the hook looks through to confirm the gears
+/// near the one in the dialog and their links, all the names it looks for together
+/// ([`Design::confirm`]): about 500,000 fuel. In a
 /// larger design, or for a gear with many partners, nothing is confirmed, so no link narrows or
 /// greys anything there and the entries' refusals stay the guard (`just hook-check` pins the fuel).
 pub const CONFIRM_MAX: usize = 200_000;
+
+/// The largest `joint.list` reply the hook reads to confirm SolidCraft's links and locks, in
+/// bytes (each placement about 27 bytes, each joint about 800, each link about 100); above it
+/// nothing is confirmed ([`Design::confirm`]).
+pub const JOINTS_MAX: usize = 400_000;
+
+#[derive(Deserialize)]
+struct ListedLink<'a> {
+    a: u64,
+    b: u64,
+    #[serde(borrow)]
+    coupling: Coupling<'a>,
+}
+
+#[derive(Deserialize)]
+struct Coupling<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+}
+
+/// What the entries read of `joint.list` (`store::read_joints`), for the joints named `names`
+/// only: each one's id, found by its name in the text (a joint object is `{..., "id": N, "name":
+/// ...}`, its id the key before its name; about 2.5 fuel a byte for each name), and every link
+/// (the `links` array, parsed alone). A name not found is a joint SolidCraft no longer holds. None
+/// when the text cannot be read so.
+fn read_joint_list(text: &str, names: &BTreeSet<&str>) -> Option<crate::store::Joints> {
+    let mut ids = BTreeMap::new();
+    for name in names {
+        let quoted = serde_json::to_string(name).ok()?;
+        for (at, _) in text.match_indices(quoted.as_str()) {
+            let Some(key) = text[..at].trim_end().strip_suffix(':').map(str::trim_end) else { continue };
+            let Some(before) = key.strip_suffix("\"name\"") else { continue };
+            let before = before.trim_end().strip_suffix(',')?.trim_end();
+            let digits = before.rsplit(':').next()?.trim();
+            let id: u64 = digits.parse().ok()?;
+            if !before[..before.len() - digits.len()].trim_end().strip_suffix(':')?.trim_end().ends_with("\"id\"") {
+                return None;
+            }
+            ids.insert(name.to_string(), id);
+        }
+    }
+    let at = text.find("\"links\"")?;
+    let rest = text[at + 7..].trim_start().strip_prefix(':')?;
+    let links: Vec<ListedLink> = serde_json::Deserializer::from_str(rest).into_iter().next()?.ok()?;
+    let links = links.iter().map(|l| (l.a, l.b, l.coupling.kind.to_string())).collect();
+    Some(crate::store::Joints { ids, links, ratios: Vec::new() })
+}
 
 /// Whether the hook has anything to say without reading the design: Mate Gear always, Create
 /// Gear only as Edit Gear (with a `gear_id`), so a new gear's dialog and a script's Create make
@@ -609,7 +720,7 @@ fn create_worm_patch(values: &Value) -> Option<Value> {
 
 /// The hook's reply for `entry` with the dialog's `values`, the text of the design's
 /// `storage.get` reply and, for Edit Gear, of `component.list {compact: true}`.
-pub fn update_fields(entry: &str, values: &Value, storage: &str, components: Option<&str>) -> Value {
+pub fn update_fields(entry: &str, values: &Value, storage: &str, components: Option<&str>, joint_list: &mut dyn FnMut() -> Option<String>) -> Value {
     let mut reply = empty_reply(entry, values);
     let Some(mut design) = Design::read(storage) else { return reply };
     // the gear in the dialog: the gears near it are confirmed in the design
@@ -618,7 +729,7 @@ pub fn update_fields(entry: &str, values: &Value, storage: &str, components: Opt
         _ => edit_id(values).map(String::from),
     };
     if let Some(id) = &focus {
-        design.confirm(id, components);
+        design.confirm(id, components, joint_list);
     }
     match entry {
         "mate" => {
@@ -834,8 +945,15 @@ fn mate_choices(design: &Design, values: &Value, reply: &mut Value) {
     }
     let Some(&(_, relation)) = RELATIONS.iter().find(|(name, _)| *name == current).filter(|(name, _)| offered.contains(name)) else { return };
     if relation == Relation::Meshes {
-        let (field, hint) = if picked.gear_type == GearType::Rack { ("angle", PLACED_ALONG_THE_RACK) } else { ("rack_offset", FOR_A_PICKED_RACK) };
-        reply[field] = json!({"enabled": false, "hint": hint});
+        let (field, hint, clear) = if picked.gear_type == GearType::Rack {
+            ("angle", PLACED_ALONG_THE_RACK, ANGLE_NOT_USED)
+        } else {
+            ("rack_offset", FOR_A_PICKED_RACK, OFFSET_NOT_USED)
+        };
+        // greyed only while it holds 0: a value left in it stays open, so it can be cleared once
+        // (Mate does not use it, and says so: angle_ignored, rack_offset_ignored)
+        let zero = values.get(field).is_none_or(|v| v.as_f64() == Some(0.0));
+        reply[field] = if zero { json!({"enabled": false, "hint": hint}) } else { json!({"hint": clear}) };
     }
     let partner = if relation == Relation::WormDrive {
         None
@@ -920,7 +1038,7 @@ fn driven(design: &Design, id: &str) -> bool {
     let mut node = vec![id];
     let mut i = 0;
     while i < node.len() {
-        for l in design.rule_links().filter(|l| l.kind == kinds::SHAFT) {
+        for l in design.links.iter().filter(|l| l.kind == kinds::SHAFT) {
             for (x, y) in [(&*l.a, &*l.b), (&*l.b, &*l.a)] {
                 if x == node[i] && !node.contains(&y) {
                     node.push(y);
@@ -930,7 +1048,7 @@ fn driven(design: &Design, id: &str) -> bool {
         i += 1;
     }
     let is_worm = |g: &str| design.gears.get(g).is_some_and(|g| g.spec.gear_type == "worm");
-    design.rule_links().any(|l| match &*l.kind {
+    design.links.iter().any(|l| match &*l.kind {
         kinds::SHAFT => false,
         kinds::WORM => {
             let wheel = if is_worm(&l.a) { &*l.b } else { &*l.a };
@@ -956,7 +1074,7 @@ fn mate_hint(design: &Design, values: &Value) -> Option<(&'static str, Vec<Strin
     let wheel_picked = picked_spec.kind().is_some_and(|k| crate::mate::takes_a_worm(&k.gear_type));
     if let (Some(kind), Some((_, r))) = (picked_spec.kind(), RELATIONS.iter().find(|(name, _)| *name == relation)) {
         let partner = PARTNER_TYPES.iter().find(|(name, _)| *name == gear_type).and_then(|(_, t)| t.as_ref()).filter(|_| !worm_drive);
-        if let Err(e) = choice_rules(&picked_id, &kind, &design.ties(&picked_id), *r, partner, by_ratio, "gear") {
+        if let Err(e) = choice_rules(&picked_id, &kind, &design.hint_ties(&picked_id), *r, partner, by_ratio, "gear") {
             // a picked wheel's worm drive is sized by the worm's starts: said there
             let on = if worm_drive && wheel_picked && !by_ratio { "starts" } else { field };
             return Some((on, vec![capitalised(&e.reason)]));
@@ -1424,18 +1542,51 @@ mod tests {
         json!({"components": components}).to_string()
     }
 
+    /// A `joint.list` reply of the gears and links in `s` as Gears makes them: each gear's axis
+    /// joint (and its lock), and SolidCraft's coupling of each meshing link.
+    fn joint_list(s: &str) -> String {
+        let doc: Value = serde_json::from_str(s).unwrap();
+        let gears = doc["document"]["gears"].as_object().cloned().unwrap_or_default();
+        let mut names: Vec<String> = Vec::new();
+        for r in gears.values() {
+            for key in ["joint", "lock"] {
+                if let Some(n) = r[key].as_str().filter(|n| !names.contains(&n.to_string())) {
+                    names.push(n.to_string());
+                }
+            }
+        }
+        let id = |name: &str| names.iter().position(|n| n == name).map(|i| i as u64 + 1);
+        let joints: Vec<Value> = names.iter().map(|n| json!({"id": id(n), "name": n})).collect();
+        let links: Vec<Value> = doc["document"]["links"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| {
+                let coupling = crate::store::coupling_of(l["kind"].as_str()?)?;
+                let joint = |g: &str| gears.get(g).and_then(|r| id(r["joint"].as_str()?));
+                let (mut a, mut b) = (l["a"].as_str()?, l["b"].as_str()?);
+                // SolidCraft's worm link starts at the worm, whichever gear was picked
+                if gears.get(b).is_some_and(|r| r["spec"]["type"] == "worm") {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                Some(json!({"a": joint(a)?, "b": joint(b)?, "coupling": {"type": coupling}}))
+            })
+            .collect();
+        json!({"joints": joints, "links": links}).to_string()
+    }
+
     fn listing(s: &str) -> String {
         listing_without(s, &[])
     }
 
     fn mate(values: Value, s: &str) -> Value {
-        let reply = update_fields("mate", &values, s, Some(&listing(s)));
+        let reply = update_fields("mate", &values, s, Some(&listing(s)), &mut || Some(joint_list(s)));
         check_reply("mate", &values, &reply);
         reply
     }
 
     fn edit(values: Value, s: &str) -> Value {
-        let reply = update_fields("create", &values, s, Some(&listing(s)));
+        let reply = update_fields("create", &values, s, Some(&listing(s)), &mut || Some(joint_list(s)));
         check_reply("create", &values, &reply);
         reply
     }
@@ -1524,10 +1675,10 @@ mod tests {
     #[test]
     fn create_without_links_says_nothing() {
         let s = storage(&[("g1", json!({"teeth": 20}))], &[]);
-        assert_eq!(update_fields("create", &json!({"teeth": 30}), &s, None), create_types());
+        assert_eq!(update_fields("create", &json!({"teeth": 30}), &s, None, &mut || None), create_types());
         assert_eq!(edit(json!({"gear_id": "g1", "teeth": 30}), &s)["teeth"], json!({"hint": ""}));
-        assert_eq!(update_fields("create", &json!({"teeth": 30}), r#"{"document": null}"#, None), create_types());
-        assert_eq!(update_fields("list", &json!({}), &owner(), None), json!({}));
+        assert_eq!(update_fields("create", &json!({"teeth": 30}), r#"{"document": null}"#, None, &mut || None), create_types());
+        assert_eq!(update_fields("list", &json!({}), &owner(), None, &mut || None), json!({}));
     }
 
     #[test]
@@ -1540,7 +1691,7 @@ mod tests {
             {"name": "C g3", "occurrences": [{"id": 9, "name": "C g3:1", "transform": turned}]}
         ]})
         .to_string();
-        let reply = update_fields("create", &json!({"gear_id": "g3", "teeth": 38}), &s, Some(&list));
+        let reply = update_fields("create", &json!({"gear_id": "g3", "teeth": 38}), &s, Some(&list), &mut || None);
         check_reply("create", &json!({"gear_id": "g3", "teeth": 38}), &reply);
         // (98, 0, 0) turned to (0, 98, 0), then moved to (5, 98, 0): as Edit's form shows it
         assert_eq!((&reply["pos_x"], &reply["pos_y"], &reply["pos_z"], &reply["axis"]),
@@ -1551,13 +1702,13 @@ mod tests {
         assert_eq!(shown.origin, [5.0, 98.0, 0.0]);
         // an identity placement leaves out its transform: the saved position
         let list = json!({"components": [{"name": "C g3", "occurrences": [{"id": 9, "name": "C g3:1"}]}]}).to_string();
-        let reply = update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&list));
+        let reply = update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&list), &mut || None);
         assert_eq!(reply["pos_x"], json!({"default": 98.0}));
         // its placement not found, or found twice: no position default
         for list in [json!({"components": []}), json!({"components": [
             {"name": "C g3", "occurrences": [{"name": "C g3:1"}]}, {"name": "C g3", "occurrences": [{"name": "C g3:1"}]}]})]
         {
-            let reply = update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&list.to_string()));
+            let reply = update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&list.to_string()), &mut || None);
             assert!(reply.get("pos_x").is_none(), "{reply}");
         }
         // among many components of any kind, also printed with spaces: only g3's placement is read
@@ -1567,16 +1718,16 @@ mod tests {
         let list = json!({"components": components});
         for text in [list.to_string(), serde_json::to_string_pretty(&list).unwrap()] {
             assert!(text.len() > 200_000);
-            let reply = update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&text));
+            let reply = update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&text), &mut || None);
             assert_eq!((&reply["pos_x"], &reply["pos_y"]), (&json!({"default": 5.0}), &json!({"default": 98.0})));
         }
         // the name only as a component's, or as another key's value: not a placement
         let list = json!({"components": [{"name": "C g3:1", "occurrences": []}, {"name": "x", "note": "C g3:1", "occurrences": []}]}).to_string();
-        assert!(update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&list)).get("pos_x").is_none());
+        assert!(update_fields("create", &json!({"gear_id": "g3"}), &s, Some(&list), &mut || None).get("pos_x").is_none());
         // a gear with no mesh still gets its position
         let s = storage(&[("g1", json!({"teeth": 20, "pos_z": -4}))], &[]);
         let list = json!({"components": [{"name": "C g1", "occurrences": [{"name": "C g1:1"}]}]}).to_string();
-        let reply = update_fields("create", &json!({"gear_id": "g1"}), &s, Some(&list));
+        let reply = update_fields("create", &json!({"gear_id": "g1"}), &s, Some(&list), &mut || None);
         assert_eq!((&reply["teeth"], &reply["pos_z"]), (&json!({"hint": ""}), &json!({"default": -4.0})));
     }
 
@@ -1760,7 +1911,7 @@ mod tests {
         assert_eq!(reply["worm_diameter"]["default"], 15.0);
         assert_eq!(reply["worm_diameter"]["hint"], "Lead 4.712 mm, lead angle 5.71°");
         assert_eq!(empty_reply("create", &json!({"type": "spur"})), create_types());
-        assert_eq!(update_fields("create", &json!({"type": "worm"}), "{}", None)["worm_diameter"]["default"], 20.0);
+        assert_eq!(update_fields("create", &json!({"type": "worm"}), "{}", None, &mut || None)["worm_diameter"]["default"], 20.0);
     }
 
     /// Edit Gear of a worm: its pair on Starts with the starts in the dialog, and what a new thread
@@ -1822,6 +1973,11 @@ mod tests {
             ],
             &[("g1", "g2", "worm"), ("g1", "g3", "shaft")],
         );
+        // g3 turns on g1's axis joint, locked to it, as Mate makes a gear on a shaft
+        let mut doc: Value = serde_json::from_str(&s).unwrap();
+        doc["document"]["gears"]["g3"]["joint"] = json!("g1 Axis");
+        doc["document"]["gears"]["g3"]["lock"] = json!("g3 Shaft");
+        let s = doc.to_string();
         assert_eq!(hint(&mate(json!({"gear_id": "g3", "relation": "worm_drive"}), &s), "starts"), capitalised(&crate::mate::driven_wheel("g3")));
         assert_eq!(hint(&mate(json!({"gear_id": "g1", "relation": "worm_drive"}), &s), "starts"), "Gear g1 already has its worm g2");
     }
@@ -1978,6 +2134,27 @@ mod tests {
         assert!(joined.starts_with("First · A line") && joined.len() <= HINT_MAX && joined.ends_with(" more"), "{joined}");
     }
 
+    /// Angle for a picked rack (and Offset along the rack for another gear) is greyed only while
+    /// it holds 0: a value left in it stays open with a hint, so the person can clear it.
+    #[test]
+    fn a_greyed_field_holding_a_value_stays_open() {
+        let s = storage(&[("g1", json!({"teeth": 20})), ("g2", json!({"type": "rack", "form": "straight", "teeth": 20, "pos_x": 100}))], &[]);
+        assert_eq!(mate(json!({"gear_id": "g2"}), &s)["angle"], json!({"enabled": false, "hint": PLACED_ALONG_THE_RACK}));
+        assert_eq!(mate(json!({"gear_id": "g2", "angle": 30}), &s)["angle"], json!({"hint": ANGLE_NOT_USED}));
+        assert_eq!(mate(json!({"gear_id": "g1", "rack_offset": 0}), &s)["rack_offset"], json!({"enabled": false, "hint": FOR_A_PICKED_RACK}));
+        assert_eq!(mate(json!({"gear_id": "g1", "rack_offset": 5}), &s)["rack_offset"], json!({"hint": OFFSET_NOT_USED}));
+    }
+
+    /// With nothing confirmed (no components or joints read) nothing is narrowed, but the hint
+    /// still names the ties from the saved links: a wheel that has its worm says so under Worm drive.
+    #[test]
+    fn unconfirmed_ties_still_say_why() {
+        let s = storage(&[("g1", json!({"type": "worm"})), ("g2", json!({"type": "worm_wheel", "teeth": 40, "face_width": 12, "pos_x": 50}))], &[("g1", "g2", "worm")]);
+        let reply = update_fields("mate", &json!({"gear_id": "g2", "relation": "worm_drive"}), &s, None, &mut || None);
+        assert_eq!(reply["starts"]["hint"], "Gear g2 already has its worm g1", "{reply}");
+        assert!(reply["relation"]["choices"].as_array().unwrap().contains(&json!("worm_drive")), "{reply}");
+    }
+
     #[test]
     fn a_compound_shaft_in_mate() {
         // g1 z20 - g2 z40, g3 z15 on g2's shaft: a partner of 45 teeth on g3
@@ -2073,12 +2250,12 @@ mod tests {
         let s = owner();
         let empty = mate_says("teeth", "");
         assert_eq!(mate(json!({"gear_id": "g9"}), &s), empty);
-        assert_eq!(update_fields("mate", &json!([1, 2]), &s, None), empty);
+        assert_eq!(update_fields("mate", &json!([1, 2]), &s, None, &mut || None), empty);
         assert_eq!(mate(json!({"gear": [{"type": "body", "name": "Body1"}]}), &s), empty);
-        assert_eq!(update_fields("mate", &json!({"gear_id": "g1"}), r#"{"document": "x"}"#, None), empty);
-        assert_eq!(update_fields("mate", &json!({"gear_id": "g1"}), r#"{"format": 9, "plugin_format": 1}"#, None), empty);
+        assert_eq!(update_fields("mate", &json!({"gear_id": "g1"}), r#"{"document": "x"}"#, None, &mut || None), empty);
+        assert_eq!(update_fields("mate", &json!({"gear_id": "g1"}), r#"{"format": 9, "plugin_format": 1}"#, None, &mut || None), empty);
         // a ratio that cannot be read: no pair, but the choices of the picked gear
         assert_eq!(sizes(&mate(json!({"gear_id": "g1", "ratio": "x", "size_by": "ratio"}), &s)), empty);
-        assert_eq!(update_fields("create", &json!({"gear_id": "g1"}), "not json", Some("not json")), json!({"teeth": {"hint": ""}}));
+        assert_eq!(update_fields("create", &json!({"gear_id": "g1"}), "not json", Some("not json"), &mut || None), json!({"teeth": {"hint": ""}}));
     }
 }

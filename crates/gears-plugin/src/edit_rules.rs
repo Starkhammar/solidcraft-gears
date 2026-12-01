@@ -904,7 +904,8 @@ mod tests {
             let storage = json!({"document": host.document, "format": 1, "plugin_format": 1, "read_only": false}).to_string();
             let values = with(&form, json!({"gear_id": id}));
             let listed = crate::host::Host::run(&mut host, "component.list", json!({"compact": true})).unwrap().to_string();
-            let reply = crate::dialog::update_fields("create", &values, &storage, Some(&listed));
+            let joints = crate::host::Host::run(&mut host, "joint.list", json!({})).unwrap().to_string();
+            let reply = crate::dialog::update_fields("create", &values, &storage, Some(&listed), &mut || Some(joints.clone()));
             crate::dialog::check_reply("create", &values, &reply);
             let hints: Vec<&str> = reply.as_object().unwrap().values().filter(|p| p["enabled"] == false).filter_map(|p| p["hint"].as_str()).collect();
             let run = |change: &Value| {

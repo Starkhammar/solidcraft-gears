@@ -1721,20 +1721,30 @@ with Gears itself (`just hook-check`, the plugin cases).
   relation gets the plain wheel as Wheel's default, and SolidCraft applies it although Wheel was
   hidden (Meshes with) when the hook ran (`just hook-check`, a worm deleted its wheel's component
   and given 2 starts).
-- **Links to gears deleted by hand.** The saved gears data keeps them until the next Create, Mate
-  or Edit saves it again, after reconciling with the design. Before a link narrows or greys
-  anything, the hook confirms that the gears near the one in the dialog are still there as the
-  entries' reconcile judges it (`store::gear_is_there`: the component of the stored name, by
-  placement id when saved, with a body), by looking for each of their component names in
-  `component.list {compact: true}` (`dialog::find_named`, about 2.5 fuel a byte); it does so only
-  when those names times the reply's bytes are at most 200,000 (`dialog::CONFIRM_MAX`), and
-  otherwise lets no link narrow or grey anything (the entries' refusals remain). Seen on
-  `worm-drive.sc` with the worm's component deleted: Mate on the wheel with Worm drive builds a
-  worm as before 0.4.0 (`just hook-check`). Measured (solidcraft-cli 0.53.0, fuel bisected to
-  10,000): a chain of 70 gears with placements of 191,682 bytes, Mate on the last gear 3,710,000
-  and Edit of it 4,190,000 (each confirming one neighbour); at the limits above, where nothing is
-  confirmed, Edit of the star's hub 4,500,000, of the chain's last gear 4,160,000, Mate
-  2,900,000.
+- **Links to gears deleted by hand, and links SolidCraft no longer holds.** The saved gears data
+  keeps them until the next Create, Mate or Edit saves it again, after reconciling with the design
+  and checking the links against `joint.list`. Before a tie (a worm, a driving link, a shaft, a
+  lock) narrows or greys anything, the hook confirms both with the entries' own predicates: that
+  the gears near the one in the dialog are still there (`store::gear_is_there`: the component of
+  the stored name, by placement id when saved, with a body), looking up each component name in
+  `component.list {compact: true}`; and that SolidCraft still holds each link and lock
+  (`store::link_held`, `store::lock_lost`, `store::joint_driven`, as `check_links` and Mate's
+  ties read them), looking up the gears' joint names in `joint.list` and parsing only its
+  `links` array (`dialog::find_named`, `read_joint_list`; about 2.5 fuel a byte for each name).
+  It does so only when the names times the bytes of the two replies come to at most 200,000
+  (`dialog::CONFIRM_MAX`); otherwise no tie narrows or greys anything, the entries' refusals
+  remain, and a hint names the ties from the saved links (only words). In a design of gears only
+  (a gear about 300 bytes of `component.list` and 500 of `joint.list`), a gear with 1 to 3 other
+  gears near it (its partners, the gears on its shaft and theirs) is confirmed in any design the
+  hook reads (60 to 70 gears), one with 5 up to about 44 gears in the design, 10 up to about 23,
+  20 up to about 12; each other component counts about 190 and 27 bytes more. Seen on
+  `worm-drive.sc` with the worm's component deleted, and on `helical-for-worm-base.sc` after Mate
+  and `joint.delete {link: 0}`: Mate on the wheel (on the formerly driven gear) with Worm drive
+  takes it as before 0.4.0 (`just hook-check`). Measured (solidcraft-cli 0.53.0, fuel bisected to
+  10,000), a chain of 70 gears with placements of 140,916 bytes and joints of 19,116 (179,148 of
+  200,000 looked through): Mate on the last gear 4,000,000, Edit of it 4,470,000; at the limits
+  above, where nothing is confirmed, Edit of the star's hub 4,490,000, of the chain's last gear
+  4,140,000, Mate 2,900,000. A hook run there takes 94 to 152 ms.
 - **Not seen headless (owner checks).** How the app draws a greyed row and its hint, a narrowed
   list, and what the open dialog does when the current choice leaves the list (the plugin
   reference: a conditional default or the first available option, for `x-solidcraft-when`; for the

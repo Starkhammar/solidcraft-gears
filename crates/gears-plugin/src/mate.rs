@@ -582,8 +582,7 @@ pub(crate) fn takes_a_worm(gear_type: &GearType) -> bool {
 /// reads them from the saved links of gears it has confirmed are there (`crate::dialog`), held to
 /// these by `the_hook_offers_what_mate_takes`.
 pub(crate) fn picked_ties(store: &Store, joints: &Joints, picked: &Picked) -> Ties {
-    let joint = joints.ids.get(&picked.record.joint);
-    Ties { worm: worm_of(store, &picked.id), driven: joint.is_some_and(|j| joints.links.iter().any(|(_, b, _)| b == j)) }
+    Ties { worm: worm_of(store, &picked.id), driven: crate::store::joint_driven(&picked.record.joint, joints) }
 }
 
 /// The rules of Mate Gear that the kind of the picked gear `id` (its type and form, a worm's
@@ -2697,7 +2696,8 @@ mod tests {
     fn hook(host: &FakeHost, values: &Value) -> Value {
         let storage = json!({"document": host.document, "format": 1, "plugin_format": 1, "read_only": false}).to_string();
         let listed = host.clone().run("component.list", json!({"compact": true})).unwrap().to_string();
-        let reply = crate::dialog::update_fields("mate", values, &storage, Some(&listed));
+        let joints = host.clone().run("joint.list", json!({})).unwrap().to_string();
+        let reply = crate::dialog::update_fields("mate", values, &storage, Some(&listed), &mut || Some(joints.clone()));
         crate::dialog::check_reply("mate", values, &reply);
         reply
     }
@@ -2756,7 +2756,8 @@ mod tests {
         let listed = host.clone().run("component.list", json!({"compact": true})).unwrap().to_string();
         let mut values = form.clone();
         values["gear_id"] = json!("g1");
-        let reply = crate::dialog::update_fields("create", &values, &storage, Some(&listed));
+        let joints = host.clone().run("joint.list", json!({})).unwrap().to_string();
+        let reply = crate::dialog::update_fields("create", &values, &storage, Some(&listed), &mut || Some(joints.clone()));
         crate::dialog::check_reply("create", &values, &reply);
         for t in ["ring", "worm"] {
             assert!(offers(&reply, "type", t), "{t}: {reply}");
@@ -2772,6 +2773,64 @@ mod tests {
         execute(&mut host, "create", &json!({"type": "worm", "bore_type": "none"})).unwrap();
         execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "wheel_kind": "plain"})).unwrap();
         assert!(!offers(&hook(&host, &json!({"gear_id": "g2", "relation": "same_shaft", "type": "spur"})), "relation", "worm_drive"));
+    }
+
+    /// The hook's reply for the Edit form of gear `id` on `host`'s design, and that form.
+    fn edit_hook(host: &FakeHost, id: &str) -> (Value, Value) {
+        let mut host = host.clone();
+        let form = execute(&mut host, "edit", &json!({"gear_id": id})).unwrap()["params"].clone();
+        let storage = json!({"document": host.document, "format": 1, "plugin_format": 1, "read_only": false}).to_string();
+        let listed = host.run("component.list", json!({"compact": true})).unwrap().to_string();
+        let joints = host.run("joint.list", json!({})).unwrap().to_string();
+        let mut values = form.clone();
+        values["gear_id"] = json!(id);
+        let reply = crate::dialog::update_fields("create", &values, &storage, Some(&listed), &mut || Some(joints.clone()));
+        crate::dialog::check_reply("create", &values, &reply);
+        (reply, form)
+    }
+
+    /// A link or lock SolidCraft no longer holds (deleted in SolidCraft, the gears kept) narrows
+    /// and greys nothing, as Mate and Edit, which check the links first, take the choice: a
+    /// helical gear whose driving link was deleted takes a worm, and its former partner edits its
+    /// module freely; a gear whose shaft partner lost its lock may become a ring.
+    #[test]
+    fn a_link_solidcraft_lost_narrows_nothing() {
+        let lead = json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "bore_type": "none"});
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &lead).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "teeth": 40, "bore_type": "none"})).unwrap();
+        // the control: held, g2 is driven and g1's module is shared
+        assert!(!offers(&hook(&host, &json!({"gear_id": "g2", "relation": "same_shaft", "type": "spur"})), "relation", "worm_drive"));
+        assert_eq!(edit_hook(&host, "g1").0["module"]["enabled"], false);
+        host.motion_links.clear();
+        let values = json!({"gear_id": "g2", "relation": "worm_drive"});
+        assert!(offers(&hook(&host, &values), "relation", "worm_drive"));
+        let mut run = host.clone();
+        assert_eq!(execute(&mut run, "mate", &values).unwrap()["relation"], "worm_drive");
+        let (reply, form) = edit_hook(&host, "g1");
+        assert!(reply["module"].get("enabled").is_none(), "{reply}");
+        let mut params = form.clone();
+        params["gear_id"] = json!("g1");
+        params["module"] = json!(2.5);
+        params["helix_angle"] = json!(10);
+        let mut run = host.clone();
+        assert!(execute(&mut run, "create", &params).is_ok());
+        // a lost lock: g2 on g1's shaft, its rigid joint deleted
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"bore_type": "none"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "same_shaft", "teeth": 18, "face_width": 10, "bore_type": "none"})).unwrap();
+        assert!(!offers(&edit_hook(&host, "g1").0, "type", "ring"));
+        host.joints.retain(|j| j.name != "g2 Shaft");
+        let (reply, form) = edit_hook(&host, "g1");
+        assert!(offers(&reply, "type", "ring"), "{reply}");
+        let mut params = form.clone();
+        params["gear_id"] = json!("g1");
+        params["type"] = json!("ring");
+        params["form"] = json!("straight");
+        params["teeth"] = json!(60);
+        let mut run = host.clone();
+        let result = execute(&mut run, "create", &params);
+        assert!(!matches!(&result, Err(EntryError::Invalid(e)) if e.field == "type"), "{result:?}");
     }
 
     /// The single source of the choices: for every kind of picked gear (each type and form, a

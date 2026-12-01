@@ -225,6 +225,17 @@ hook-check: build
         echo "hook: FAILED, a 2-start worm's Mate with no relation was given $(jq -c '.[2].result' worm-two.out) (target/hook-check/worm-two.out)"
         exit 1
     fi
+    # a link SolidCraft no longer holds (deleted there, both gears kept): Mate on helical-for-worm-base.sc
+    # makes g2 for g1, the link is deleted, and g2 takes a worm (it is no longer driven)
+    { run "$gears" "$ag" mate '{"gear_id": "g1", "teeth": 40, "bore_type": "none"}'
+      echo '{"command": "joint.delete", "params": {"link": 0}}'
+      run "$half" "$ah" mate '{"gear_id": "g2", "relation": "worm_drive"}'; } | jq -s '{commands: .}' > link-gone.json
+    if solidcraft-cli run link-gone.json --in ../../gears/tests/helical-for-worm-base.sc --results --json-out link-gone.out --quiet 2> link-gone.err \
+        && jq -e '.[2].result.relation == "worm_drive"' link-gone.out > /dev/null; then
+        echo "hook: a gear whose driving link was deleted in SolidCraft takes a worm"
+    else
+        echo "hook: FAILED, a lost link: $(cat link-gone.err) (target/hook-check/link-gone.out)"; exit 1
+    fi
     # a wheel whose worm was deleted by hand (its link still saved) still takes a worm
     { echo '{"command": "component.delete", "params": {"component": "Worm m2 1 start"}}'
       run "$half" "$ah" mate '{"gear_id": "g2", "relation": "worm_drive", "wheel_kind": "plain"}'; } | jq -s '{commands: .}' > worm-gone.json
@@ -237,6 +248,7 @@ hook-check: build
     : > hook-times.txt
     storage_max=$(sed -n 's/^pub const STORAGE_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
     components_max=$(sed -n 's/^pub const COMPONENTS_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
+    confirm_max=$(sed -n 's/^pub const CONFIRM_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
     # $1 shape, $2 small records, $3 filler components: "near" (the placements just under
     # COMPONENTS_MAX), "over" (just over it) or "none", $4 extra gears, $5 the gear to edit or
     # "last": seed, place each gear's component, add the fillers, then Mate on the last gear and
@@ -253,7 +265,7 @@ hook-check: build
         if [ "$3" != none ]; then
             # empty components of about 190 bytes each, to 97 % of the limit or 1 % over it
             have=$(solidcraft-cli exec --in placed-$name.sc component.list '{"compact": true}' | jq -c . | wc -c | tr -d ' ')
-            if [ "$3" = near ]; then want=$((components_max * 97 / 100)); else want=$((components_max * 101 / 100)); fi
+            case "$3" in near) want=$((components_max * 97 / 100));; confirm) want=$((confirm_max * 70 / 100));; *) want=$((components_max * 101 / 100));; esac
             jq -n --argjson k $(( (want - have) / 190 )) '{commands: [range($k) | {command: "component.create", params: {name: "Filler \(.)", parent: "root", activate: false}}]}' > fill-$name.json
             solidcraft-cli run fill-$name.json --in placed-$name.sc --save filled-$name.sc --quiet
             mv filled-$name.sc placed-$name.sc
@@ -281,6 +293,17 @@ hook-check: build
         case "$edit" in "teeth: Pair "*" | at $x, 0.0, 0.0, Z") ;; *) echo "hook: FAILED, Edit on $name says $edit (x $x)"; exit 1;; esac
         echo "hook: $name, $n gears and placements of $cbytes bytes, answered for Mate and Edit (with the position) within fuel 5,000,000 (half the hook's)"
     done
+    # just under the limit of the links' confirmation (dialog::CONFIRM_MAX): Mate on and Edit of the
+    # last gear of the chain look up one component (its neighbour's) and two joints (its own axis
+    # and its neighbour's) in the replies; the seeded design has no joints, so nothing is greyed,
+    # but the whole look is made, within the half fuel
+    large chain true confirm 0 last
+    jbytes=$(solidcraft-cli exec --in placed-$name.sc joint.list '{}' | jq -c . | wc -c | tr -d ' ')
+    looked=$((cbytes + 2 * jbytes))
+    [ "$looked" -le "$confirm_max" ] && [ "$looked" -ge $((confirm_max * 8 / 10)) ] \
+        || { echo "hook: FAILED, $name: $looked bytes to look through, not just under $confirm_max"; exit 1; }
+    case "$edit" in "teeth: Pair "*" | at $x, 0.0, 0.0, Z") ;; *) echo "hook: FAILED, Edit on $name says $edit (x $x)"; exit 1;; esac
+    echo "hook: $name, $n gears, placements of $cbytes bytes and joints of $jbytes ($looked of $confirm_max to look through), confirmed for Mate and Edit within fuel 5,000,000"
     # one gear more than the largest: no hint
     large chain true none 1 last
     if [ "$mate" != none ] || [ "$edit" != none ]; then echo "hook: FAILED, $name says $mate / $edit"; exit 1; fi
