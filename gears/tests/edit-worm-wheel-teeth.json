@@ -36,7 +36,12 @@
             "shaft_angle": 90
           }
         ],
-        "warnings": []
+        "warnings": [
+          {
+            "code": "strong_wheel_rebuilt",
+            "message": "the strong wheel is calculated again where it moves to (about 60 s)"
+          }
+        ]
       }
     },
     "model": {

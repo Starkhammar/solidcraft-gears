@@ -2124,8 +2124,15 @@ preview's note quotes `strong_wheel_seconds`, `STRONG_WHEEL_SECONDS_BASE` [21, 5
 `STRONG_WHEEL_SECONDS_PER_TOOTH` [0.7, 1] s a tooth with 3 and 5 planes, rounded up to 5 s: 50 s
 for the turntable wheel, 130 s for module 5 at 80 teeth, 70 s for module 2 at 17 teeth with 5
 planes (a native test holds it to never more than a third under any wheel of the table, nor under
-the whole Mate run of the turntable wheel, 55 to 72 s, or the edits measured below; an edit that
-also moves a strong wheel takes about a minute more, which the note does not count).
+the whole Mate run of the turntable wheel, 55 to 72 s, or the edits measured below). An edit that
+moves or turns a strong wheel that is already built takes `STRONG_WHEEL_MOVE_SECONDS` 55 s more
+(measured with the turntable pair: a new pitch diameter, the wheel calculated again and moved, 105
+to 107 s; a longer worm, the wheel moved along it, 70 to 75 s; a worm of 2 starts, the wheel
+rebuilt plain and moved, 70 to 75 s): Edit's hints and the edit's warnings quote
+`strong_wheel_edit_seconds`, the build (when the wheel is calculated again) plus that, rounded up
+to 5 s, 105 s and 55 s for those edits. An edit of a strong wheel's own teeth or width builds it
+after its move, which then adds nothing (the turntable wheel given 50 teeth 63 s, made 15 wide 68
+s): that edit quotes `strong_wheel_seconds` alone (60 s and 90 s).
 
 **Pairs on real solids** (the wheel by the plugin at its frame, turned on its joint so that space 0
 faces +x, the worm built and placed as the feasibility pairs were, linked worm-first; the exact

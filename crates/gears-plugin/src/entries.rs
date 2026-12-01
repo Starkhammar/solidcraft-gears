@@ -71,7 +71,7 @@ pub fn execute(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value
 /// checked before any host call.
 fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     // parse_create, with a lone worm wheel refused before its values are checked
-    let params = read_create(raw).map_err(EntryError::Invalid)?;
+    let mut params = read_create(raw).map_err(EntryError::Invalid)?;
     if params.spec.gear_type == GearType::WormWheel && params.gear_id.is_none() && !cfg!(feature = "wheel-check") {
         return Err(EntryError::Invalid(SpecError { field: "type", reason: LONE_WORM_WHEEL.into() }));
     }
@@ -89,12 +89,15 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         _ => None,
     };
     params.spec.validate().map_err(EntryError::Invalid)?;
-    let spec = &params.spec;
     let preview = host.is_preview()?;
     let mut store = match early {
         Some(store) => store,
         None => Store::load(host)?,
     };
+    if let Some(old) = params.gear_id.as_ref().and_then(|id| store.gears.get(id)) {
+        keep_derived(&old.spec, &mut params.spec);
+    }
+    let spec = &params.spec;
     // Gears whose component or body is gone are dropped, and renamed bodies refreshed, before
     // any lookup, and links SolidCraft no longer holds dropped; the save below keeps that.
     store.reconcile(host)?;
@@ -156,8 +159,20 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
             let after = planned.as_ref().ok().and_then(|p| p.as_ref()).map(|f| &f.after);
             notes.extend(check_edit(&store, id, spec, &frames, after).map_err(EntryError::Invalid)?);
             let mut rethreaded = Vec::new();
+            let mut moved_gears: Vec<String> = Vec::new();
             if let Some(f) = planned.map_err(EntryError::Invalid)? {
                 notes.extend(f.overlap_warnings(&store, id, &frames));
+                moved_gears = f.moves.iter().flat_map(|m| m.gears.iter().cloned()).collect();
+                // a strong wheel moved or turned to fit takes SolidCraft a while (one rebuilt is said below)
+                for g in moved_gears.iter().filter(|g| *g != id && !f.rebuilt.iter().any(|(w, _)| w == *g)) {
+                    if let Some(wheel) = store.gears.get(g).map(|r| &r.spec).filter(|s| is_strong_wheel(s)) {
+                        let message = format!(
+                            "strong wheel {g} is moved to fit, which takes SolidCraft about {} s",
+                            gear_math::wheel_sections::strong_wheel_edit_seconds(wheel, false)
+                        );
+                        notes.push(json!({"code": "strong_wheel_moved", "message": message}));
+                    }
+                }
                 let calls = f.prepare(host, &store, &joints, id, spec)?;
                 follow::apply(host, calls)?;
                 followed = Some((f.moved(&frames), f.after.clone(), f.links.clone()));
@@ -165,6 +180,13 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
             }
             let (record, built_notes) = rebuild(host, &store, id, old, spec, &dims, preview)?;
             notes.extend(built_notes);
+            // the edited gear a strong wheel: calculated again on Run, where it now stands (built
+            // after its move, which then costs nothing more: measured 63 s for 50 teeth, 68 s 15 wide)
+            if is_strong_wheel(spec) && !preview {
+                let seconds = gear_math::wheel_sections::strong_wheel_seconds(spec);
+                let what = if moved_gears.iter().any(|g| g == id) { "calculated again where it moves to" } else { "calculated again" };
+                notes.push(json!({"code": "strong_wheel_rebuilt", "message": format!("the strong wheel is {what} (about {seconds} s)")}));
+            }
             // the wheels of a worm whose thread changed, made for the new thread where they now stand
             for (wheel, wheel_spec) in rethreaded {
                 let old_wheel = store.gears[&wheel].clone();
@@ -175,7 +197,11 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
                     }
                     n
                 }));
-                notes.push(json!({"code": "wheel_rebuilt", "message": wheel_rebuilt(&wheel, &wheel_spec, id, preview)}));
+                notes.push(json!({"code": "wheel_rebuilt", "message": wheel_rebuilt(&wheel, &old_wheel.spec, &wheel_spec, id, preview)}));
+                // back to a thread the strong wheel is made for: a plain wheel stays plain
+                if let Some(message) = stays_plain(&wheel, &old_wheel.spec, &wheel_spec) {
+                    notes.push(json!({"code": "wheel_stays_plain", "message": message}));
+                }
                 rebuilt_wheels.push(wheel.clone());
                 store.gears.insert(wheel, rebuilt);
             }
@@ -288,15 +314,57 @@ pub(crate) fn warnings_reply(spec: &GearSpec, dims: &CylDims, notes: Vec<Value>)
     reply
 }
 
-/// What a reply says of wheel `wheel` rebuilt (as `spec`) for worm `worm`'s new thread: a strong
-/// wheel is calculated again, which takes a while (a preview's plain stand-in says so itself).
-fn wheel_rebuilt(wheel: &str, spec: &GearSpec, worm: &str, preview: bool) -> String {
+/// How close an edit's value must come to the stored one to be the same: a worm made for a
+/// picked helical gear stores the module and pitch diameter derived from the gear's (19.99999665679075
+/// for 20), which a script or the form may give rounded.
+const DERIVED_SAME: f64 = 1e-6;
+
+/// An edit of a gear stored as `old` keeps its stored module, pitch diameter, helix angle and
+/// thread share where `new` gives them within [`DERIVED_SAME`]: values derived from another gear
+/// are then not taken as changed (the edit rules lock them on a worm pair), and the gear is
+/// rebuilt with the stored values its partner was made for.
+fn keep_derived(old: &GearSpec, new: &mut GearSpec) {
+    for (stored, given) in [
+        (old.module, &mut new.module),
+        (old.worm_diameter, &mut new.worm_diameter),
+        (old.helix_angle_deg, &mut new.helix_angle_deg),
+        (old.thread_share, &mut new.thread_share),
+    ] {
+        if (stored - *given).abs() <= DERIVED_SAME {
+            *given = stored;
+        }
+    }
+}
+
+/// Whether `spec` is a strong worm wheel.
+fn is_strong_wheel(spec: &GearSpec) -> bool {
+    spec.gear_type == GearType::WormWheel && spec.wheel_kind == WheelKind::Strong
+}
+
+/// What a reply says of wheel `wheel` (`old`) rebuilt (as `spec`) for worm `worm`'s new thread,
+/// where it moves to: a strong wheel is calculated again and moved, which takes a while (a
+/// preview's plain stand-in says so itself); a strong wheel made plain is moved
+/// (`strong_wheel_edit_seconds`).
+fn wheel_rebuilt(wheel: &str, old: &GearSpec, spec: &GearSpec, worm: &str, preview: bool) -> String {
+    use gear_math::wheel_sections::strong_wheel_edit_seconds;
     let what = format!("wheel {wheel} is rebuilt for the new thread of worm {worm}");
     match (&spec.wheel_kind, preview) {
-        (WheelKind::Strong, false) => format!("{what}: the strong wheel is calculated again (about {} s)", gear_math::wheel_sections::strong_wheel_seconds(spec)),
+        (WheelKind::Strong, false) => {
+            format!("{what}: the strong wheel is calculated again and moved (about {} s)", strong_wheel_edit_seconds(spec, true))
+        }
         // a preview's own note says the Run calculates it
-        _ => what,
+        (WheelKind::Strong, true) => what,
+        (WheelKind::Plain, _) if is_strong_wheel(old) => format!("{what} (about {} s)", strong_wheel_edit_seconds(old, false)),
+        (WheelKind::Plain, _) => what,
     }
+}
+
+/// What to say of plain wheel `wheel` (`old`, rebuilt as `spec`) when the new thread is one the
+/// strong wheel is made for: it stays plain, and how to have it calculated.
+pub(crate) fn stays_plain(wheel: &str, old: &GearSpec, spec: &GearSpec) -> Option<String> {
+    let back = old.worm_starts != spec.worm_starts && spec.worm_starts <= gear_math::limits::STRONG_WHEEL_STARTS_MAX;
+    (back && spec.wheel_kind == WheelKind::Plain)
+        .then(|| format!("wheel {wheel} stays plain: choose Strong on wheel {wheel} with Edit Gear to have it calculated again"))
 }
 
 /// Why Edit refuses to make another gear a worm wheel.

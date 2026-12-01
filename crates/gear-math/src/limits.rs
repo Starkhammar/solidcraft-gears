@@ -129,6 +129,13 @@ pub const STRONG_WHEEL_SECONDS_PER_TOOTH: [f64; 2] = [0.7, 1.0];
 /// The fixed part of a strong wheel's time, seconds, with 3 planes and with 5
 /// (`STRONG_WHEEL_SECONDS_PER_TOOTH`).
 pub const STRONG_WHEEL_SECONDS_BASE: [f64; 2] = [21.0, 50.0];
+/// About how long SolidCraft takes to move or turn a strong wheel that is already built, seconds:
+/// an edit that moves one to fit (a worm made longer, a wheel of other teeth or width, a new
+/// thread) takes this much more than the wheel's own build, if any. Measured on solidcraft-cli
+/// 0.53.0 with the turntable pair: a new pitch diameter (the wheel calculated again and moved)
+/// 105 to 107 s against 50 s quoted for the build; a longer worm (the wheel moved along it) 70 to
+/// 75 s; a worm of 2 starts (the wheel rebuilt plain and moved) 70 to 75 s.
+pub const STRONG_WHEEL_MOVE_SECONDS: f64 = 55.0;
 /// The lead angle under which a worm is likely to hold its wheel, degrees (a literature figure,
 /// not measured; quoted by the manual's caution).
 pub const SELF_HOLDING_LEAD_ANGLE: f64 = 6.0;
@@ -433,6 +440,7 @@ mod tests {
             format!("`WHEEL_FIVE_PLANES_TEETH_MIN` {WHEEL_FIVE_PLANES_TEETH_MIN}"),
             format!("`STRONG_WHEEL_SECONDS_BASE` [{}, {}] s", STRONG_WHEEL_SECONDS_BASE[0], STRONG_WHEEL_SECONDS_BASE[1]),
             format!("`STRONG_WHEEL_SECONDS_PER_TOOTH` [{}, {}] s a tooth", STRONG_WHEEL_SECONDS_PER_TOOTH[0], STRONG_WHEEL_SECONDS_PER_TOOTH[1]),
+            format!("`STRONG_WHEEL_MOVE_SECONDS` {STRONG_WHEEL_MOVE_SECONDS} s"),
             format!("{} points a side, at radii i² / {}²", crate::wheel_sections::RADII + 1, crate::wheel_sections::RADII),
         ] {
             assert!(text.contains(&quoted), "commands.md does not say {quoted:?}");

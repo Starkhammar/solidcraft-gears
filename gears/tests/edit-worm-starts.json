@@ -39,7 +39,7 @@
           },
           {
             "code": "wheel_rebuilt",
-            "message": "wheel g2 is rebuilt for the new thread of worm g1"
+            "message": "wheel g2 is rebuilt for the new thread of worm g1 (about 55 s)"
           }
         ]
       }

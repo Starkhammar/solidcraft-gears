@@ -306,6 +306,14 @@ pub fn strong_wheel_seconds(wheel: &GearSpec) -> u32 {
     ((seconds / 5.0).ceil() * 5.0) as u32
 }
 
+/// About how long an edit takes that moves or turns the strong wheel `wheel` (as it is after the
+/// edit), seconds: [`strong_wheel_seconds`] when it is calculated again (`rebuilt`), plus
+/// `STRONG_WHEEL_MOVE_SECONDS`, rounded up to 5 s.
+pub fn strong_wheel_edit_seconds(wheel: &GearSpec, rebuilt: bool) -> u32 {
+    let build = if rebuilt { strong_wheel_seconds(wheel) as f64 } else { 0.0 };
+    (((build + STRONG_WHEEL_MOVE_SECONDS) / 5.0).ceil() * 5.0) as u32
+}
+
 /// The tooth space 0 of `wheel` in each of its planes (`station_heights`), from the lowest up, as
 /// points (x, y) in the wheel's frame: turned so that the space's centre at the mid-plane lies at
 /// `space_zero_angle`.
@@ -866,6 +874,15 @@ mod tests {
             let quoted = strong_wheel_seconds(&GearSpec { teeth, face_width: width, ..GearSpec::default() }) as f64;
             assert!(quoted >= measured * 2.0 / 3.0 && quoted <= measured * 3.0 + 20.0, "z{teeth} {width} mm: {quoted} s for {measured} s");
         }
+        // whole edits that move the turntable's strong wheel (solidcraft-cli 0.53.0): a new pitch
+        // diameter, the wheel calculated again and moved (105 and 107 s); a longer worm, the wheel
+        // moved (70 to 75 s); a worm of 2 starts, the wheel rebuilt plain and moved (70 to 75 s)
+        let turntable = GearSpec { teeth: 40, face_width: 12.0, ..GearSpec::default() };
+        for (rebuilt, measured) in [(true, 105.0), (true, 107.0), (false, 70.0), (false, 75.0)] {
+            let quoted = strong_wheel_edit_seconds(&turntable, rebuilt) as f64;
+            assert!(quoted >= measured * 2.0 / 3.0 && quoted <= measured * 3.0 + 20.0, "rebuilt {rebuilt}: {quoted} s for {measured} s");
+        }
+        assert_eq!((strong_wheel_edit_seconds(&turntable, true), strong_wheel_edit_seconds(&turntable, false)), (105, 55));
         // the turntable wheel, and module 5 at 80 teeth, 30 mm wide
         assert_eq!(strong_wheel_seconds(&GearSpec { teeth: 40, face_width: 12.0, ..GearSpec::default() }), 50);
         assert_eq!(strong_wheel_seconds(&GearSpec { teeth: 80, face_width: 30.0, ..GearSpec::default() }), 130);

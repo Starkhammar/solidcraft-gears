@@ -26,7 +26,12 @@
             ]
           }
         ],
-        "warnings": []
+        "warnings": [
+          {
+            "code": "strong_wheel_rebuilt",
+            "message": "the strong wheel is calculated again where it moves to (about 90 s)"
+          }
+        ]
       }
     },
     "model": {

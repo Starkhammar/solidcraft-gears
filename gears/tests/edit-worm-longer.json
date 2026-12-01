@@ -1,5 +1,5 @@
 {
-  "description": "worm-drive.sc (the turntable worm g1, module 2, 1 start, pitch diameter 20, 40 long on Z from the origin, with its strong wheel g2 of 40 teeth, 12 wide, axis +y through (50, -6, 20); a script sends the wheel's pressure angle, 25, which the schema's default of 20 would otherwise change). The worm 40 -> 60 long: an edit keeps its lower end, so its middle rises 10; the wheel moves 10 along the worm's axis (origin (50, -6, 30)) to keep its mid-plane through the worm's middle, and is turned to mesh. Measured with solidcraft-cli 0.53.0: the worm 16830.0807 mm3, the wheel unchanged (62035.3221 mm3) with its centre of mass at (50, 0, 30); about 70 s (SolidCraft recalculates the moved strong wheel's features).",
+  "description": "worm-drive.sc (the turntable worm g1, module 2, 1 start, pitch diameter 20, 40 long on Z from the origin, with its strong wheel g2 of 40 teeth, 12 wide, axis +y through (50, -6, 20)). The worm 40 -> 60 long: an edit keeps its lower end, so its middle rises 10; the wheel moves 10 along the worm's axis (origin (50, -6, 30)) to keep its mid-plane through the worm's middle, and is turned to mesh. Measured with solidcraft-cli 0.53.0: the worm 16830.0807 mm3, the wheel unchanged (62035.3221 mm3) with its centre of mass at (50, 0, 30); about 70 s (SolidCraft recalculates the moved strong wheel's features), which the warning strong_wheel_moved quotes as about 55 s (STRONG_WHEEL_MOVE_SECONDS).",
   "entry": "create",
   "params": {
     "gear_id": "g1",
@@ -23,7 +23,12 @@
             ]
           }
         ],
-        "warnings": []
+        "warnings": [
+          {
+            "code": "strong_wheel_moved",
+            "message": "strong wheel g2 is moved to fit, which takes SolidCraft about 55 s"
+          }
+        ]
       }
     },
     "model": {

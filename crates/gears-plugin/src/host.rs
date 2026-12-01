@@ -41,7 +41,8 @@ pub struct FakeHost {
     pub calls: Vec<(String, Value)>,
     /// What `plugin.preview` answers.
     pub preview: bool,
-    /// `joint.gear` may give a joint a second link to follow (SolidCraft refuses it): for a test
+    /// `joint.gear` and `joint.rack_pinion` may give a joint a second link to follow (SolidCraft
+    /// refuses it): for a test
     /// of data changed by other means.
     pub loose_links: bool,
     /// The plugin's main document in the design (`storage.get` / `storage.set`).
@@ -430,6 +431,11 @@ impl Host for FakeHost {
                 if ja.id == jb.id {
                     return self.refuse(command, params, "invalid parameters: couple two different joints".into());
                 }
+                // As for `joint.gear`: a joint follows one link at most.
+                if !self.loose_links && self.motion_links.iter().any(|l| l.b == jb.id) {
+                    let message = format!("invalid parameters for `joint.rack_pinion`: {} already follows a motion link: couple it the other way round (as a)", jb.name);
+                    return self.refuse(command, params, message);
+                }
                 let pinion_first = match (ja.kind.as_str(), jb.kind.as_str()) {
                     ("revolute", "slider") => true,
                     ("slider", "revolute") => false,
@@ -621,6 +627,21 @@ mod tests {
                 .unwrap();
         }
         host
+    }
+
+    /// A joint follows one motion link at most, a rack and pinion link's as a gear link's.
+    #[test]
+    fn a_joint_follows_one_link_of_either_kind() {
+        let mut host = two_parts();
+        host.run("component.create", json!({"name": "Rack", "parent": "root", "activate": true})).unwrap();
+        let at = json!({"point": [0.0, 20.0, 0.0], "z": [1.0, 0.0, 0.0]});
+        host.run("joint.as_built", json!({"type": "slider", "a": 0, "b": "Rack:1", "at": at, "name": "Slide"})).unwrap();
+        host.run("joint.rack_pinion", json!({"a": "P1 Axis", "b": "Slide", "radius": 20})).unwrap();
+        assert!(failed(host.run("joint.rack_pinion", json!({"a": "P2 Axis", "b": "Slide", "radius": 20}))).contains("already follows a motion link"));
+        host.run("joint.gear", json!({"a": "P1 Axis", "b": "P2 Axis", "ra": 20, "rb": 20})).unwrap();
+        assert!(failed(host.run("joint.rack_pinion", json!({"a": "Slide", "b": "P2 Axis", "radius": 20}))).contains("already follows a motion link"));
+        host.loose_links = true;
+        host.run("joint.rack_pinion", json!({"a": "P2 Axis", "b": "Slide", "radius": 20})).unwrap();
     }
 
     #[test]

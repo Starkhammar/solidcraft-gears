@@ -61,6 +61,13 @@ pub const MAX_FOLLOW_CALLS: usize = 130;
 /// the host calls of the rebuild of the busiest wheel (`a_wheel_rebuild_takes_at_most_its_share`).
 pub const WHEEL_REBUILD_CALLS: usize = 60;
 
+/// What the edited gear's own rebuild counts against [`MAX_FOLLOW_CALLS`] when it is a strong worm
+/// wheel: its rebuild takes about 45 calls more than the other gears' (56 for the busiest), so an
+/// edit of the busiest strong wheel whose teeth move the most gears the limit allows, with a
+/// manual page shown, stays at least 10 calls under the margin (190 of 200;
+/// `the_worst_worm_edits_stay_within_the_host_call_margin`).
+pub const EDITED_WHEEL_CALLS: usize = 10;
+
 /// The host calls the project allows one run, below the manifest's 256.
 #[cfg(test)]
 const HOST_CALL_MARGIN: usize = 200;
@@ -537,11 +544,14 @@ pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, F
             _ => teeth_move,
         })
         .collect();
-    let calls = moves.len() + links.len() + rebuilt.len() * WHEEL_REBUILD_CALLS;
+    let strong = new.gear_type == GearType::WormWheel && new.wheel_kind == gear_math::spec::WheelKind::Strong;
+    let edited = if strong { EDITED_WHEEL_CALLS } else { 0 };
+    let calls = moves.len() + links.len() + rebuilt.len() * WHEEL_REBUILD_CALLS + edited;
     if calls > MAX_FOLLOW_CALLS {
         let axes = if moves.len() == 1 { "1 gear's axis".to_string() } else { format!("{} gears' axes", moves.len()) };
         let links = if links.len() == 1 { "1 link".to_string() } else { format!("{} links", links.len()) };
-        let wheels = match rebuilt.len() {
+        let own = if strong { format!(", rebuild its strong wheel ({EDITED_WHEEL_CALLS} calls more than another gear's)") } else { String::new() };
+        let wheels = own + &match rebuilt.len() {
             0 => String::new(),
             1 => format!(", rebuild 1 wheel ({WHEEL_REBUILD_CALLS} calls)"),
             k => format!(", rebuild {k} wheels ({WHEEL_REBUILD_CALLS} calls each)"),
@@ -1413,6 +1423,61 @@ mod tests {
         assert!(same_place(&after["g2"], &mated["g2"], 2.0 * PI / 40.0));
     }
 
+    /// A worm made for a picked helical gear stores the module and pitch diameter derived from the
+    /// gear's (19.99999665679075 for 20): an edit giving them rounded to 1e-6 is no change (not a
+    /// new thread, not a locked module), and the worm keeps the stored values.
+    #[test]
+    fn rounded_derived_values_are_no_change() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "bore_type": "none"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "worm_length": 40})).unwrap();
+        let stored = form(&mut host, "g2", json!({}));
+        let (d, m) = (stored["worm_diameter"].as_f64().unwrap(), stored["module"].as_f64().unwrap());
+        assert!(d != 20.0 && (d - 20.0).abs() < 1e-5, "{stored}");
+        let rounded = |v: f64| (v * 1e6).round() / 1e6;
+        let given = with(&stored, json!({"worm_diameter": rounded(d), "module": rounded(m), "worm_length": 44}));
+        let reply = edit(&mut host, "g2", given).unwrap();
+        assert!(reply.get("rebuilt").is_none(), "{reply}");
+        let after = form(&mut host, "g2", json!({}));
+        assert_eq!((&after["worm_diameter"], &after["module"], &after["worm_length"]), (&stored["worm_diameter"], &stored["module"], &json!(44.0)));
+        // a change beyond it is a change: a new thread, refused for the helical gear
+        let e = refusal(edit(&mut host, "g2", with(&stored, json!({"worm_diameter": d + 1e-3}))));
+        assert_eq!(e.field, "worm_diameter");
+    }
+
+    /// What an edit that moves, turns or rebuilds a strong wheel says of its time (SolidCraft takes
+    /// `STRONG_WHEEL_MOVE_SECONDS` to move one, besides its build): a new pitch diameter calculates
+    /// the wheel again and moves it (105 s for the turntable wheel); a longer worm moves it (55 s);
+    /// 2 starts rebuild it plain where it moves (55 s); the wheel's own teeth calculate it again
+    /// where it moves to (its build alone: built after the move); and a worm brought back to 1 start leaves its plain wheel plain, saying how to have
+    /// it calculated.
+    #[test]
+    fn an_edit_that_moves_a_strong_wheel_says_how_long_it_takes() {
+        let says = |reply: &Value, code: &str| -> String {
+            reply["warnings"].as_array().unwrap().iter().find(|w| w["code"] == code).map(|w| w["message"].as_str().unwrap().to_string()).unwrap_or_default()
+        };
+        let mut host = worm_pair(json!({}), json!({}));
+        let reply = edit(&mut host, "g1", worm(json!({"worm_diameter": 24}))).unwrap();
+        assert!(says(&reply, "wheel_rebuilt").ends_with("the strong wheel is calculated again and moved (about 105 s)"), "{reply}");
+        let mut host = worm_pair(json!({}), json!({}));
+        let reply = edit(&mut host, "g1", worm(json!({"worm_length": 50}))).unwrap();
+        assert_eq!(says(&reply, "strong_wheel_moved"), "strong wheel g2 is moved to fit, which takes SolidCraft about 55 s", "{reply}");
+        let mut host = worm_pair(json!({}), json!({}));
+        let reply = edit(&mut host, "g1", worm(json!({"starts": 2}))).unwrap();
+        assert!(says(&reply, "wheel_rebuilt").ends_with("(about 55 s)"), "{reply}");
+        let reply = edit(&mut host, "g1", worm(json!({"starts": 1}))).unwrap();
+        assert_eq!(
+            says(&reply, "wheel_stays_plain"),
+            "wheel g2 stays plain: choose Strong on wheel g2 with Edit Gear to have it calculated again",
+            "{reply}"
+        );
+        let mut host = worm_pair(json!({}), json!({}));
+        let reply = edit(&mut host, "g2", wheel(json!({"teeth": 44}))).unwrap();
+        assert!(says(&reply, "strong_wheel_rebuilt").starts_with("the strong wheel is calculated again where it moves to (about 55 s)"), "{reply}");
+        let reply = edit(&mut host, "g2", wheel(json!({"teeth": 44, "bore_type": "round", "bore_diameter": 5}))).unwrap();
+        assert!(says(&reply, "strong_wheel_rebuilt").starts_with("the strong wheel is calculated again (about "), "{reply}");
+    }
+
     /// The strong wheel 12 -> 15 wide: its mid-plane would rise 1.5 above the worm's middle, so it
     /// moves 1.5 back along its own axis and is turned to mesh: where Mate puts a wheel 15 wide.
     #[test]
@@ -1547,6 +1612,8 @@ mod tests {
             for k in 0..n {
                 execute(&mut host, "mate", &json!({"gear_id": format!("g{}", k + 3), "size_by": "teeth", "teeth": 20, "bore_type": "none"})).unwrap();
             }
+            // a manual page shown, which the edit removes first (its busiest: Hub's)
+            execute(&mut host, "manual", &json!({"topic": "hub"})).unwrap();
             host.calls.clear();
             host
         };
@@ -1570,11 +1637,11 @@ mod tests {
         );
         assert!(built_or_moved_nothing(&host));
         // the wheel's teeth: the chain moves with it, up to the limit
-        let n = MAX_FOLLOW_CALLS - 2;
+        let n = MAX_FOLLOW_CALLS - 2 - EDITED_WHEEL_CALLS;
         let mut host = shape(n);
         let reply = edit(&mut host, "g2", wheel_params.clone()).unwrap();
         assert_eq!(reply["moved"].as_array().unwrap().len(), n + 2, "{reply}");
-        assert!(host.calls.len() < HOST_CALL_MARGIN, "{} host calls", host.calls.len());
+        assert!(host.calls.len() + 10 <= HOST_CALL_MARGIN, "{} host calls", host.calls.len());
         eprintln!("the busiest wheel given other teeth, {n} gears beyond: {} host calls", host.calls.len());
         let mut host = shape(n + 1);
         let e = refusal(edit(&mut host, "g2", wheel_params));
