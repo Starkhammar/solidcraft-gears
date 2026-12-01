@@ -142,7 +142,7 @@ ring-hand-check: build
 # bore, the most gears), Mate on the last gear and Edit of it; a star of the smallest, Edit of its
 # hub (every gear its partner). One gear more than the largest gives no hint, and placements over
 # the limit no position. hook-times.txt keeps each run's time.
-hook-check:
+hook-check: build
     #!/bin/sh
     set -e
     cargo build --release --target wasm32-unknown-unknown -p gears-plugin --features hook-echo --target-dir target/hook-echo
@@ -171,8 +171,8 @@ hook-check:
     printf '%s\n' \
         'teeth: This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1' \
         'ratio: Partner: 19 teeth · This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1' \
-        'teeth: Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3 · A new tooth count moves the partners to fit | at 98.0, 0.0, 0.0, Z' \
-        'teeth: Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1, g3 turns the same way as g1 · g1 turns 1.5 times for each turn of g3 · A new tooth count moves the partners to fit | at 98.0, 0.0, 0.0, Z' \
+        'teeth: A new tooth count moves the partners to fit · Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3 | at 98.0, 0.0, 0.0, Z' \
+        'teeth: A new tooth count moves the partners to fit · Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1, g3 turns the same way as g1 · g1 turns 1.5 times for each turn of g3 | at 98.0, 0.0, 0.0, Z' \
         'none' > owner.expected
     if diff owner.expected owner.txt; then
         echo "hook: Mate (picked and by ratio) and Edit on the owner's train give the expected hints, Edit g3's position, a new gear none"
@@ -212,9 +212,43 @@ hook-check:
     else
         echo "hook: FAILED, a worm asked to mesh: $(cat worm-meshes.err)"; exit 1
     fi
+    # a 2-start worm (its wheel deleted, then given 2 starts by Gears itself) with no relation:
+    # Worm drive and the plain wheel, worked out in the same reply, not the schema's strong one
+    gears="$(cd ../../gears && pwd)"; ag=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
+    { echo '{"command": "component.delete", "params": {"component": "Worm wheel m2 z40 (g2)"}}'
+      run "$gears" "$ag" create '{"gear_id": "g1", "type": "worm", "bore_type": "round", "bore_diameter": 5, "starts": 2}'
+      run "$half" "$ah" mate '{"gear_id": "g1"}'; } | jq -s '{commands: .}' > worm-two.json
+    solidcraft-cli run worm-two.json --in ../../gears/tests/worm-drive.sc --results --json-out worm-two.out --quiet
+    if jq -e '.[2].result.relation == "worm_drive" and .[2].result.wheel_kind == "plain"' worm-two.out > /dev/null; then
+        echo "hook: a 2-start worm's Mate with no relation takes Worm drive and the plain wheel"
+    else
+        echo "hook: FAILED, a 2-start worm's Mate with no relation was given $(jq -c '.[2].result' worm-two.out) (target/hook-check/worm-two.out)"
+        exit 1
+    fi
+    # a link SolidCraft no longer holds (deleted there, both gears kept): Mate on helical-for-worm-base.sc
+    # makes g2 for g1, the link is deleted, and g2 takes a worm (it is no longer driven)
+    { run "$gears" "$ag" mate '{"gear_id": "g1", "teeth": 40, "bore_type": "none"}'
+      echo '{"command": "joint.delete", "params": {"link": 0}}'
+      run "$half" "$ah" mate '{"gear_id": "g2", "relation": "worm_drive"}'; } | jq -s '{commands: .}' > link-gone.json
+    if solidcraft-cli run link-gone.json --in ../../gears/tests/helical-for-worm-base.sc --results --json-out link-gone.out --quiet 2> link-gone.err \
+        && jq -e '.[2].result.relation == "worm_drive"' link-gone.out > /dev/null; then
+        echo "hook: a gear whose driving link was deleted in SolidCraft takes a worm"
+    else
+        echo "hook: FAILED, a lost link: $(cat link-gone.err) (target/hook-check/link-gone.out)"; exit 1
+    fi
+    # a wheel whose worm was deleted by hand (its link still saved) still takes a worm
+    { echo '{"command": "component.delete", "params": {"component": "Worm m2 1 start"}}'
+      run "$half" "$ah" mate '{"gear_id": "g2", "relation": "worm_drive", "wheel_kind": "plain"}'; } | jq -s '{commands: .}' > worm-gone.json
+    if solidcraft-cli run worm-gone.json --in ../../gears/tests/worm-drive.sc --results --json-out worm-gone.out --quiet 2> worm-gone.err \
+        && jq -e '.[1].result.relation == "worm_drive"' worm-gone.out > /dev/null; then
+        echo "hook: a wheel whose worm was deleted by hand takes a worm again"
+    else
+        echo "hook: FAILED, a wheel whose worm was deleted: $(cat worm-gone.err) (target/hook-check/worm-gone.out)"; exit 1
+    fi
     : > hook-times.txt
     storage_max=$(sed -n 's/^pub const STORAGE_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
     components_max=$(sed -n 's/^pub const COMPONENTS_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
+    confirm_max=$(sed -n 's/^pub const CONFIRM_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
     # $1 shape, $2 small records, $3 filler components: "near" (the placements just under
     # COMPONENTS_MAX), "over" (just over it) or "none", $4 extra gears, $5 the gear to edit or
     # "last": seed, place each gear's component, add the fillers, then Mate on the last gear and
@@ -231,7 +265,7 @@ hook-check:
         if [ "$3" != none ]; then
             # empty components of about 190 bytes each, to 97 % of the limit or 1 % over it
             have=$(solidcraft-cli exec --in placed-$name.sc component.list '{"compact": true}' | jq -c . | wc -c | tr -d ' ')
-            if [ "$3" = near ]; then want=$((components_max * 97 / 100)); else want=$((components_max * 101 / 100)); fi
+            case "$3" in near) want=$((components_max * 97 / 100));; confirm) want=$((confirm_max * 70 / 100));; *) want=$((components_max * 101 / 100));; esac
             jq -n --argjson k $(( (want - have) / 190 )) '{commands: [range($k) | {command: "component.create", params: {name: "Filler \(.)", parent: "root", activate: false}}]}' > fill-$name.json
             solidcraft-cli run fill-$name.json --in placed-$name.sc --save filled-$name.sc --quiet
             mv filled-$name.sc placed-$name.sc
@@ -259,6 +293,17 @@ hook-check:
         case "$edit" in "teeth: Pair "*" | at $x, 0.0, 0.0, Z") ;; *) echo "hook: FAILED, Edit on $name says $edit (x $x)"; exit 1;; esac
         echo "hook: $name, $n gears and placements of $cbytes bytes, answered for Mate and Edit (with the position) within fuel 5,000,000 (half the hook's)"
     done
+    # just under the limit of the links' confirmation (dialog::CONFIRM_MAX): Mate on and Edit of the
+    # last gear of the chain look up one component (its neighbour's) and two joints (its own axis
+    # and its neighbour's) in the replies; the seeded design has no joints, so nothing is greyed,
+    # but the whole look is made, within the half fuel
+    large chain true confirm 0 last
+    jbytes=$(solidcraft-cli exec --in placed-$name.sc joint.list '{}' | jq -c . | wc -c | tr -d ' ')
+    looked=$((cbytes + 2 * jbytes))
+    [ "$looked" -le "$confirm_max" ] && [ "$looked" -ge $((confirm_max * 8 / 10)) ] \
+        || { echo "hook: FAILED, $name: $looked bytes to look through, not just under $confirm_max"; exit 1; }
+    case "$edit" in "teeth: Pair "*" | at $x, 0.0, 0.0, Z") ;; *) echo "hook: FAILED, Edit on $name says $edit (x $x)"; exit 1;; esac
+    echo "hook: $name, $n gears, placements of $cbytes bytes and joints of $jbytes ($looked of $confirm_max to look through), confirmed for Mate and Edit within fuel 5,000,000"
     # one gear more than the largest: no hint
     large chain true none 1 last
     if [ "$mate" != none ] || [ "$edit" != none ]; then echo "hook: FAILED, $name says $mate / $edit"; exit 1; fi

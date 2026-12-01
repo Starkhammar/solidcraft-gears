@@ -189,6 +189,20 @@ impl Lock {
 pub(crate) const NOT_INTO_WORM_WHEEL: &str = "a worm wheel is made by Mate Gear from its worm (relation Worm drive): \
      another gear cannot be changed into one";
 
+/// The dialog fields that show a rule key of the edit rules for a gear of `gear_type`: the shift
+/// is its mode and its amount (named by a refusal when the shift is manual, [`check_edit`]); a
+/// worm's teeth are its starts, its helix its pitch diameter's lead angle (a wheel's too) and its
+/// face width its length; any other key is its own field. The dialog hook greys them.
+pub(crate) fn dialog_fields(key: &'static str, gear_type: &GearType) -> Vec<&'static str> {
+    match (key, gear_type) {
+        ("profile_shift", _) => vec!["profile_shift_mode", "profile_shift"],
+        ("teeth", GearType::Worm) => vec!["starts"],
+        ("helix_angle", GearType::Worm | GearType::WormWheel) => vec!["worm_diameter"],
+        ("face_width", GearType::Worm) => vec!["worm_length"],
+        _ => vec![key],
+    }
+}
+
 /// The type rules of an edit of gear `id` from `old` to `new` (on a shaft or not): a worm wheel is
 /// made by Mate only; the joint is kept, and a rack slides where every other gear turns; a ring
 /// has no bore, so it is on no shaft; no worm or worm wheel shares a shaft in this version. A
@@ -536,12 +550,10 @@ pub fn check_edit(
     type_rules(id, &old.gear_type, &new.gear_type, ties.on_shaft)?;
     // The shift's value is shown only for a manual shift; a worm's teeth are its starts, its
     // helix its pitch diameter's lead angle and its face width its length.
-    let shown = |field: &'static str| match (field, &old.gear_type) {
-        ("profile_shift", _) if !matches!(new.shift, ShiftMode::Manual(_)) => "profile_shift_mode",
-        ("teeth", GearType::Worm) => "starts",
-        ("helix_angle", GearType::Worm | GearType::WormWheel) => "worm_diameter",
-        ("face_width", GearType::Worm) => "worm_length",
-        _ => field,
+    let shown = |field: &'static str| match dialog_fields(field, &old.gear_type)[..] {
+        [mode, amount] if matches!(new.shift, ShiftMode::Manual(_)) && mode == "profile_shift_mode" => amount,
+        [first, ..] => first,
+        [] => field,
     };
     if let Some(lock) = locks(id, old, &ties).into_iter().find(|l| l.changes(old, new)) {
         return refuse(shown(lock.key), lock.reason);
@@ -891,7 +903,9 @@ mod tests {
             let form = execute(&mut host, "edit", &json!({"gear_id": id})).unwrap()["params"].clone();
             let storage = json!({"document": host.document, "format": 1, "plugin_format": 1, "read_only": false}).to_string();
             let values = with(&form, json!({"gear_id": id}));
-            let reply = crate::dialog::update_fields("create", &values, &storage, None);
+            let listed = crate::host::Host::run(&mut host, "component.list", json!({"compact": true})).unwrap().to_string();
+            let joints = crate::host::Host::run(&mut host, "joint.list", json!({})).unwrap().to_string();
+            let reply = crate::dialog::update_fields("create", &values, &storage, Some(&listed), &mut || Some(joints.clone()));
             crate::dialog::check_reply("create", &values, &reply);
             let hints: Vec<&str> = reply.as_object().unwrap().values().filter(|p| p["enabled"] == false).filter_map(|p| p["hint"].as_str()).collect();
             let run = |change: &Value| {

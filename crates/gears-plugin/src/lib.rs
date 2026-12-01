@@ -116,7 +116,9 @@ mod wasm {
                     let components = crate::dialog::reads_components(&entry, &values)
                         .then(|| read("component.list", r#"{"compact": true}"#, crate::dialog::COMPONENTS_MAX))
                         .flatten();
-                    crate::dialog::update_fields(&entry, &values, &storage, components.as_deref())
+                    // read only when the hook confirms the links (dialog::JOINTS_MAX)
+                    let mut joints = || read("joint.list", "{}", crate::dialog::JOINTS_MAX);
+                    crate::dialog::update_fields(&entry, &values, &storage, components.as_deref(), &mut joints)
                 }
                 None => crate::dialog::empty_reply(&entry, &values),
             };

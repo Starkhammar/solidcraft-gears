@@ -549,7 +549,15 @@ impl Host for FakeHost {
                 let root_sketches: Vec<&str> = self.root_sketches.iter().map(|(_, n)| n.as_str()).collect();
                 let root_bodies: Vec<&str> = self.root_bodies.iter().map(|(n, _)| n.as_str()).collect();
                 let root = json!({"id": 0, "name": "Untitled", "bodies": root_bodies, "features": [], "sketches": root_sketches, "occurrences": []});
-                let parts: Vec<Value> = std::iter::once(root).chain(parts).collect();
+                let mut parts: Vec<Value> = std::iter::once(root).chain(parts).collect();
+                // `compact: true` gives counts for the lists, as SolidCraft does
+                if params["compact"] == true {
+                    for part in &mut parts {
+                        for key in ["bodies", "features", "sketches"] {
+                            part[key] = json!(part[key].as_array().map_or(0, Vec::len));
+                        }
+                    }
+                }
                 let active = self.active.map_or(0, |i| self.parts[i].id);
                 let path = if self.active.is_some() { self.active_path.clone() } else { Vec::new() };
                 json!({"active": active, "active_path": path, "components": parts})

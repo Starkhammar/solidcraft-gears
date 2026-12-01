@@ -87,10 +87,66 @@ pub struct Untracked {
     pub coupling: String,
 }
 
+/// A component of the design as [`gear_is_there`] reads it: its name, how many bodies it holds and
+/// the ids of its placements.
+pub(crate) struct Listed<'a> {
+    pub name: &'a str,
+    pub bodies: usize,
+    pub occurrences: Vec<u64>,
+}
+
+/// Whether the gear whose record names `component` (and its placement's id, when it has one) is
+/// still in the design whose components are `listed`: by the placement's id when the record has
+/// one (its own component, still of the stored name: a renamed component counts as gone), else
+/// by the component's name; and with a body in it. [`Store::reconcile`] drops a gear that is not;
+/// the dialog hook takes no link to it as a reason to narrow or grey anything (`crate::dialog`).
+pub(crate) fn gear_is_there(component: &str, occurrence_id: Option<u64>, listed: &[Listed]) -> bool {
+    match occurrence_id {
+        Some(id) => listed.iter().any(|c| c.occurrences.contains(&id) && c.name == component && c.bodies > 0),
+        None => listed.iter().filter(|c| c.name == component).any(|c| c.bodies > 0),
+    }
+}
+
+/// Whether SolidCraft still holds the stored link of `kind` between gears `a` and `b` (`gear`
+/// gives a readable gear's axis joint and lock): a meshing link by a coupling of its type between
+/// the two axis joints, either way round; a shaft link by `b`'s lock joint. A link to a gear whose
+/// record cannot be read is kept. [`Store::check_links`] drops the others; the dialog hook lets
+/// only a held link narrow or grey anything (`crate::dialog`).
+pub(crate) fn link_held<'g>(kind: &str, a: &str, b: &str, gear: impl Fn(&str) -> Option<(&'g str, Option<&'g str>)>, joints: &Joints) -> bool {
+    let id_of = |g: &str| gear(g).map(|(joint, _)| joints.ids.get(joint).copied());
+    match (kind, coupling_of(kind)) {
+        (_, Some(wanted)) => match (id_of(a), id_of(b)) {
+            (Some(Some(a)), Some(Some(b))) => {
+                joints.links.iter().any(|(x, y, coupling)| coupling == wanted && ((*x, *y) == (a, b) || (*x, *y) == (b, a)))
+            }
+            (Some(_), Some(_)) => false,
+            _ => true,
+        },
+        // Without a `lock` the gear's `joint` is the base gear's shared axis, not its own.
+        (kinds::SHAFT, _) => match (gear(a), gear(b)) {
+            (Some(_), Some((_, lock))) => lock.is_some_and(|lock| joints.ids.contains_key(lock)),
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+/// Whether a gear on a shaft has lost its `lock` (the rigid joint SolidCraft no longer holds):
+/// [`Store::check_links`] counts it as on no shaft, as does the dialog hook.
+pub(crate) fn lock_lost(lock: Option<&str>, joints: &Joints) -> bool {
+    lock.is_some_and(|lock| !joints.ids.contains_key(lock))
+}
+
+/// Whether a link SolidCraft holds drives the axis joint `joint`: Mate gives no worm to such a
+/// gear (a joint follows one link only), and the dialog hook offers none.
+pub(crate) fn joint_driven(joint: &str, joints: &Joints) -> bool {
+    joints.ids.get(joint).is_some_and(|j| joints.links.iter().any(|(_, b, _)| b == j))
+}
+
 /// The coupling type of SolidCraft's link for a stored link of `kind`: `rack_pinion` for a rack
 /// link, `gear` for the other meshing kinds (none for a shaft link or a kind this version does
 /// not know).
-fn coupling_of(kind: &str) -> Option<&'static str> {
+pub(crate) fn coupling_of(kind: &str) -> Option<&'static str> {
     match kind {
         kinds::GEAR | kinds::CROSSED | kinds::INTERNAL | kinds::WORM => Some("gear"),
         kinds::RACK => Some("rack_pinion"),
@@ -370,6 +426,24 @@ impl Store {
     /// Every component name seen is kept in `component_names`. Nothing is saved here.
     pub fn reconcile(&mut self, host: &mut dyn Host) -> Result<Reconciled, HostError> {
         let reply = host.run("component.list", json!({}))?;
+        let listed: Vec<Listed> = reply["components"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| {
+                Some(Listed {
+                    name: c["name"].as_str()?,
+                    bodies: c["bodies"].as_array().map_or(0, Vec::len),
+                    occurrences: c["occurrences"].as_array().into_iter().flatten().filter_map(|o| o["id"].as_u64()).collect(),
+                })
+            })
+            .collect();
+        self.reconcile_with(&reply, &listed)
+    }
+
+    /// [`Store::reconcile`] with the `component.list` reply read, and its components as
+    /// [`gear_is_there`] reads them.
+    fn reconcile_with(&mut self, reply: &Value, listed: &[Listed]) -> Result<Reconciled, HostError> {
         let mut bodies: BTreeMap<String, Vec<String>> = BTreeMap::new();
         // Each placement id with its component's name and bodies.
         let mut placed: BTreeMap<u64, (String, Vec<String>)> = BTreeMap::new();
@@ -392,24 +466,18 @@ impl Store {
             .collect();
         let mut result = Reconciled::default();
         for (id, record) in self.gears.iter_mut() {
-            // By the placement's id when the record has one: its own component, still of the
-            // stored name (a renamed component counts as gone); else by name.
+            if !gear_is_there(&record.component, record.occurrence_id, listed) {
+                result.dropped.push(id.clone());
+                continue;
+            }
             let own = match record.occurrence_id {
-                Some(occurrence) => placed.get(&occurrence).filter(|(name, _)| *name == record.component).map(|(_, b)| b),
+                Some(occurrence) => placed.get(&occurrence).map(|(_, b)| b),
                 None => bodies.get(&record.component),
             };
-            let names = match own {
-                None => {
-                    result.dropped.push(id.clone());
-                    continue;
-                }
-                Some(names) if names.is_empty() => {
-                    result.dropped.push(id.clone());
-                    continue;
-                }
-                Some(names) if names.contains(&record.body) => continue,
-                Some(names) => names,
-            };
+            let Some(names) = own else { continue };
+            if names.contains(&record.body) {
+                continue;
+            }
             let others: BTreeSet<&str> = claimed.iter().filter(|(g, _)| g != id).map(|(_, b)| b.as_str()).collect();
             let free: Vec<&String> = names.iter().filter(|n| !others.contains(n.as_str())).collect();
             let prefix = format!("{id} ");
@@ -470,29 +538,12 @@ impl Store {
         self.lost_locks = self
             .gears
             .iter()
-            .filter(|(_, r)| r.lock.as_ref().is_some_and(|lock| !joints.ids.contains_key(lock)))
+            .filter(|(_, r)| lock_lost(r.lock.as_deref(), joints))
             .map(|(id, _)| id.clone())
             .collect();
-        let id_of = |gear: &str| Some(joints.ids.get(&self.gears.get(gear)?.joint).copied());
-        let holds = |link: &Link| -> bool {
-            match (link.kind.as_str(), coupling_of(&link.kind)) {
-                (_, Some(wanted)) => match (id_of(&link.a), id_of(&link.b)) {
-                    (Some(Some(a)), Some(Some(b))) => joints
-                        .links
-                        .iter()
-                        .any(|(x, y, coupling)| coupling == wanted && ((*x, *y) == (a, b) || (*x, *y) == (b, a))),
-                    (Some(_), Some(_)) => false,
-                    _ => true,
-                },
-                // Without a `lock` the gear's `joint` is the base gear's shared axis, not its own.
-                (kinds::SHAFT, _) => match (self.gears.contains_key(&link.a), self.gears.get(&link.b)) {
-                    (true, Some(b)) => b.lock.as_ref().is_some_and(|lock| joints.ids.contains_key(lock)),
-                    _ => true,
-                },
-                _ => true,
-            }
-        };
-        let (kept, lost): (Vec<Link>, Vec<Link>) = std::mem::take(&mut self.links).into_iter().partition(|l| holds(l));
+        let gear = |id: &str| self.gears.get(id).map(|r| (r.joint.as_str(), r.lock.as_deref()));
+        let (kept, lost): (Vec<Link>, Vec<Link>) =
+            std::mem::take(&mut self.links).into_iter().partition(|l| link_held(&l.kind, &l.a, &l.b, gear, joints));
         self.links = kept;
         self.untracked = self.untracked_links(joints);
         lost

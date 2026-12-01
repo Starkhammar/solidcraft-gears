@@ -1716,7 +1716,35 @@ with Gears itself (`just hook-check`, the plugin cases).
   schema defaults: its defaults then fill left-out keys. A worm picked in Mate Gear with no
   relation runs as Worm drive (the only relation the hook offers it, as its default) with the
   wheel's 40 teeth (the conditional default of Teeth, which follows it), while the hook's hint was
-  worked out for the schema's Meshes with (`just hook-check`).
+  worked out for the schema's Meshes with (`just hook-check`). The hook therefore works out the
+  fields of the relation it gives as the default in the same reply: a 2-start worm with no
+  relation gets the plain wheel as Wheel's default, and SolidCraft applies it although Wheel was
+  hidden (Meshes with) when the hook ran (`just hook-check`, a worm deleted its wheel's component
+  and given 2 starts).
+- **Links to gears deleted by hand, and links SolidCraft no longer holds.** The saved gears data
+  keeps them until the next Create, Mate or Edit saves it again, after reconciling with the design
+  and checking the links against `joint.list`. Before a tie (a worm, a driving link, a shaft, a
+  lock) narrows or greys anything, the hook confirms both with the entries' own predicates: that
+  the gears near the one in the dialog are still there (`store::gear_is_there`: the component of
+  the stored name, by placement id when saved, with a body), looking up each component name in
+  `component.list {compact: true}`; and that SolidCraft still holds each link and lock
+  (`store::link_held`, `store::lock_lost`, `store::joint_driven`, as `check_links` and Mate's
+  ties read them), looking up the gears' joint names in `joint.list` and parsing only its
+  `links` array (`dialog::find_named`, `read_joint_list`; about 2.5 fuel a byte for each name).
+  It does so only when the names times the bytes of the two replies come to at most 200,000
+  (`dialog::CONFIRM_MAX`); otherwise no tie narrows or greys anything, the entries' refusals
+  remain, and a hint names the ties from the saved links (only words). In a design of gears only
+  (a gear about 300 bytes of `component.list` and 500 of `joint.list`), a gear with 1 to 3 other
+  gears near it (its partners, the gears on its shaft and theirs) is confirmed in any design the
+  hook reads (60 to 70 gears), one with 5 up to about 44 gears in the design, 10 up to about 23,
+  20 up to about 12; each other component counts about 190 and 27 bytes more. Seen on
+  `worm-drive.sc` with the worm's component deleted, and on `helical-for-worm-base.sc` after Mate
+  and `joint.delete {link: 0}`: Mate on the wheel (on the formerly driven gear) with Worm drive
+  takes it as before 0.4.0 (`just hook-check`). Measured (solidcraft-cli 0.53.0, fuel bisected to
+  10,000), a chain of 70 gears with placements of 140,916 bytes and joints of 19,116 (179,148 of
+  200,000 looked through): Mate on the last gear 4,000,000, Edit of it 4,470,000; at the limits
+  above, where nothing is confirmed, Edit of the star's hub 4,490,000, of the chain's last gear
+  4,140,000, Mate 2,900,000. A hook run there takes 94 to 152 ms.
 - **Not seen headless (owner checks).** How the app draws a greyed row and its hint, a narrowed
   list, and what the open dialog does when the current choice leaves the list (the plugin
   reference: a conditional default or the first available option, for `x-solidcraft-when`; for the
