@@ -5,6 +5,6 @@
   "design": "train-deleted-shaft-gear.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "teeth: gear g3's axis joint g3 Axis has a gear link to g1 Axis (gear g1) that Gears does not track, so its teeth cannot change"
+    "message": "teeth: gear g3's axis joint g3 Axis has a gear link to g1 Axis (gear g1) that Gearwright does not track, so its teeth cannot change"
   }
 }

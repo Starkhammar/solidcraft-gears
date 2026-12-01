@@ -317,7 +317,7 @@ impl Store {
         if let (Some(data), Some(plugin)) = (formats.data, formats.plugin) {
             if data > plugin {
                 return Err(failed(format!(
-                    "the gears data in this design was saved by a newer version of Gears (data format {data}, this version reads {plugin}): update the plugin"
+                    "the gears data in this design was saved by a newer version of Gearwright (data format {data}, this version reads {plugin}): update the plugin"
                 )));
             }
         }

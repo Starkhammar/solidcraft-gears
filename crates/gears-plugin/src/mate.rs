@@ -930,7 +930,7 @@ pub(crate) fn pick(store: &Store, joints: &Joints, target: &Target, list: &Value
             }
             (Some(id), _) => id,
             (None, Some(id)) => return Err(unreadable_gear("gear", id)),
-            (None, None) => return Err(refuse("gear", format!("{body} was not made by Gears"))),
+            (None, None) => return Err(refuse("gear", format!("{body} was not made by Gearwright"))),
         },
         Target::Id(id) if store.unreadable.contains_key(id.as_str()) => return Err(unreadable_gear("gear_id", id)),
         Target::Id(id) => store.gears.get_key_value(id.as_str()).map(|(k, _)| k.as_str()).ok_or_else(|| unknown_gear_id(id))?,
@@ -1806,7 +1806,7 @@ mod tests {
     fn same_shaft_refuses_a_pick_it_cannot_use() {
         let mut host = with_g1(json!({}));
         let e = invalid(execute(&mut host, "mate", &json!({"gear": [{"type": "body", "name": "Body1"}], "relation": "same_shaft"})));
-        assert_eq!((e.field, e.reason.as_str()), ("gear", "Body1 was not made by Gears"));
+        assert_eq!((e.field, e.reason.as_str()), ("gear", "Body1 was not made by Gearwright"));
         assert!(built_nothing(&host));
         // an unreadable record
         execute(&mut host, "create", &json!({"pos_x": 50})).unwrap();

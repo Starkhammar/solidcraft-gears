@@ -1,12 +1,12 @@
 {
   "id": "gears",
-  "name": "Gears",
+  "name": "Gearwright",
   "version": "0.4.0",
-  "description": "Make spur, helical, herringbone, double helical, ring, rack and worm gears for 3D printing; mate partners beside, crossed, in a ring, on a rack, as a worm drive or on a shaft, linked to turn together; edit them; a manual explains them.",
+  "description": "Make 3D-printable gears that come out in mesh, linked and checked: spur, helical, herringbone, double helical, ring, rack and worm; mate them beside, crossed, in a ring, on a rack, as a worm drive or on a shaft; edit them; with a manual.",
   "capabilities": ["commands@0.2", "storage@0.1", "forms@0.1", "dialog@0.1"],
   "runtime": {
     "module": "gears.wasm",
-    "ribbon_groups": [{"label": "Gears", "icon": "icons/gear.svg", "entries": ["create", "mate", "edit", "list", "manual"]}],
+    "ribbon_groups": [{"label": "Gearwright", "icon": "icons/gear.svg", "entries": ["create", "mate", "edit", "list", "manual"]}],
     "data_format": 1,
     "commands": [
       "plugin.preview",

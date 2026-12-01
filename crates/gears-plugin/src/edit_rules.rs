@@ -294,7 +294,7 @@ pub(crate) fn locks(id: &str, old: &GearSpec, ties: &EditTies) -> Vec<Lock> {
         let kind = if u.coupling == "rack_pinion" { "a rack and pinion link" } else { "a gear link" };
         let own = if old.gear_type == GearType::Rack { "slider joint" } else { "axis joint" };
         format!(
-            "gear {id}'s {own} {joint} has {kind} to {} (gear {}) that Gears does not track, so its {} cannot change: \
+            "gear {id}'s {own} {joint} has {kind} to {} (gear {}) that Gearwright does not track, so its {} cannot change: \
              delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again",
             u.joints[other],
             u.gears[other],
@@ -314,7 +314,7 @@ pub(crate) fn locks(id: &str, old: &GearSpec, ties: &EditTies) -> Vec<Lock> {
         let reason = match (&ties.untracked, &ties.fixed) {
             (Some(u), _) => untracked_keeps(u, field),
             (None, Some((other, true))) => format!(
-                "gear {id} meshes with gear {other} on a crossed axis, so its {} cannot change: Gears moves the partners of a changed gear \
+                "gear {id} meshes with gear {other} on a crossed axis, so its {} cannot change: Gearwright moves the partners of a changed gear \
                  only on parallel axes; delete gear {other}'s component, change gear {id} and mate again",
                 field.replace('_', " ")
             ),
@@ -402,7 +402,7 @@ pub(crate) fn rethreaded_wheels(store: &Store, id: &str, new: &GearSpec) -> Resu
             }
             return refuse(format!(
                 "gear {w} is a helical gear made with Create Gear, whose helix angle and module are set for this worm's thread, \
-                 and Gears does not change them: {as_was}"
+                 and Gearwright does not change them: {as_was}"
             ));
         }
         let made_plain = wheel.spec.wheel_kind == WheelKind::Strong && new.worm_starts > STRONG_WHEEL_STARTS_MAX;
@@ -1163,7 +1163,7 @@ mod tests {
         assert_eq!(e.field, "teeth");
         assert_eq!(
             e.reason,
-            "gear g1 meshes with gear g2 on a crossed axis, so its teeth cannot change: Gears moves the partners of a changed gear \
+            "gear g1 meshes with gear g2 on a crossed axis, so its teeth cannot change: Gearwright moves the partners of a changed gear \
              only on parallel axes; delete gear g2's component, change gear g1 and mate again"
         );
         let e = refused(edit(&mut host, "g1", with(&g1, json!({"profile_shift_mode": "manual", "profile_shift": 0.3}))));
@@ -1259,7 +1259,7 @@ mod tests {
         assert_eq!(e.field, "teeth", "{}", e.reason);
         assert_eq!(
             e.reason,
-            "gear g3's axis joint g3 Axis has a gear link to g1 Axis (gear g1) that Gears does not track, so its teeth cannot \
+            "gear g3's axis joint g3 Axis has a gear link to g1 Axis (gear g1) that Gearwright does not track, so its teeth cannot \
              change: delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again"
         );
         assert!(built_nothing(&host));
@@ -1285,7 +1285,7 @@ mod tests {
         assert_eq!(e.field, "teeth", "{}", e.reason);
         assert_eq!(
             e.reason,
-            "gear g1's axis joint g1 Axis has a rack and pinion link to g2 Slide (gear g2) that Gears does not track, so its teeth \
+            "gear g1's axis joint g1 Axis has a rack and pinion link to g2 Slide (gear g2) that Gearwright does not track, so its teeth \
              cannot change: delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again"
         );
         assert!(built_nothing(&host));
@@ -1304,7 +1304,7 @@ mod tests {
         let e = refused(edit(&mut host, "g2", json!({"type": "rack", "form": "straight", "teeth": 10, "module": 2.5})));
         assert_eq!(e.field, "module", "{}", e.reason);
         assert!(
-            e.reason.starts_with("gear g2's slider joint g2 Slide has a rack and pinion link to g1 Axis (gear g1) that Gears does not track"),
+            e.reason.starts_with("gear g2's slider joint g2 Slide has a rack and pinion link to g1 Axis (gear g1) that Gearwright does not track"),
             "{}",
             e.reason
         );
@@ -1620,7 +1620,7 @@ mod tests {
         let e = refused(edit(&mut host, "g2", with(&rack_g2(), json!({"teeth": 4}))));
         assert_eq!(e.field, "teeth", "{}", e.reason);
         assert!(
-            e.reason.starts_with("gear g2's slider joint g2 Slide has a rack and pinion link to g1 Axis (gear g1) that Gears does not track, so its teeth cannot change"),
+            e.reason.starts_with("gear g2's slider joint g2 Slide has a rack and pinion link to g1 Axis (gear g1) that Gearwright does not track, so its teeth cannot change"),
             "{}",
             e.reason
         );
@@ -1797,7 +1797,7 @@ mod tests {
         }
         let e = refused(edit(&mut bodies_only, "g1", with(&g1, json!({"backlash": 0.1}))));
         assert_eq!(e.field, "backlash", "{}", e.reason);
-        assert!(e.reason.contains("that Gears does not track"), "{}", e.reason);
+        assert!(e.reason.contains("that Gearwright does not track"), "{}", e.reason);
         // the components: the backlash is free
         for id in ["g2", "g3", "g4"] {
             delete_component(&mut host, id);
@@ -1930,7 +1930,7 @@ mod tests {
         assert_eq!(e.field, "teeth", "{}", e.reason);
         assert_eq!(
             e.reason,
-            "gear g1's slider joint g1 Slide has a rack and pinion link to g3 Axis (gear g3) that Gears does not track, so its teeth \
+            "gear g1's slider joint g1 Slide has a rack and pinion link to g3 Axis (gear g3) that Gearwright does not track, so its teeth \
              cannot change: delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again"
         );
         assert!(built_nothing(&host));

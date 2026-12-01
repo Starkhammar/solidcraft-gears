@@ -16,6 +16,6 @@
   "design": "spur-base.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "Body1 was not made by Gears"
+    "message": "Body1 was not made by Gearwright"
   }
 }

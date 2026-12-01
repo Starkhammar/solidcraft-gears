@@ -21,7 +21,7 @@ pub const DEFAULT_TOPIC: &str = "start_here";
 pub const CLOSE: &str = "close";
 pub const CLOSE_TITLE: &str = "Close the manual";
 /// What "Close the manual" says when the design holds no record of a page.
-pub const NO_PAGE_RECORDED: &str = "No manual page is recorded in this design, so nothing was removed. A page left from elsewhere (for example after an older Gears dropped its record) is removed by deleting its sketches by hand: Manual Picture, Manual Text, Manual Text 2 and so on.";
+pub const NO_PAGE_RECORDED: &str = "No manual page is recorded in this design, so nothing was removed. A page left from elsewhere (for example after an older version of the plugin dropped its record) is removed by deleting its sketches by hand: Manual Picture, Manual Text, Manual Text 2 and so on.";
 
 fn refuse(reason: String) -> EntryError {
     EntryError::Invalid(SpecError { field: "topic", reason })
@@ -83,7 +83,7 @@ fn manual_from(table: &'static [topics::Topic], host: &mut dyn Host, params: &Va
     // as every entry reads it: what cannot be read, or was saved by a newer version, is refused
     let store = Store::from_reply(&stored)?;
     if store.formats.read_only {
-        return Err(refuse("the Gears data in this design is read-only, so the manual cannot record its page here".into()));
+        return Err(refuse("the Gearwright data in this design is read-only, so the manual cannot record its page here".into()));
     }
     let mut document = stored["document"].clone();
     let list = host.run("component.list", json!({}))?;

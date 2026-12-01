@@ -131,6 +131,70 @@ fn the_manifest_states_the_crates_version() {
     assert!(description.contains("worm"), "{description}");
 }
 
+/// The plugin shows as Gearwright from 0.4.0 (it was called Gears up to 0.3.0): SolidCraft shows
+/// the manifest's `name` in its plugin list, the install confirmation, the group of the Model tab
+/// and before every message of a failed run, and the ribbon group's `label` on its button. What
+/// SolidCraft and the designs know the plugin by stays as Gears made it, so a design made with
+/// Gears opens unchanged: the id `gears` (the entry ids `gears.create` and so on, the folder a
+/// design keeps the plugin's data in), the entry names, the module and the data format.
+#[test]
+fn the_plugin_shows_as_gearwright_and_keeps_the_id_gears() {
+    let manifest = manifest();
+    assert_eq!(manifest["id"], "gears");
+    assert_eq!(manifest["name"], "Gearwright");
+    assert_eq!(manifest["runtime"]["module"], "gears.wasm");
+    assert_eq!(manifest["runtime"]["data_format"], 1);
+    let entries: Vec<&str> =
+        manifest["runtime"]["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+    assert_eq!(entries, ["create", "edit", "mate", "list", "manual"]);
+    let groups = manifest["runtime"]["ribbon_groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["label"], "Gearwright");
+    assert_eq!(groups[0]["entries"], json!(["create", "mate", "edit", "list", "manual"]));
+    assert!(!manifest["description"].as_str().unwrap().contains("Gears "), "{}", manifest["description"]);
+}
+
+/// No message of the plugin names it Gears: outside comments, the word appears only as a common
+/// noun ("Gears that mesh") or for the versions that were called so ("Gears 0.1.0").
+#[test]
+fn the_plugins_messages_name_it_gearwright() {
+    fn files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut paths);
+    // this file holds only checks, these among them
+    paths.retain(|p| !p.ends_with("manifest.rs"));
+    assert!(paths.len() > 20, "{} source files", paths.len());
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found = Vec::new();
+    for path in &paths {
+        let text = std::fs::read_to_string(path).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            for (at, _) in line.match_indices("Gears") {
+                let after = &line[at + "Gears".len()..];
+                let word = !after.starts_with(ident) && !line[..at].ends_with(ident);
+                let allowed = after.starts_with(" that mesh") || after.starts_with(" 0.");
+                if word && !allowed {
+                    found.push(format!("{}:{}: {}", path.display(), n + 1, code));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
 /// The worm, the worm wheel and the worm drive have icons of their own, drawn from the plugin's
 /// own solids, not copies of the helical or crossed icon that stood in for them.
 #[test]

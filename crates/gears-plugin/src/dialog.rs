@@ -1484,7 +1484,9 @@ pub fn sample_store(n: u32, shape: Shape, small: bool) -> crate::store::Store {
 }
 
 /// The bytes of a `storage.get` reply holding `store`, as SolidCraft words it (the keys around the
-/// document included).
+/// document included). Its `name` is the plugin's name as the design records it, which SolidCraft
+/// writes when the plugin saves: Gearwright (a design last saved by Gears 0.3.0 or earlier says
+/// Gears, 5 bytes fewer, so this counts the longer).
 #[cfg(any(test, feature = "hook-echo"))]
 pub fn reply_bytes(store: &crate::store::Store) -> usize {
     use crate::host::{Host, HostError};
@@ -1503,7 +1505,7 @@ pub fn reply_bytes(store: &crate::store::Store) -> usize {
     if store.save(&mut keep).is_err() {
         return usize::MAX;
     }
-    json!({"blobs": [], "document": keep.0, "format": 1, "name": "Gears", "plugin": "gears", "plugin_format": 1,
+    json!({"blobs": [], "document": keep.0, "format": 1, "name": "Gearwright", "plugin": "gears", "plugin_format": 1,
            "plugin_version": "0.4.0", "read_only": false})
     .to_string()
     .len()

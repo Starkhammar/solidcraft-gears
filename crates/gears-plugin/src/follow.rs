@@ -617,7 +617,7 @@ impl Follow {
     /// where it meets the design's origin, and a revolute joint's angle), then each link of gear
     /// `id` made again at its new ratio where the gears will stand (`joint.gear` or
     /// `joint.rack_pinion` with the link's index in `joints`). `new` is gear `id`'s new spec. A
-    /// joint not held at a point of the design's origin as Gears made it (changed by hand), or a
+    /// joint not held at a point of the design's origin as Gearwright made it (changed by hand), or a
     /// link SolidCraft does not hold, is refused here, so that nothing has moved.
     pub fn prepare(&self, host: &mut dyn Host, store: &Store, joints: &Joints, id: &str, new: &GearSpec) -> Result<Vec<(&'static str, Value)>, EntryError> {
         let refuse = |reason: String| EntryError::Invalid(SpecError { field: self.field, reason });
@@ -638,7 +638,7 @@ impl Follow {
                     let gears = m.gears.join(" and ");
                     return Err(refuse(format!(
                         "gear {gears} would have to move to fit this change of gear {id}, but its joint {} is not held at a point of the design's origin \
-                         as Gears made it (it was changed by hand): put the joint back, or delete gear {gears}'s component and mate again, \
+                         as Gearwright made it (it was changed by hand): put the joint back, or delete gear {gears}'s component and mate again, \
                          or leave gear {id}'s teeth as they were",
                         m.joint
                     )));
@@ -1138,7 +1138,7 @@ mod tests {
         assert_eq!(
             e.reason,
             "gear g4 would have to move to fit this change of gear g2, but its joint g4 Axis is not held at a point of the design's origin \
-             as Gears made it (it was changed by hand): put the joint back, or delete gear g4's component and mate again, \
+             as Gearwright made it (it was changed by hand): put the joint back, or delete gear g4's component and mate again, \
              or leave gear g2's teeth as they were"
         );
         assert!(built_or_moved_nothing(&host), "{:?}", host.calls);

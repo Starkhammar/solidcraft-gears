@@ -592,7 +592,7 @@ fn edit(host: &mut dyn Host, params: &Value) -> Result<Value, EntryError> {
             (Some(id), _) => id,
             (None, Some(id)) => return Err(unreadable_gear("gear", id)),
             (None, None) => {
-                return Err(EntryError::Invalid(SpecError { field: "gear", reason: format!("{body} was not made by Gears") }))
+                return Err(EntryError::Invalid(SpecError { field: "gear", reason: format!("{body} was not made by Gearwright") }))
             }
         },
         Target::Id(id) if store.unreadable.contains_key(id.as_str()) => return Err(unreadable_gear("gear_id", id)),
@@ -1227,7 +1227,7 @@ pub(crate) mod tests {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({})).unwrap();
         let e = invalid_field(execute(&mut host, "edit", &body_pick("Body1")));
-        assert_eq!((e.field, e.reason.as_str()), ("gear", "Body1 was not made by Gears"));
+        assert_eq!((e.field, e.reason.as_str()), ("gear", "Body1 was not made by Gearwright"));
         assert!(host.forms.is_empty());
     }
 
@@ -1667,7 +1667,7 @@ pub(crate) mod tests {
         let e = invalid_field(execute(&mut host, "edit", &json!({"gear_id": "g1"})));
         assert_eq!((e.field, e.reason.as_str()), ("gear_id", "there is no gear g1 in this design"));
         let e = invalid_field(execute(&mut host, "edit", &body_pick("g1 Gear")));
-        assert_eq!((e.field, e.reason.as_str()), ("gear", "g1 Gear was not made by Gears"));
+        assert_eq!((e.field, e.reason.as_str()), ("gear", "g1 Gear was not made by Gearwright"));
         assert!(host.forms.is_empty());
     }
 
