@@ -343,6 +343,11 @@ const FIELD_TOPICS: &[(&str, &str, &str)] = &[
     ("mate", "relation=meshes", "Meshing side by side"),
     ("mate", "relation=crossed", "Crossed helical gears"),
     ("mate", "relation=same_shaft", "Same shaft"),
+    // the worm drive's fields point at the nearest existing pages until its own page is written
+    ("mate", "relation=worm_drive", "Start here"),
+    ("mate", "wheel_kind", "Start here"),
+    ("mate", "starts", "Teeth"),
+    ("mate", "worm_length", "Face width"),
     ("mate", "type", "Start here"),
     ("mate", "type=spur", "Spur gear"),
     ("mate", "type=helical", "Helical gear"),
@@ -524,7 +529,7 @@ fn every_shown_field_sits_under_a_heading() {
     check("create", json!({"type": "worm_wheel", "wheel_kind": "plain"}));
     let mate_on = json!({"own_face_width": true, "profile_shift_mode": "manual", "bore_type": "round", "keyway": true, "hub": true,
                          "set_screw": "M3", "nut_trap": true, "body_style": "holes"});
-    for relation in ["meshes", "crossed", "same_shaft"] {
+    for relation in ["meshes", "crossed", "same_shaft", "worm_drive"] {
         for t in ["same", "spur", "helical", "herringbone", "double_helical", "ring", "rack"] {
             for size_by in ["teeth", "ratio"] {
                 let given = json!({"relation": relation, "type": t, "size_by": size_by});

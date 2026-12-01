@@ -4,7 +4,7 @@
 
 use crate::params::{read_centre, read_target, Reader, Target};
 use gear_math::mesh::PartnerRequest;
-use gear_math::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError};
+use gear_math::spec::{Centre, GearSpec, GearType, Hand, ShiftMode, SpecError, WheelKind};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,6 +12,9 @@ pub enum Relation {
     Meshes,
     Crossed,
     SameShaft,
+    /// A worm and its wheel: a wheel for a picked worm, or a worm for a picked worm wheel or
+    /// helical gear.
+    WormDrive,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +70,14 @@ pub struct MateParams {
     /// Where a pinion for a picked rack stands along it, from its middle, mm: 0 when the dialog
     /// hides the field (crossed axes, the same shaft, a ring or rack partner).
     pub rack_offset: f64,
+    /// A worm drive's wheel for a picked worm: strong (calculated from the worm) or plain.
+    pub wheel_kind: WheelKind,
+    /// Whether `wheel_kind` was given: left out, a worm of more starts than the strong wheel is
+    /// made for gets the plain wheel.
+    pub wheel_kind_given: bool,
+    /// A worm drive's worm for a picked wheel: its starts and length (mm).
+    pub starts: u32,
+    pub worm_length: f64,
 }
 
 impl MateParams {
@@ -103,11 +114,13 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     let target = read_target(params, "pick the gear to mate with")?;
     let r = Reader(map);
 
-    let relation = r.choice("relation", "meshes", &["meshes", "crossed", "same_shaft"])?;
+    let relation = r.choice("relation", "meshes", &["meshes", "crossed", "same_shaft", "worm_drive"])?;
+    let worm_drive = relation == "worm_drive";
     let gear_type =
         r.choice("type", "same", &["same", "spur", "helical", "herringbone", "double_helical", "ring", "rack"])?;
     let size_by = r.choice("size_by", "teeth", &["teeth", "ratio"])?;
-    let teeth = r.integer("teeth", 20)?;
+    // A worm wheel has the turntable's 40 teeth by default (the schema's conditional default).
+    let teeth = r.integer("teeth", if worm_drive { crate::params::WORM_WHEEL_TEETH } else { 20 })?;
     let ratio = r.number("ratio", 1.0)?;
     let angle_deg = r.number("angle", 0.0)?;
     let helix_angle_deg = r.number("helix_angle", 20.0)?;
@@ -133,6 +146,10 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     let ring_rim = r.number("ring_rim", 5.0)?;
     let rack_height = r.number("rack_height", 12.0)?;
     let rack_offset = r.number("rack_offset", 0.0)?;
+    let wheel_kind = r.choice("wheel_kind", "strong", &["strong", "plain"])?;
+    let wheel_kind_given = map.contains_key("wheel_kind");
+    let starts = r.integer("starts", 1)?;
+    let worm_length = r.number("worm_length", 40.0)?;
 
     let refuse = |field, reason: &str| SpecError { field, reason: reason.into() };
     if relation == "same_shaft" && matches!(gear_type, "ring" | "rack") {
@@ -165,9 +182,12 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
         relation: match relation {
             "crossed" => Relation::Crossed,
             "same_shaft" => Relation::SameShaft,
+            "worm_drive" => Relation::WormDrive,
             _ => Relation::Meshes,
         },
+        // A worm drive's partner is a worm or a worm wheel: the dialog hides the type.
         gear_type: match gear_type {
+            _ if worm_drive => None,
             "spur" => Some(GearType::Spur),
             "helical" => Some(GearType::Helical),
             "herringbone" => Some(GearType::Herringbone),
@@ -204,6 +224,10 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
         ring_rim,
         rack_height,
         rack_offset,
+        wheel_kind: if wheel_kind == "plain" { WheelKind::Plain } else { WheelKind::Strong },
+        wheel_kind_given,
+        starts,
+        worm_length,
     })
 }
 
@@ -338,8 +362,9 @@ mod tests {
                 assert_eq!(field.get(attribute), theirs.get(attribute), "mate's {key} {attribute} differs from create's");
             }
         }
-        // ring_rim (stage 2b Task 7), rack_height (Task 8)
-        assert_eq!(shared, 33);
+        // ring_rim (stage 2b Task 7), rack_height (Task 8); wheel_kind, starts and worm_length
+        // (the worm drive: a picked worm's wheel, a picked wheel's worm)
+        assert_eq!(shared, 36);
         // The deliberate option lists are create's with "same" first. Only the manual page an
         // option names may differ: mate's ring partner is a ring round the picked pinion, so it
         // names "Pinion in a ring gear" where create's ring names "Ring gear" (manifest.rs pins both).
@@ -353,7 +378,7 @@ mod tests {
                 })
                 .collect()
         };
-        // A worm and a worm wheel are made with Create only, until Mate makes worm drives.
+        // Mate's worm drive makes a worm or a worm wheel by its relation, not by this type.
         let not_worm = |o: &&Value| !matches!(o["const"].as_str(), Some("worm" | "worm_wheel"));
         for key in ["type", "bore_type"] {
             let options = mate[key]["oneOf"].as_array().unwrap();
@@ -364,6 +389,46 @@ mod tests {
             assert_eq!(pages(&options[1..]), pages(&theirs), "{key}");
             assert_eq!(mate[key]["default"], "same", "{key}");
         }
+    }
+
+    /// Worm drive: the wheel's 40 teeth by default, the strong wheel unless one is chosen (and
+    /// whether it was), a picked wheel's worm of 1 start and 40 mm; the partner's type is no
+    /// field of it.
+    #[test]
+    fn worm_drive_reads_its_own_fields() {
+        let p = parse(json!({"gear_id": "g1", "relation": "worm_drive", "type": "rack"})).unwrap();
+        assert_eq!((p.relation, p.gear_type.clone(), p.size), (Relation::WormDrive, None, Size::Teeth(40)));
+        assert_eq!((p.wheel_kind.clone(), p.wheel_kind_given, p.starts, p.worm_length), (WheelKind::Strong, false, 1, 40.0));
+        let p = parse(json!({"gear_id": "g1", "relation": "worm_drive", "wheel_kind": "plain", "starts": 3, "worm_length": 55, "teeth": 30})).unwrap();
+        assert_eq!((p.wheel_kind, p.wheel_kind_given, p.starts, p.worm_length, p.size), (WheelKind::Plain, true, 3, 55.0, Size::Teeth(30)));
+        assert_eq!(parse(json!({"gear_id": "g1", "relation": "worm_drive", "wheel_kind": "hollow"})).unwrap_err().field, "wheel_kind");
+        // the other relations keep their 20 teeth
+        assert_eq!(parse(json!({"gear_id": "g1"})).unwrap().size, Size::Teeth(20));
+    }
+
+    /// What Mate shows for a worm drive: the wheel's kind, its size and width, the worm's starts and
+    /// length; not the partner's type nor the fields only a type shows.
+    #[test]
+    fn worm_drive_shows_its_fields() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
+        let entry = manifest["runtime"]["entries"].as_array().unwrap().iter().find(|e| e["name"] == "mate").unwrap();
+        let props = entry["input_schema"]["properties"].as_object().unwrap();
+        let mut given: serde_json::Map<String, Value> = props.iter().filter_map(|(k, p)| Some((k.clone(), p.get("default")?.clone()))).collect();
+        given.insert("relation".into(), json!("worm_drive"));
+        given.insert("type".into(), json!("rack"));
+        let shown = crate::params::tests::shown(props, &given);
+        for key in ["wheel_kind", "size_by", "teeth", "starts", "worm_length", "own_face_width", "angle", "bore_type", "hub", "body_style", "bore_oversize", "root_fillet"] {
+            assert!(shown.iter().any(|k| k == key), "{key} not shown: {shown:?}");
+        }
+        for key in ["type", "rack_height", "ring_rim", "rack_offset", "tooth_chamfer", "helix_angle", "hand", "module", "side", "gap"] {
+            assert!(!shown.iter().any(|k| k == key), "{key} shown: {shown:?}");
+        }
+        for relation in ["meshes", "crossed", "same_shaft"] {
+            given.insert("relation".into(), json!(relation));
+            let shown = crate::params::tests::shown(props, &given);
+            assert!(!shown.iter().any(|k| ["wheel_kind", "starts", "worm_length"].contains(&k.as_str())), "{relation}: {shown:?}");
+        }
+        assert_eq!(props["teeth"]["x-solidcraft-defaults"], json!([{"when": {"field": "relation", "eq": "worm_drive"}, "value": 40}]));
     }
 
     /// A ring partner is read with its rim (5 mm by default), a rack partner with its height (12

@@ -1,0 +1,60 @@
+{
+  "description": "worm-base.sc (the turntable worm: module 2, 1 start, pitch diameter 20, 40 long on Z from the origin, 25 degrees, share 0.45, backlash 0.1, round 5 mm bore). Worm drive with the strong wheel of 40 teeth: its width 12 (half the worm's tip diameter 23.980149, rounded to 0.5), the worm's bore (same). Placed as a crossed pair of the stand-ins at right angles: centre distance r1 + r2 = 10 + 40 = 50 at angle 0, the wheel's mid-plane through the worm's middle (z 20), so its centre of mass lies on its axis there, (50, 0, 20); its axis +y (a right hand tilts it -90 degrees about the line of centres). Ratio 40 / 1, lead angle atan(2 / 20) = 5.710593 degrees. The strong wheel measured 62035.3221 mm3, 1624 faces (solidcraft-cli 0.53.0); the worm is the one of create-worm (11220.0538). The link: joint.gear {a: g1 Axis, b: g2 Axis, ra: 1, rb: 40}, kind worm, the picked worm first. About a minute: SolidCraft calculates the strong wheel.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "worm_drive",
+    "size_by": "teeth",
+    "wheel_kind": "strong",
+    "teeth": 40
+  },
+  "design": "worm-base.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "component": "Worm wheel m2 z40 (g2)",
+        "relation": "worm_drive",
+        "ratio": 40,
+        "centre_distance": 50,
+        "shaft_angle": 90,
+        "lead_angle": 5.710593,
+        "wheel_kind": "strong",
+        "built": "strong",
+        "link": {
+          "a": "g1",
+          "b": "g2",
+          "kind": "worm"
+        },
+        "warnings": []
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "total": {
+        "volume_mm3": 73255.3759
+      },
+      "bodies": [
+        {
+          "name": "g1 Gear",
+          "volume_mm3": 11220.0538
+        },
+        {
+          "name": "g2 Gear",
+          "volume_mm3": 62035.3221,
+          "center_of_mass": [
+            50,
+            0,
+            20
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

@@ -20,7 +20,7 @@ use gear_math::rack::{rack_length, rack_pitch};
 use gear_math::rack_pair::rack_geometry;
 use gear_math::spec::{Form, GearSpec, GearType, SpecError, WheelKind};
 use gear_math::wheel_sections::outer_radius;
-use gear_math::worm::{plain_wheel, thread};
+use gear_math::worm::{plain_wheel, thread, worm_geometry};
 use gear_math::warnings::warnings;
 use serde_json::{json, Value};
 
@@ -426,8 +426,9 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
 /// A link as `list` gives it: `{a, b, kind}`, and, when both gears' specs are readable, a mesh's
 /// `ratio` (teeth of b / teeth of a; a ring pair's is positive, both turning the same way) and
 /// `centre_distance`, plus the unsigned `shaft_angle` (degrees) of a crossed pair; a rack pair's
-/// `travel_per_turn` and `pitch_line_distance` (the pinion's, whichever of the two is a). A shaft
-/// link has nothing more.
+/// `travel_per_turn` and `pitch_line_distance` (the pinion's, whichever of the two is a); a worm
+/// pair's `ratio` (wheel teeth / worm starts, whichever of the two is a), `centre_distance`,
+/// `shaft_angle` 90 and `lead_angle` (degrees). A shaft link has nothing more.
 fn link_reply(store: &Store, link: &Link) -> Value {
     let mut reply = json!({"a": link.a, "b": link.b, "kind": link.kind});
     let (Some(a), Some(b)) = (store.gears.get(&link.a), store.gears.get(&link.b)) else { return reply };
@@ -453,6 +454,14 @@ fn link_reply(store: &Store, link: &Link) -> Value {
             let pair = rack_geometry(pinion, rack);
             reply["travel_per_turn"] = json!(pair.travel_per_turn);
             reply["pitch_line_distance"] = json!(pair.pitch_line_distance);
+        }
+        kinds::WORM => {
+            let (worm, wheel) = if a.spec.gear_type == GearType::Worm { (&a.spec, &b.spec) } else { (&b.spec, &a.spec) };
+            let pair = worm_geometry(worm, wheel);
+            reply["ratio"] = json!(pair.ratio);
+            reply["centre_distance"] = json!(pair.centre_distance);
+            reply["shaft_angle"] = json!(90.0);
+            reply["lead_angle"] = json!(pair.lead_angle.to_degrees());
         }
         _ => {}
     }
@@ -520,17 +529,18 @@ pub(crate) fn unique_component_name(store: &Store, spec: &GearSpec, id: &str) ->
 /// "Spur m2 z20", "Helical m2 z20 β20", "Herringbone m2 z20 β20", "Double helical m2 z20 β20";
 /// "Ring m2 z60", "Ring m2 z60 β20" (helical), "Herringbone ring m2 z60 β20", "Rack m2 z10", "Rack
 /// m2 z10 β20" (helical); "Worm m2 1 start", "Worm m2 2 starts", "Worm wheel m2 z40", "Worm wheel
-/// m2 z40 plain". From the second gear on the id is appended, "Spur m2 z20 (g2)", so names stay
+/// m2 z40 plain" (a worm's axial module to 4 decimals: a worm made for a helical gear has one
+/// worked out from its normal module, 1.9999996 for 2). From the second gear on the id is appended, "Spur m2 z20 (g2)", so names stay
 /// unique.
 fn component_name(spec: &GearSpec, id: &str) -> String {
     let name = match spec.gear_type {
         GearType::Worm => {
             let n = spec.worm_starts;
-            format!("Worm m{} {n} start{}", spec.module, if n == 1 { "" } else { "s" })
+            format!("Worm m{} {n} start{}", crate::ratio::number(spec.module, 4), if n == 1 { "" } else { "s" })
         }
         GearType::WormWheel => {
             let plain = if spec.wheel_kind == WheelKind::Plain { " plain" } else { "" };
-            format!("Worm wheel m{} z{}{plain}", spec.module, spec.teeth)
+            format!("Worm wheel m{} z{}{plain}", crate::ratio::number(spec.module, 4), spec.teeth)
         }
         _ => wheel_name(spec),
     };
@@ -1859,6 +1869,22 @@ pub(crate) mod tests {
         assert_eq!((&link["a"], &link["kind"]), (&json!("g1"), &json!("rack")));
         assert!((link["pitch_line_distance"].as_f64().unwrap() - 20.0).abs() < 1e-9, "{link}");
         assert!(near3(&reply["gears"][0]["along_now"], [1.0, 0.0, 0.0]), "{reply}");
+    }
+
+    /// A worm link in `list`: the ratio (wheel teeth / starts), centre distance, shaft angle and
+    /// lead angle, whichever of the two was picked.
+    #[test]
+    fn list_reports_a_worm_link() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "worm"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40, "wheel_kind": "plain"})).unwrap();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        let link = &reply["links"][0];
+        assert_eq!((&link["a"], &link["b"], &link["kind"], &link["ratio"], &link["shaft_angle"]), (&json!("g1"), &json!("g2"), &json!("worm"), &json!(40.0), &json!(90.0)));
+        assert!((link["centre_distance"].as_f64().unwrap() - 50.0).abs() < 1e-9, "{link}");
+        assert!((link["lead_angle"].as_f64().unwrap() - 5.710593).abs() < 1e-6, "{link}");
+        assert_eq!(reply["trains"][0]["ends"][0]["ratio"], 40.0, "{reply}");
+        assert!(reply.get("lost_links").is_none(), "{reply}");
     }
 
     /// An untracked rack and pinion coupling's ratio is a travel per degree (mm), not a turn

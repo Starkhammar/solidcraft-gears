@@ -779,13 +779,34 @@ mod tests {
         let mut host = FakeHost::default();
         execute(&mut host, "create", &json!({})).unwrap();
         execute(&mut host, "create", &json!({"pos_x": 100})).unwrap();
-        host.document["links"] = json!([{"a": "g1", "b": "g2", "kind": "worm"}]);
+        host.document["links"] = json!([{"a": "g1", "b": "g2", "kind": "bevel"}]);
         host.calls.clear();
         let e = refused(edit(&mut host, "g2", json!({"teeth": 21})));
         assert_eq!(e.field, "teeth", "{}", e.reason);
         assert!(e.reason.starts_with("gear g2 meshes with g1, so its teeth cannot change"), "{}", e.reason);
         assert!(built_nothing(&host));
         edit(&mut host, "g2", json!({"bore_type": "none"})).unwrap();
+    }
+
+    /// A linked worm or worm wheel keeps its type: Edit refuses to make either another type (the
+    /// worm link would be left between gears that are no worm pair) before anything is built.
+    #[test]
+    fn a_linked_worm_or_wheel_keeps_its_type() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "worm"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40, "wheel_kind": "plain"})).unwrap();
+        host.calls.clear();
+        for (id, params) in [
+            ("g1", json!({"type": "helical", "teeth": 20})),
+            ("g1", json!({"type": "spur"})),
+            ("g2", json!({"type": "helical", "teeth": 40})),
+            ("g2", json!({"type": "worm"})),
+        ] {
+            let e = refused(edit(&mut host, id, params.clone()));
+            assert_eq!(e.field, "type", "{id} {params}: {}", e.reason);
+            assert!(e.reason.contains("so its type cannot change"), "{}", e.reason);
+            assert!(built_nothing(&host), "{id} {params}");
+        }
     }
 
     /// A gear with a gear link on its axis joint that no stored link explains (its mate was

@@ -106,7 +106,7 @@ While you change the partner's teeth (or its ratio, its type or the relation), t
 
 Mate Gear always builds a new partner. It cannot link two gears that already exist: to link two existing gears, delete one of them and mate the other with a new partner of the same settings.
 
-There are three relations.
+There are four relations.
 
 **Meshes with** (`relation: "meshes"`, the default) builds a partner on a parallel axis: a wheel beside the picked wheel, a ring gear around it (`type: "ring"`), a rack beside it (`type: "rack"`), a pinion inside a picked ring or a pinion on a picked rack (see "Rings and racks in Mate Gear").
 
@@ -135,6 +135,16 @@ There are three relations.
 - Placed: `above` starts beyond the picked gear's top face and its hub; `below` ends below the picked gear's bottom face, with its own hub (if any) towards the picked gear. `gap` is the space between them.
 - Joined: a rigid joint named `<id> Shaft` locks it to the gear whose axis joint turns the shaft, and it turns on that axis joint. When you stack on a gear that is itself on a shaft, the new gear is locked to the base gear of the shaft (the gear that owns the axis joint), not to the gear you picked. Deleting one gear's lock then strands no other gear.
 
+**Worm drive** (`relation: "worm_drive"`) makes a worm and its wheel, at right angles, linked so that the worm drives (a wheel driven alone is held by the link).
+
+- **A wheel for a picked worm**: you choose its teeth (`teeth`, 40 by default here: 40 : 1 with a one-start worm), or its `ratio` (wheel teeth per worm start), its width (`own_face_width` and `face_width`; by default half the worm's tip diameter, rounded to 0.5 mm: 12 mm for the turntable worm), `wheel_kind` and `angle`, and its centre. It copies the worm's module, pressure angle, hand, heights, backlash and thread.
+- **`wheel_kind`**: `strong` (the default) calculates the wheel's teeth from the worm's thread, so they touch it along lines; SolidCraft takes from about 10 s to about 2 minutes to build one, so a preview shows the plain wheel in its place (the reply's `built` is `plain (preview)`, with the warning `strong_wheel_on_run`), and only Run builds the strong one, at exactly the place, phase and link the preview showed. The strong wheel is made for 1-start worms only: a worm of 2 to 4 starts gets the `plain` wheel when no kind is chosen (the dialog says why), and asking for the strong one is refused on `wheel_kind`. `plain` is a helical gear whose helix is the worm's lead angle: quick to build, touching at points, and with a worm whose thread share is not 0.5 it has some play (`plain_wheel_play` names it).
+- **A worm for a picked wheel**: a worm wheel whose worm is gone, or a helical gear made with Create without profile shift, whose helix angle a worm of 1 to 4 starts can take (its pitch diameter, starts × axial module / tan helix, must be 6 to 20 axial modules). You choose `starts` (1 by default) and `worm_length` (40 mm); the worm takes the wheel's tooth values (a helical gear's worm has thread share 0.5, a worm wheel's worm the thread the wheel was made for).
+- **Placed**: the worm's middle on the wheel's mid-plane, the centre distance (worm pitch diameter + wheel pitch diameter) / 2 from it at `angle`, the axes at right angles; the partner's teeth turned (the `phase`) to fit where the picked gear has been turned to. A worm must cover the length of it the wheel's teeth reach (35.69 mm for the turntable pair), or the mate is refused (on the picked worm, or on `worm_length`).
+- **Linked**: SolidCraft's gear link always has the worm first (`joint.gear {a: worm, b: wheel, ra: starts, rb: teeth}`), whichever was picked; Gears' own link keeps the picked gear as `a` (kind `worm`). Drive the worm's joint: one turn moves the wheel one tooth per start.
+- **Refused**: a worm in any other relation (`a worm meshes only with its wheel: use Worm drive`; in this version no other gear shares a worm's shaft); a worm wheel meshing or crossed with anything but its worm (On the same shaft it may carry a gear of a type of its own); a wheel that already has its worm (`gear g2 already has its worm g1`); any other picked gear (`a worm drive needs a worm, or a helical gear or worm wheel to give a worm to`); a wheel outside the tooth count, width or backlash rules of [Limits](limits.md).
+- A failed SolidCraft build cannot be caught by the plugin: should SolidCraft refuse a strong wheel the rules allowed, the whole run fails with SolidCraft's message and the design is as it was; choose the plain wheel or other values.
+
 **Position angle.** `angle` is measured, in degrees, around the picked gear's axis from its reference direction to the partner's centre. The reference is the picked gear's own x direction as it was built, made square to the gear's current axis: +X for a gear on the Z axis (90° is +Y), +Y for a gear on the X axis (90° is +Z), +Z for a gear on the Y axis (90° is +X). For a gear that is tilted (a crossed partner), the built x is its x for the axis it was built on (its saved `axis`), with the part along its real axis (`axis_now`) taken away; if nothing is left of it, its built y is used. It does not change when the gear turns, so turning a gear before mating it does not move where the partner goes.
 
 **Ratio.** `ratio` is partner teeth / picked teeth. It must land within 0.01 tooth of a whole number, so `1.3333` on a 30-tooth gear means 40 teeth. Otherwise it is refused, and the refusal names the two nearest ratios that give whole teeth: on a 20-tooth gear, 1.53 gives 30.6 teeth, and the refusal offers 1.5 (30 teeth) and 1.55 (31 teeth). The partner needs 4 to 400 teeth.
@@ -148,11 +158,14 @@ Lengths are in mm, angles in degrees. "Applies when" says which field must be se
 | Key | Meaning | Default | Limits | Applies when |
 |---|---|---|---|---|
 | `gear` | The gear to mate with (a body pick), or `gear_id` from a script | | one gear body | always |
-| `relation` | `meshes`, `crossed` or `same_shaft` | `meshes` | | always |
-| `type` | `same` (the picked gear's), `spur`, `helical`, `herringbone`, `double_helical`, `ring`, `rack` | `same` | meshes: the picked gear's type, or a ring or rack for a picked wheel; crossed: helical | always |
+| `relation` | `meshes`, `crossed`, `same_shaft` or `worm_drive` | `meshes` | | always |
+| `type` | `same` (the picked gear's), `spur`, `helical`, `herringbone`, `double_helical`, `ring`, `rack` | `same` | meshes: the picked gear's type, or a ring or rack for a picked wheel; crossed: helical | `relation` is not `worm_drive` |
+| `wheel_kind` | A picked worm's wheel: `strong` or `plain` | `strong` (`plain` for a worm of more than 1 start) | strong: 1-start worms | `relation` is `worm_drive` |
 | `size_by` | `teeth` or `ratio` | `teeth` | | `relation` is not `same_shaft` |
-| `teeth` | Partner teeth | 20 | 4 to 400 | `relation` is `same_shaft`, or `size_by` is not `ratio` |
+| `teeth` | Partner teeth | 20 (40 in a worm drive) | 4 to 400; a worm wheel 12 to 80 (17 at 20°) | `relation` is `same_shaft`, or `size_by` is not `ratio` |
 | `ratio` | Partner teeth / picked teeth | 1 | above 0; whole teeth within 0.01 | `size_by` is `ratio` (and not `same_shaft`) |
+| `starts` | A picked wheel's worm: its starts | 1 | 1 to 4 | `relation` is `worm_drive` |
+| `worm_length` | A picked wheel's worm: its length, mm | 40 | must cover the wheel's teeth | `relation` is `worm_drive` |
 | `angle` | Where the partner sits around the picked gear, degrees | 0 | | `relation` is not `same_shaft` |
 | `helix_angle` | The partner's helix angle | 20 | 0 to 45 | `relation` is `crossed`, or `same_shaft` with a helical, herringbone or double helical type of its own |
 | `hand` | `right` or `left` | `right` | | as `helix_angle` |
@@ -180,6 +193,7 @@ A tooth chamfer is only offered when `type` is `spur`. With the default `type: "
 
 - meshes: `centre_distance`, `ratio`, `working_pressure_angle` (degrees), `contact_ratio`; a ring pair the same (`ratio` positive: both turn the same way), its `dims` with the ring's `outside_diameter`; a rack pair `pitch_line_distance`, `travel_per_turn` (mm), `contact_ratio` and, for a rack partner, `rack_shift` (mm) instead of `phase`, for a pinion on a picked rack `rack_offset` and `phase`;
 - crossed: `shaft_angle` (degrees, unsigned), `centre_distance`, `ratio`;
+- worm drive: `centre_distance`, `shaft_angle` (90), `ratio` (wheel teeth / starts), `lead_angle` (degrees), `wheel_kind`, and for a new wheel `built` (`strong`, `plain`, or `plain (preview)`);
 - same shaft: `lock` (its rigid joint) and `offset` (where its bottom face is, along the axis from the picked gear's), no phase. `joint` is the shared axis joint.
 
 ### What Mate Gear refuses

@@ -194,7 +194,7 @@ fn refuse<T>(field: &'static str, reason: impl Into<String>) -> Result<T, SpecEr
 const SAME: f64 = 1e-9;
 
 /// `x` with at most 2 decimals, trailing zeros removed.
-pub(crate) fn mm(x: f64) -> String {
+pub fn mm(x: f64) -> String {
     let s = format!("{x:.2}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }

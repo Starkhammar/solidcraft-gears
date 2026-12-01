@@ -107,6 +107,16 @@ pub fn link_gears(
         .ok_or_else(|| failed(format!("joint.gear for {a_joint} and {b_joint} replied without a link: {reply}")))
 }
 
+/// joint.gear {a: worm_joint, b: wheel_joint, ra: starts, rb: teeth}: the worm drives, whichever was picked.
+/// A wheel driven alone is held by the link, so the worm is always SolidCraft's `a`. The external
+/// sign holds for both hands: Mate's crossed placement turns a left-hand pair's partner the other
+/// way about the line of centres, which reverses one axis against the other just as the hand
+/// reverses the thread's push (docs/reference/commands.md, "Worm drives by Mate Gear").
+/// Returns the link's index.
+pub fn link_worm(host: &mut dyn Host, worm_joint: &str, wheel_joint: &str, starts: u32, teeth: u32) -> Result<u64, HostError> {
+    link_gears(host, worm_joint, wheel_joint, starts, teeth, false)
+}
+
 /// Links a pinion's revolute joint and a rack's slider with `joint.rack_pinion`, `a` driving `b`
 /// (either may be the pinion), `radius` the pinion's reference pitch radius: the rack travels
 /// radius × the turn in radians, and a positive pinion turn moves the slider positively (V-R2,

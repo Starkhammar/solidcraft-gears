@@ -60,6 +60,10 @@ pub mod kinds {
     /// A pinion meshing with a rack (either one `a`): a `joint.rack_pinion` link between the
     /// pinion's axis and the rack's slider.
     pub const RACK: &str = "rack";
+    /// A worm and its wheel (either one `a`, the gear that was picked): a `joint.gear` link with
+    /// the worm's axis always SolidCraft's `a` (`ra` its starts, `rb` the wheel's teeth), so that
+    /// the worm drives.
+    pub const WORM: &str = "worm";
 }
 
 /// The design's joints and motion links as `joint.list` gives them: joint ids by name, and each
@@ -88,7 +92,7 @@ pub struct Untracked {
 /// not know).
 fn coupling_of(kind: &str) -> Option<&'static str> {
     match kind {
-        kinds::GEAR | kinds::CROSSED | kinds::INTERNAL => Some("gear"),
+        kinds::GEAR | kinds::CROSSED | kinds::INTERNAL | kinds::WORM => Some("gear"),
         kinds::RACK => Some("rack_pinion"),
         _ => None,
     }
@@ -454,8 +458,8 @@ impl Store {
             .map(|(id, _)| id.as_str())
     }
 
-    /// Removes and returns the links SolidCraft no longer holds: a `gear`, `crossed` or `internal`
-    /// link is kept while `joints` has a `gear` coupling between the two gears' `joint`s (either way
+    /// Removes and returns the links SolidCraft no longer holds: a `gear`, `crossed`, `internal` or
+    /// `worm` link is kept while `joints` has a `gear` coupling between the two gears' `joint`s (either way
     /// round), a `rack` link while it has a `rack_pinion` coupling between them, a `shaft` link
     /// while `joints` has gear `b`'s `lock` (without one it is lost). A link of another kind, or
     /// naming a gear that is not readable here, is kept. Nothing is saved here.
@@ -1006,8 +1010,9 @@ mod tests {
         let gear = link("g1", "g2", kinds::GEAR);
         let crossed = link("g2", "g1", kinds::CROSSED);
         let shaft = link("g1", "g2", kinds::SHAFT);
-        let worm = link("g1", "g2", "worm");
-        store.links = vec![gear.clone(), crossed.clone(), shaft.clone(), worm.clone()];
+        // a kind this version does not know (a later version's)
+        let later = link("g1", "g2", "bevel");
+        store.links = vec![gear.clone(), crossed.clone(), shaft.clone(), later.clone()];
 
         // a gear link either way round keeps both gear and crossed links
         let joints = Joints { ids: ids.clone(), links: vec![(10, 5, "gear".into())], ..Joints::default() };
@@ -1017,13 +1022,13 @@ mod tests {
         // a coupling of another type does not count; the shaft link stays while g2 Shaft is there
         let joints = Joints { ids: ids.clone(), links: vec![(5, 10, "rack_pinion".into())], ..Joints::default() };
         assert_eq!(store.check_links(&joints), [gear.clone(), crossed.clone()]);
-        assert_eq!(store.links, [shaft.clone(), worm.clone()]);
+        assert_eq!(store.links, [shaft.clone(), later.clone()]);
 
         // g2 Shaft gone: the shaft link goes; an unknown kind is kept
         let mut without_shaft = ids.clone();
         without_shaft.remove("g2 Shaft");
         assert_eq!(store.check_links(&Joints { ids: without_shaft, ..Joints::default() }), [shaft]);
-        assert_eq!(store.links, [worm]);
+        assert_eq!(store.links, [later]);
     }
 
     /// A pinion and its ring are linked by an internal `gear` coupling: the link holds while one

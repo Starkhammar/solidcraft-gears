@@ -408,7 +408,7 @@ test-designs: build
     mkdir -p target/test-designs
     fill() { sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "gears/tests/make/$1.json" > "target/test-designs/$1.json"; }
     # --save keeps a .bak of a file it replaces, so each design is removed first
-    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc gears/tests/spur-400-backlash-0-base.sc gears/tests/rack-pair.sc gears/tests/spur-m03-400-tall-backlash-0-base.sc gears/tests/spur-m03-400-pa30-backlash-0-base.sc gears/tests/spur-m04-400-pa25-tall-backlash-0-base.sc gears/tests/helical-m03-400-hx45-tall-backlash-0-base.sc gears/tests/helical-m03-400-pa25-tall-backlash-0-base.sc gears/tests/rack-20-with-pinion.sc gears/tests/spur-m03-400-pa25-tall-backlash-0-base.sc gears/tests/spur-m05-400-three-heavy.sc gears/tests/ring-400-pa25-pinion-395.sc gears/tests/spur-m03-z30-tight-base.sc gears/tests/owner-train.sc gears/tests/pair-stacked.sc gears/tests/owner-train-crowded.sc gears/tests/worm-base.sc
+    rm -f gears/tests/one-spur.sc gears/tests/turned-d-spur.sc gears/tests/deleted-spur.sc gears/tests/renamed-body-spur.sc gears/tests/same-named-spur.sc gears/tests/turned-double-helical.sc gears/tests/spur-base.sc gears/tests/helical-base.sc gears/tests/herringbone-base.sc gears/tests/double-helical-base.sc gears/tests/spur-pair.sc gears/tests/spur-pair-lost-link.sc gears/tests/shaft-pair.sc gears/tests/spur-300-base.sc gears/tests/x-turned-d-spur.sc gears/tests/crossed-pair.sc gears/tests/shaft-below-train.sc gears/tests/spur-z24.sc gears/tests/helical-z12-none.sc gears/tests/train-deleted-shaft-gear.sc gears/tests/ring-base.sc gears/tests/rack-base.sc gears/tests/rack-moved.sc gears/tests/rack-x-slid.sc gears/tests/ring-pair.sc gears/tests/ring-400-base.sc gears/tests/ring-400-pa25-base.sc gears/tests/x-turned-spur.sc gears/tests/spur-386-pa25-base.sc gears/tests/helical-398-short-base.sc gears/tests/spur-400-base.sc gears/tests/spur-400-backlash-0-base.sc gears/tests/rack-pair.sc gears/tests/spur-m03-400-tall-backlash-0-base.sc gears/tests/spur-m03-400-pa30-backlash-0-base.sc gears/tests/spur-m04-400-pa25-tall-backlash-0-base.sc gears/tests/helical-m03-400-hx45-tall-backlash-0-base.sc gears/tests/helical-m03-400-pa25-tall-backlash-0-base.sc gears/tests/rack-20-with-pinion.sc gears/tests/spur-m03-400-pa25-tall-backlash-0-base.sc gears/tests/spur-m05-400-three-heavy.sc gears/tests/ring-400-pa25-pinion-395.sc gears/tests/spur-m03-z30-tight-base.sc gears/tests/owner-train.sc gears/tests/pair-stacked.sc gears/tests/owner-train-crowded.sc gears/tests/worm-base.sc gears/tests/worm-drive.sc gears/tests/helical-for-worm-base.sc gears/tests/worm-backlash-0-base.sc
     fill one-spur && solidcraft-cli run target/test-designs/one-spur.json --quiet --save gears/tests/one-spur.sc
     fill turned-d-spur && solidcraft-cli run target/test-designs/turned-d-spur.json --quiet --save gears/tests/turned-d-spur.sc
     fill turned-double-helical && solidcraft-cli run target/test-designs/turned-double-helical.json --quiet --save gears/tests/turned-double-helical.sc
@@ -417,7 +417,7 @@ test-designs: build
     fill owner-train && solidcraft-cli run target/test-designs/owner-train.json --quiet --save gears/tests/owner-train.sc
     fill owner-train-crowded && solidcraft-cli run target/test-designs/owner-train-crowded.json --in gears/tests/owner-train.sc --quiet --save gears/tests/owner-train-crowded.sc
     for d in deleted-spur renamed-body-spur same-named-spur; do fill $d && solidcraft-cli run target/test-designs/$d.json --in gears/tests/one-spur.sc --quiet --save gears/tests/$d.sc; done
-    for d in spur-base helical-base herringbone-base double-helical-base spur-300-base helical-z12-none ring-base rack-base rack-x-slid ring-400-base ring-400-pa25-base spur-386-pa25-base helical-398-short-base spur-400-base spur-400-backlash-0-base spur-m03-400-tall-backlash-0-base spur-m03-400-pa30-backlash-0-base spur-m04-400-pa25-tall-backlash-0-base helical-m03-400-hx45-tall-backlash-0-base helical-m03-400-pa25-tall-backlash-0-base spur-m03-400-pa25-tall-backlash-0-base spur-m05-400-three-heavy spur-m03-z30-tight-base worm-base; do fill $d && solidcraft-cli run target/test-designs/$d.json --quiet --save gears/tests/$d.sc; done
+    for d in spur-base helical-base herringbone-base double-helical-base spur-300-base helical-z12-none ring-base rack-base rack-x-slid ring-400-base ring-400-pa25-base spur-386-pa25-base helical-398-short-base spur-400-base spur-400-backlash-0-base spur-m03-400-tall-backlash-0-base spur-m03-400-pa30-backlash-0-base spur-m04-400-pa25-tall-backlash-0-base helical-m03-400-hx45-tall-backlash-0-base helical-m03-400-pa25-tall-backlash-0-base spur-m03-400-pa25-tall-backlash-0-base spur-m05-400-three-heavy spur-m03-z30-tight-base worm-base helical-for-worm-base worm-backlash-0-base; do fill $d && solidcraft-cli run target/test-designs/$d.json --quiet --save gears/tests/$d.sc; done
     fill spur-pair && solidcraft-cli run target/test-designs/spur-pair.json --in gears/tests/spur-base.sc --quiet --save gears/tests/spur-pair.sc
     fill pair-stacked && solidcraft-cli run target/test-designs/pair-stacked.json --in gears/tests/spur-pair.sc --quiet --save gears/tests/pair-stacked.sc
     fill spur-pair-lost-link && solidcraft-cli run target/test-designs/spur-pair-lost-link.json --in gears/tests/spur-pair.sc --quiet --save gears/tests/spur-pair-lost-link.sc
@@ -431,6 +431,7 @@ test-designs: build
     fill ring-400-pa25-pinion-395 && solidcraft-cli run target/test-designs/ring-400-pa25-pinion-395.json --in gears/tests/ring-400-pa25-base.sc --quiet --save gears/tests/ring-400-pa25-pinion-395.sc
     fill rack-20-with-pinion && solidcraft-cli run target/test-designs/rack-20-with-pinion.json --quiet --save gears/tests/rack-20-with-pinion.sc
     fill train-deleted-shaft-gear && solidcraft-cli run target/test-designs/train-deleted-shaft-gear.json --in gears/tests/shaft-below-train.sc --quiet --save gears/tests/train-deleted-shaft-gear.sc
+    fill worm-drive && solidcraft-cli run target/test-designs/worm-drive.json --in gears/tests/worm-base.sc --quiet --save gears/tests/worm-drive.sc
 
 # Run every mesh script in gears/tests/mesh/ (create, mate, then motion.interference over one tooth
 # pitch of the picked gear) and every control in gears/tests/mesh/control/. Real solids judge a
@@ -441,14 +442,17 @@ test-designs: build
 # pitch off, a wrong hand, a ring turned past its backlash) passes only when some result is
 # clear: false with a collision of a measured volume above 0, or, when SolidCraft could not
 # measure the volume (null), of a depth above 0.5 mm: touching contact is at most about 0.09 mm
-# deep, the controls' collisions 1.89 mm or more. `run --json-out` writes the step results as a JSON array (an object
+# deep, the controls' collisions 1.89 mm or more. A strong worm wheel's pair is too fine for
+# motion.interference (it refuses it), so its scripts drive the worm through the samples and
+# measure each with inspect.clearance: such a script passes when no sample finds an overlap (and
+# none is left unchecked), its control when one finds an overlap of volume above 0. `run --json-out` writes the step results as a JSON array (an object
 # with `results` under --timings), and a collision does not fail the run, so the results are
 # read from the file. A study that did not finish (`truncated`: motion.interference ran out of its
 # `budget_s`, as a kept herringbone ring pair can when the machine is busy) is reported UNFINISHED
 # (UNFINISHED and COLLIDES when it had already found a collision of volume above 0) and fails the
 # run, never taken for a plain collision or a pass; a control that found its collision
 # before stopping still passes. Run mesh-check alone, not alongside `just test` or another
-# SolidCraft run: it takes about 40 minutes and its studies are timed.
+# SolidCraft run: it takes about 55 minutes (the worm drives about 15 of them) and its studies are timed.
 mesh-check: build
     #!/bin/sh
     gears="$PWD/gears"
@@ -456,16 +460,19 @@ mesh-check: build
     mkdir -p target/mesh
     failed=""
     results='[(if type == "array" then .[] else .results[] end) | objects | select(has("clear"))]'
+    clearances='[(if type == "array" then .[] else .results[] end) | objects | select(has("pairs_checked"))]'
     touching='((.truncated | not) and (.collisions | length > 0) and all(.collisions[]; (.volume_mm3 | type) == "number" and .volume_mm3 == 0))'
+    apart='(($c | length) == 0 or all($c[]; (.overlaps | length) == 0 and .unchecked_count == 0 and (.truncated | not)))'
+    overlap='any($c[]; any(.overlaps[]?; .volume_mm3 > 0))'
     for script in gears/tests/mesh/*.json; do
         name=$(basename "$script" .json)
         sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "$script" > "target/mesh/$name.json"
         if ! solidcraft-cli run "target/mesh/$name.json" --results --json-out "target/mesh/$name.out" --quiet; then
             echo "$name: RUN FAILED (target/mesh/$name.out)"
             failed="$failed $name"
-        elif jq -e "$results | length > 0 and all(.clear)" "target/mesh/$name.out" > /dev/null; then
+        elif jq -e "$clearances as \$c | ($results | length) + (\$c | length) > 0 and ($results | all(.clear)) and $apart" "target/mesh/$name.out" > /dev/null; then
             echo "$name: clear"
-        elif jq -e "$results | length > 0 and all(.clear or $touching)" "target/mesh/$name.out" > /dev/null; then
+        elif jq -e "$clearances as \$c | $results | length > 0 and all(.clear or $touching) and $apart" "target/mesh/$name.out" > /dev/null; then
             echo "$name: touching only, shared volume 0"
         else
             if jq -e "$results | any(.truncated and any(.collisions[]?; (.volume_mm3 | type) == \"number\" and .volume_mm3 > 0))" "target/mesh/$name.out" > /dev/null; then
@@ -482,7 +489,7 @@ mesh-check: build
         name=control-$(basename "$script" .json)
         sed -e "s|@GEARS@|$gears|g" -e "s|@APPROVAL@|$approval|g" "$script" > "target/mesh/$name.json"
         if solidcraft-cli run "target/mesh/$name.json" --results --json-out "target/mesh/$name.out" --quiet \
-            && jq -e "$results | length > 0 and any((.clear | not) and any(.collisions[]?; ((.volume_mm3 | type) == \"number\" and .volume_mm3 > 0) or (.volume_mm3 == null and .depth_mm > 0.5)))" "target/mesh/$name.out" > /dev/null; then
+            && jq -e "$clearances as \$c | ($results | any((.clear | not) and any(.collisions[]?; ((.volume_mm3 | type) == \"number\" and .volume_mm3 > 0) or (.volume_mm3 == null and .depth_mm > 0.5)))) or $overlap" "target/mesh/$name.out" > /dev/null; then
             echo "$name: collides, as it must"
         else
             if jq -e "$results | any(.truncated)" "target/mesh/$name.out" > /dev/null 2>&1; then

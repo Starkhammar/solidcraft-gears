@@ -309,7 +309,7 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
 /// A worm's pressure angle when its key is left out: the create schema's conditional default.
 const WORM_PRESSURE_ANGLE: f64 = 25.0;
 /// A worm wheel's teeth when none are given: the turntable's ratio 40 : 1.
-const WORM_WHEEL_TEETH: u32 = 40;
+pub(crate) const WORM_WHEEL_TEETH: u32 = 40;
 
 /// The inverse of [`parse_create`]: the parameters that give `spec` and `placement` back. Like
 /// SolidCraft, it leaves out the keys of hidden fields.

@@ -1,0 +1,16 @@
+{
+  "description": "worm-base.sc (the turntable worm, 25 degrees): a wheel of 11 teeth is refused on teeth before anything is built; at 25 degrees a worm wheel needs 12 to 80 teeth (least_wheel_teeth: the rack's bound at the mid-plane, z11 is undercut there).",
+  "entry": "mate",
+  "params": {
+    "gear_id": "g1",
+    "relation": "worm_drive",
+    "size_by": "teeth",
+    "wheel_kind": "strong",
+    "teeth": 11
+  },
+  "design": "worm-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "teeth: a worm wheel needs 12 to 80 teeth at a pressure angle of 25°"
+  }
+}

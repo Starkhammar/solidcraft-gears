@@ -1,0 +1,21 @@
+{
+  "description": "worm-base.sc: a worm meshes only with its wheel, so Meshes with on a picked worm is refused on relation before anything is built.",
+  "entry": "mate",
+  "params": {
+    "gear": [
+      {
+        "type": "body",
+        "name": "g1 Gear"
+      }
+    ],
+    "relation": "meshes",
+    "size_by": "teeth",
+    "type": "same",
+    "teeth": 20
+  },
+  "design": "worm-base.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "relation: a worm meshes only with its wheel: use Worm drive"
+  }
+}

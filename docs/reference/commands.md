@@ -2121,3 +2121,57 @@ distance by `inspect.clearance {min_volume: 0.01}` at each of the 19 samples of 
   0.185, 0.148 to 0.162 and 0.125 to 0.142 mm apart (the play `plain_wheel_play` warns of: a
   share of 0.45). Control: the 3-start pair with the wheel turned 4.5° (half a pitch) collides
   at every sample (depth 2.04 mm). Plain wheels build in 4.3 to 4.7 s.
+
+### Worm drives by Mate Gear
+
+Verified 2026-12-01 with `solidcraft-cli` 0.53.0 (the version now installed; the sections above were
+written on 0.52.0), headless, through Gears' own `create` and `mate` (`plugin.run`), by scratch
+scripts outside the repository and by the mesh scripts `worm-*` and their controls. Times are
+indicative.
+
+- **Placement.** Mate places a worm drive as a crossed helical pair of the two stand-ins
+  (`worm_as_helical` of the worm, `plain_wheel` of the wheel, or the picked helical gear itself),
+  one code path for the preview and the Run: the contact centre on the picked gear's mid-plane (a
+  picked worm's middle), the centre distance (d1 + d2) / 2 at `angle`, the partner turned by
+  `external_phase` of the stand-ins and tilted by the shaft angle (−90° for a right hand, +90° for
+  a left hand) about the line of centres, its frame then half its width (a worm's length) back
+  along its axis. The turntable pair (worm on Z from the origin, angle 0): the wheel's axis +y
+  (right hand) or −y (left hand), its joint at (50, ∓6, 20), its centre of mass (50, 0, 20) on
+  solids: 62035.3221 mm³, 1624 faces (right) and 1466 faces (left), the worm 11220.0538 mm³.
+- **The link's sign.** `joint.gear {a: worm joint, b: wheel joint, ra: starts, rb: teeth}` with the
+  external sign (`ratio −0.025` for 1 and 40) is right for both hands with this placement: the
+  tilt that reverses with the hand reverses the wheel's axis against the worm's exactly as the hand
+  reverses the thread's push on the wheel, so one sign serves (the feasibility pairs, whose wheel
+  axis kept one direction for both hands, needed `internal: true` for the left hand). With a picked
+  wheel the worm is the new gear and still `a`. Measured: the strong pairs below clear for both
+  hands; the left-hand plain pair linked with `internal: true` collides (control, depth 2.08 mm).
+- **The turntable strong pair** (worm driven 0 → 360° in 18 steps, `joint.drive` then
+  `inspect.clearance {bodies: [worm], against: [wheel], clearance: 1}` at each of the 19 samples,
+  about 10 to 13.6 s a sample, 4 min 40 s to 4 min 55 s a script with the strong wheel's build):
+  no overlap at any sample, right hand 0.0253 to 0.0373 mm apart, left hand 0.0257 to 0.0373 mm.
+  Control: the right-hand pair relinked with `internal: true` overlaps from the first step on (63.63, 173.60, 276.24, 337.26 and 337.38 mm³ at 20° to 100°; 158 s for six samples).
+- **Plain wheels** (`motion.interference {budget_s: 600}`, 19 samples): the turntable worm with
+  the plain wheel, right and left hand, clear (8 s each); a 2-start worm (pitch diameter 20, 25°,
+  share 0.45) with the plain wheel of 40 teeth, worm 0 → 180°, clear (14 s; the 2-start plain
+  pair had not been studied before); a worm made for a picked helical gear (z40, normal module
+  1.990074, helix 5.710593, 12 wide, no bore: axial module 2, pitch diameter 20, share 0.5) at
+  angle 30, right and left hand, clear (8 to 11 s). Control: that pair with the wheel turned 4.5°
+  (half a pitch) before the link collides (311.71 mm³, depth 2.11 mm).
+- **The mid-plane convention on solids** (`worm-drive.sc`'s placement, the strong wheel and the
+  plain one built by the same Mate run but for `wheel_kind`): thin boxes (6 × 0.01 × one axial
+  pitch 6.283185) on the wheel's mid-plane (y 0) on the line of centres (x 7 to 13, radii 37 to 43
+  from the wheel's axis), centred on the worm's thread at z 6π (a tooth space of the wheel) and
+  between threads at z 7π (a tooth): the material each box holds has its centroid at z 18.88608
+  (strong) and 18.88862 (plain), and 21.90218 and 21.89671: the two wheels' spaces and teeth stand
+  at the same place to 0.006 mm (the centroids lie off 6π and 7π because the boxes are straight and
+  the teeth lie on arcs). Their volumes differ (0.186589 against 0.173491 mm³, and 0.182209 against
+  0.169165): the strong wheel's teeth are calculated from a thread of share 0.45 and fill more of
+  the pitch than the plain wheel's standard teeth, as they should.
+- **Timing of a Mate run** (whole `plugin.run`, from the scripts' totals): the turntable strong
+  wheel and its link a minute to a minute and a quarter; a plain wheel about 5 s; a worm for a
+  picked helical gear about 5 s. The heaviest
+  worm-drive Mate run (a strong wheel of 80 teeth, 16 mm wide, 5 planes, with keyway, hub, set
+  screw and nut trap, for a worm 60 mm long) makes 64 host calls (native test).
+- **Not verified:** how the app's dialog shows the Wheel field's hint and whether the hook's
+  default of `plain` (for a worm of more than 1 start) is shown in the open dialog; a script that
+  leaves `wheel_kind` out gets it (the hook's default fills a left-out key, above).
