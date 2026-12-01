@@ -54,6 +54,15 @@ fn type_refusal<T>() -> Result<T, SpecError> {
     refuse("type", "crossed axes need two helical gears")
 }
 
+/// The type rule of a crossed pair, which [`crossed_partner`] applies first: the picked gear is
+/// helical (the partner always is).
+pub fn crossed_types(picked: &GearType) -> Result<(), SpecError> {
+    if *picked != GearType::Helical {
+        return type_refusal();
+    }
+    Ok(())
+}
+
 /// Checks that `partner` meshes with `picked` as a crossed helical pair. The contact is a point,
 /// so instead of the 2D check: the shaft angle, no shift, a picked gear free of undercut without
 /// it (as `crossed_partner` asks of the partner), the tip clearance.
@@ -129,9 +138,7 @@ fn least_unshifted_teeth(addendum: f64, alpha_t: f64, beta: f64) -> u32 {
 /// The specification of a helical gear of `helix_angle_deg` and `hand` that meshes with `picked`
 /// on a crossed axis. Without profile shift, so its tooth count must be free of undercut.
 pub fn crossed_partner(picked: &GearSpec, req: &PartnerRequest, helix_angle_deg: f64, hand: Hand) -> Result<GearSpec, SpecError> {
-    if picked.gear_type != GearType::Helical {
-        return type_refusal();
-    }
+    crossed_types(&picked.gear_type)?;
     let mut partner = GearSpec {
         gear_type: GearType::Helical,
         teeth: req.teeth,

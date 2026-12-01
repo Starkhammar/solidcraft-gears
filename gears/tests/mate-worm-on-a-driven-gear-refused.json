@@ -1,5 +1,5 @@
 {
-  "description": "worm-wheel-train.sc: g3 (helical z20, left hand) is Mate's partner of g1, so its axis joint already follows g1's link. A worm must drive its wheel and SolidCraft lets a joint follow one link only (it refuses the worm's joint.gear after the worm is built, failing the run), so a worm drive on g3 is refused on the pick before anything is built, saying to give the worm to the gear that drives the train.",
+  "description": "worm-wheel-train.sc: g3 (helical z20, left hand) is Mate's partner of g1, so its axis joint already follows g1's link. A worm must drive its wheel and SolidCraft lets a joint follow one link only (it refuses the worm's joint.gear after the worm is built, failing the run), so a worm drive on g3 is refused on the pick before anything is built, saying to give the worm to the gear that drives the train. Since 0.4.0 the dialog hook leaves this choice out for this gear (its hint says why), so SolidCraft refuses the script before Gears runs, naming the field; Gears' own refusal behind it (gear_id: gear g3 is turned by another gear, and a worm must drive its wheel (a joint follows one link only): give the worm to the gear that drives the train, one that nothing else drives) is pinned by the native tests.",
   "entry": "mate",
   "params": {
     "gear_id": "g3",
@@ -13,6 +13,6 @@
   "design": "worm-wheel-train.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "gear_id: gear g3 is turned by another gear, and a worm must drive its wheel (a joint follows one link only): give the worm to the gear that drives the train, one that nothing else drives"
+    "message": "`relation` is outside the dialog hook's available choices"
   }
 }

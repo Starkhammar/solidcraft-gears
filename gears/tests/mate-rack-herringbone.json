@@ -1,5 +1,5 @@
 {
-  "description": "herringbone-base.sc: a herringbone gear has no rack partner in this version (only spur and helical gears mesh with a rack): refused on type before anything is built.",
+  "description": "herringbone-base.sc: a herringbone gear has no rack partner in this version (only spur and helical gears mesh with a rack): refused on type before anything is built. Since 0.4.0 the dialog hook leaves this choice out for this gear (its hint says why), so SolidCraft refuses the script before Gears runs, naming the field; Gears' own refusal behind it (only spur and helical) is pinned by the native tests.",
   "entry": "mate",
   "params": {
     "gear": [
@@ -17,6 +17,6 @@
   "design": "herringbone-base.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "only spur and helical"
+    "message": "`type` is outside the dialog hook's available choices"
   }
 }

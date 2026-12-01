@@ -13,17 +13,17 @@ use crate::build::teeth::build_teeth;
 use crate::entries::{reply_dims, unique_component_name, unknown_gear_id, unreadable_gear, warnings_reply, EntryError};
 use crate::frame::{cross, dot, reference_frame, rotation_in, Axis, Frame};
 use crate::host::Host;
-use crate::mate_params::{parse_mate, MateParams, Relation, Side, Size};
+use crate::mate_params::{field_rules, parse_mate, MateParams, Relation, Side, Size};
 use crate::params::{to_params, Placement, Target};
 use crate::store::{kinds, read_joints, GearRecord, Joints, Link, Store};
-use gear_math::crossed::{check_crossed, crossed_geometry, crossed_partner, CrossedPair};
+use gear_math::crossed::{check_crossed, crossed_geometry, crossed_partner, crossed_types, CrossedPair};
 use gear_math::dims::cyl_dims;
-use gear_math::internal::{internal_geometry, internal_phase, pinion_for_ring, pinion_phase_in_ring, ring_partner, InternalPair};
-use gear_math::mesh::{mesh_partner, parallel_geometry, teeth_for_ratio};
+use gear_math::internal::{internal_geometry, internal_phase, pinion_for_ring, pinion_phase_in_ring, ring_form_for, ring_partner, InternalPair};
+use gear_math::mesh::{mesh_partner, mesh_types, parallel_geometry, teeth_for_ratio};
 use gear_math::phase::external_phase;
 use gear_math::rack::{rack_length, rack_pitch, rack_shear, rack_space_x};
 use gear_math::rack_pair::{
-    pinion_for_rack_with_cause, pinion_on_rack_phase, rack_geometry, rack_holds_pinion_both_ways, rack_partner_with_cause, rack_shift, RackCause, RackPair,
+    pinion_for_rack_with_cause, pinion_on_rack_phase, rack_form_for, rack_geometry, rack_holds_pinion_both_ways, rack_partner_with_cause, rack_shift, RackCause, RackPair,
     RackRefusal,
 };
 use gear_math::limits::STRONG_WHEEL_STARTS_MAX;
@@ -71,25 +71,18 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     store.check_links(&joints);
     let list = host.run("component.list", json!({}))?;
     let picked = pick(&store, &joints, &params.target, &list)?;
-    worm_relation(&picked, &params)?;
+    let spec = &picked.record.spec;
+    // The choices the picked gear cannot take, refused before anything is read further (the
+    // dialog hook offers only the others: crate::dialog).
+    let joint = joints.ids.get(&picked.record.joint);
+    let ties = Ties { worm: worm_of(&store, &picked.id), driven: joint.is_some_and(|j| joints.links.iter().any(|(_, b, _)| b == j)) };
+    let by_ratio = matches!(params.size, Size::Ratio(_));
+    choice_rules(&picked.id, spec, &ties, params.relation, params.gear_type.as_ref(), by_ratio, target_field(&params.target))
+        .map_err(EntryError::Invalid)?;
     if params.relation == Relation::SameShaft {
         return same_shaft(host, store, &list, &picked, &params, preview);
     }
-    let spec = &picked.record.spec;
     let plan = if params.relation == Relation::WormDrive {
-        if let Some(worm) = worm_of(&store, &picked.id).filter(|_| spec.gear_type != GearType::Worm) {
-            return Err(refuse(target_field(&params.target), format!("gear {} already has its worm {worm}", picked.id)));
-        }
-        // The worm drives: a wheel whose shaft another gear drives cannot take one (SolidCraft
-        // lets a joint follow one link only).
-        let joint = joints.ids.get(&picked.record.joint);
-        if spec.gear_type != GearType::Worm && joint.is_some_and(|j| joints.links.iter().any(|(_, b, _)| b == j)) {
-            return Err(refuse(target_field(&params.target), driven_wheel(&picked.id)));
-        }
-        // A picked wheel has its teeth: the pair is sized by the worm's starts.
-        if spec.gear_type != GearType::Worm && matches!(params.size, Size::Ratio(_)) {
-            return Err(refuse("size_by", "the wheel has its teeth: choose the worm's starts".into()));
-        }
         // A wheel is sized by its teeth, or by the ratio to the worm's starts; a worm by its starts.
         let teeth = match (&spec.gear_type, params.size) {
             (_, Size::Teeth(z)) => z,
@@ -160,22 +153,8 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
 /// sized by its teeth or by its ratio to the picked gear.
 fn plan_mesh(picked: &Picked, params: &MateParams) -> Result<Planned, EntryError> {
     let spec = &picked.record.spec;
-    let ring_or_rack = matches!(spec.gear_type, GearType::Ring | GearType::Rack);
-    if params.relation == Relation::Crossed && ring_or_rack {
-        return Err(refuse("relation", "a ring gear or a rack meshes only on a parallel axis".into()));
-    }
-
-    let picked_rack = spec.gear_type == GearType::Rack;
-    if params.rack_offset != 0.0 && !picked_rack {
-        return Err(refuse("rack_offset", "rack_offset is used only when the picked gear is a rack".into()));
-    }
-    // A rack and its pinion are sized by the rack's tooth count or the pinion's (a picked ring
-    // with type rack is refused on its type below).
-    let rack_row = picked_rack || (params.gear_type == Some(GearType::Rack) && spec.gear_type != GearType::Ring);
-    if rack_row && matches!(params.size, Size::Ratio(_)) {
-        return Err(refuse("ratio", "a rack has no turning ratio: give its tooth count".into()));
-    }
-
+    // The relation, type and size were judged by `choice_rules`; `rack_offset` counts only for a
+    // picked rack (the dialog greys it for any other gear, so a value left in it is not used).
     let teeth = match params.size {
         Size::Teeth(z) => z,
         Size::Ratio(r) => teeth_for_ratio(spec.teeth, r).map_err(EntryError::Invalid)?,
@@ -340,9 +319,6 @@ fn plan_ring(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned
 /// ring's, its face turned by `pinion_phase_in_ring`.
 fn plan_pinion_in_ring(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
     let ring = &picked.record.spec;
-    if params.gear_type == Some(GearType::Ring) {
-        return Err(refuse("type", "a ring gear meshes with a pinion inside it: choose its type or same".into()));
-    }
     let shown = |e| EntryError::Invalid(on_ring_field(e, params, picked));
     let pinion = pinion_for_ring(ring, &params.request(ring, teeth)).map_err(shown)?;
     let pair = internal_geometry(&pinion, ring);
@@ -468,9 +444,6 @@ pub(crate) fn rack_offset_range(rack: &GearSpec, pinion: &GearSpec) -> (f64, f64
 /// pitch of travel either way (a rack slides both ways) is refused, naming the offsets that hold.
 fn plan_pinion_on_rack(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
     let rack = &picked.record.spec;
-    if params.angle_deg != 0.0 {
-        return Err(refuse("angle", "a pinion on a rack is placed along it by rack_offset; leave angle at 0".into()));
-    }
     let shown = |e| EntryError::Invalid(on_rack_field(e, params, picked));
     let pinion = pinion_for_rack_with_cause(rack, &params.request(rack, teeth)).map_err(shown)?;
     let foot = rack_length(rack) / 2.0 + params.rack_offset;
@@ -504,9 +477,6 @@ fn plan_pinion_on_rack(picked: &Picked, params: &MateParams, teeth: u32) -> Resu
 /// offsets there (docs/reference/commands.md, crossed helical partners).
 fn plan_crossed(picked: &Picked, params: &MateParams, teeth: u32) -> Result<Planned, EntryError> {
     let spec = &picked.record.spec;
-    if params.gear_type.as_ref().is_some_and(|t| *t != GearType::Helical) {
-        return Err(refuse("type", "crossed axes need two helical gears".into()));
-    }
     let request = params.request(spec, teeth);
     let named = |mut e: SpecError| {
         e.reason = e.reason.replace("the picked gear", &format!("gear {}", picked.id));
@@ -569,27 +539,114 @@ fn worm_of(store: &Store, id: &str) -> Option<String> {
     })
 }
 
-/// The relations a worm and a worm wheel take, refused before anything is read further: a worm
-/// meshes only with its wheel and shares its shaft with no gear in this version; a worm wheel
-/// meshes only with its worm (Worm drive gives it one) and may carry a gear of another type on its
-/// shaft.
-fn worm_relation(picked: &Picked, params: &MateParams) -> Result<(), EntryError> {
-    match (&picked.record.spec.gear_type, params.relation) {
-        (GearType::Worm, Relation::Meshes | Relation::Crossed) => {
-            Err(refuse("relation", "a worm meshes only with its wheel: use Worm drive".into()))
+/// Why a worm drive is refused for a picked gear that is neither a worm nor a gear a worm can drive.
+const NEEDS_A_WORM: &str = "a worm drive needs a worm, or a helical gear or worm wheel to give a worm to";
+
+/// What the choice rules read of a picked gear besides its spec: the gear a `worm` link joins it
+/// to (its worm, or a picked worm's wheel), and whether another gear drives its shaft.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Ties {
+    pub worm: Option<String>,
+    pub driven: bool,
+}
+
+/// The rules of Mate Gear that the kind of the picked gear `id` (its type and form, a worm's
+/// starts), its `ties` and the dialog's choices decide, before any partner is sized: the relation,
+/// the partner's type and whether it may be sized by ratio. A refusal names the field to change
+/// (`target`: the field the gear was picked by). In order:
+///
+/// - the dialog's own rules ([`field_rules`]);
+/// - a worm meshes only with its wheel and shares its shaft with no gear in this version; a worm
+///   wheel meshes only with its worm (Worm drive gives it one) and may carry a gear of a type of
+///   its own on its shaft;
+/// - a ring gear or a rack carries no gear on its axis;
+/// - a worm drive: a wheel that has its worm takes no second one, nor one whose shaft another gear
+///   drives (the worm must drive: SolidCraft lets a joint follow one link only), and a picked wheel
+///   has its teeth (no ratio); the picked gear is a worm, a worm wheel or a helical gear;
+/// - meshing: a ring gear or a rack only on a parallel axis, a picked rack has no turning ratio,
+///   and the type rules of the pair gear-math makes (`crossed_types`, the ring and rack pairs'
+///   `check_types`, `ring_form_for`, `rack_form_for`, `mesh_types`), which the partner functions
+///   apply again.
+///
+/// The dialog hook offers only the choices that pass (`crate::dialog`), so a choice refused here
+/// is one a script asked for.
+pub(crate) fn choice_rules(
+    id: &str,
+    picked: &GearSpec,
+    ties: &Ties,
+    relation: Relation,
+    gear_type: Option<&GearType>,
+    by_ratio: bool,
+    target: &'static str,
+) -> Result<(), SpecError> {
+    let refuse = |field: &'static str, reason: String| Err(SpecError { field, reason });
+    field_rules(relation, gear_type, by_ratio)?;
+    match (&picked.gear_type, relation) {
+        (GearType::Worm, Relation::Meshes | Relation::Crossed) => return refuse("relation", "a worm meshes only with its wheel: use Worm drive".into()),
+        (GearType::Worm, Relation::SameShaft) => {
+            return refuse("relation", "a worm meshes only with its wheel, and in this version no other gear shares its shaft: use Worm drive".into())
         }
-        (GearType::Worm, Relation::SameShaft) => Err(refuse(
-            "relation",
-            "a worm meshes only with its wheel, and in this version no other gear shares its shaft: use Worm drive".into(),
-        )),
-        (GearType::WormWheel, Relation::Meshes | Relation::Crossed) => Err(refuse(
-            "relation",
-            "a worm wheel meshes only with its worm: use Worm drive to give it one, or On the same shaft for a gear beside it".into(),
-        )),
-        (GearType::WormWheel, Relation::SameShaft) if params.gear_type.is_none() => {
-            Err(refuse("type", "choose the type of the gear on the wheel's shaft".into()))
+        (GearType::WormWheel, Relation::Meshes | Relation::Crossed) => {
+            return refuse(
+                "relation",
+                "a worm wheel meshes only with its worm: use Worm drive to give it one, or On the same shaft for a gear beside it".into(),
+            )
         }
-        _ => Ok(()),
+        (GearType::WormWheel, Relation::SameShaft) if gear_type.is_none() => {
+            return refuse("type", "choose the type of the gear on the wheel's shaft".into())
+        }
+        _ => {}
+    }
+    let ring_or_rack = matches!(picked.gear_type, GearType::Ring | GearType::Rack);
+    match relation {
+        Relation::SameShaft => {
+            // A ring has no bore and a rack slides: neither is on a shaft (the stacked gear would
+            // turn with the ring's axis or slide with the rack).
+            if ring_or_rack {
+                let kind = if picked.gear_type == GearType::Ring { "a ring gear" } else { "a rack" };
+                return refuse(target, format!("gear {id} is {kind}, which cannot carry a second gear on its axis: pick a wheel"));
+            }
+            Ok(())
+        }
+        Relation::WormDrive => {
+            if picked.gear_type != GearType::Worm {
+                if let Some(worm) = &ties.worm {
+                    return refuse(target, format!("gear {id} already has its worm {worm}"));
+                }
+                if ties.driven {
+                    return refuse(target, driven_wheel(id));
+                }
+                // A picked wheel has its teeth: the pair is sized by the worm's starts.
+                if by_ratio {
+                    return refuse("size_by", "the wheel has its teeth: choose the worm's starts".into());
+                }
+            }
+            if !matches!(picked.gear_type, GearType::Worm | GearType::WormWheel | GearType::Helical) {
+                return refuse("relation", NEEDS_A_WORM.into());
+            }
+            Ok(())
+        }
+        Relation::Meshes | Relation::Crossed => {
+            if relation == Relation::Crossed && ring_or_rack {
+                return refuse("relation", "a ring gear or a rack meshes only on a parallel axis".into());
+            }
+            // A rack and its pinion are sized by the rack's tooth count or the pinion's.
+            if picked.gear_type == GearType::Rack && by_ratio {
+                return refuse("ratio", "a rack has no turning ratio: give its tooth count".into());
+            }
+            let pinion = || gear_type.cloned().unwrap_or_else(|| picked.family());
+            match (relation, &picked.gear_type, gear_type) {
+                (Relation::Crossed, _, _) => crossed_types(&picked.gear_type),
+                (_, GearType::Ring, Some(GearType::Ring)) => {
+                    refuse("type", "a ring gear meshes with a pinion inside it: choose its type or same".into())
+                }
+                (_, GearType::Ring, _) => gear_math::internal::check_types(&pinion(), picked),
+                (_, GearType::Rack, _) => gear_math::rack_pair::check_types(&pinion(), picked),
+                (_, _, Some(GearType::Ring)) => ring_form_for(&picked.gear_type).map(|_| ()),
+                (_, _, Some(GearType::Rack)) => rack_form_for(&picked.gear_type).map(|_| ()),
+                _ => mesh_types(picked, gear_type),
+            }
+        }
     }
 }
 
@@ -684,7 +741,8 @@ fn plan_worm_drive(picked: &Picked, params: &MateParams, teeth: u32) -> Result<P
             let kind = if spec.gear_type == GearType::WormWheel { spec.wheel_kind.clone() } else { WheelKind::Plain };
             (worm.clone(), worm, kind, placement)
         }
-        _ => return Err(refuse("relation", "a worm drive needs a worm, or a helical gear or worm wheel to give a worm to".into())),
+        // refused before by `choice_rules`
+        _ => return Err(refuse("relation", NEEDS_A_WORM.into())),
     };
     let wheel = if spec.gear_type == GearType::Worm { &partner } else { spec };
     let pair = worm_geometry(&worm, wheel);
@@ -769,17 +827,6 @@ fn same_shaft(
         return Err(refuse("size_by", "a gear on the same shaft is sized by its teeth and has a face width of its own".into()));
     };
     let spec = &picked.record.spec;
-    // A ring has no bore and a rack slides: neither is on a shaft (the stacked gear would turn
-    // with the ring's axis or slide with the rack).
-    let kind = match spec.gear_type {
-        GearType::Ring => Some("a ring gear"),
-        GearType::Rack => Some("a rack"),
-        _ => None,
-    };
-    if let Some(kind) = kind {
-        let reason = format!("gear {} is {kind}, which cannot carry a second gear on its axis: pick a wheel", picked.id);
-        return Err(refuse(target_field(&params.target), reason));
-    }
     let partner = shaft_spec(picked, params, teeth, face_width)?;
     let offset = match params.side {
         Side::Above => spec.face_width + hub_height(spec) + params.gap,
@@ -2605,6 +2652,155 @@ mod tests {
         }
     }
 
+    /// The dialog hook's reply for Mate on `host`'s design with `values`.
+    fn hook(host: &FakeHost, values: &Value) -> Value {
+        let storage = json!({"document": host.document, "format": 1, "plugin_format": 1, "read_only": false}).to_string();
+        let reply = crate::dialog::update_fields("mate", values, &storage, None);
+        crate::dialog::check_reply("mate", values, &reply);
+        reply
+    }
+
+    /// Whether the hook's `reply` offers `value` on `field` (a field it does not narrow offers all).
+    fn offers(reply: &Value, field: &str, value: &str) -> bool {
+        reply[field]["choices"].as_array().is_none_or(|c| c.iter().any(|v| v == value))
+    }
+
+    /// The single source of the choices: for every kind of picked gear (each type and form, a
+    /// worm of 1 and 2 starts and one without backlash, a worm wheel with its worm, a helical gear
+    /// another gear drives, a gear on a picked wheel's shaft), every relation, partner type and
+    /// way of sizing, the dialog hook offers the choice exactly when Mate does not refuse it on a
+    /// choice (relation, type, size_by, ratio, or the picked gear for a worm drive): a choice left
+    /// out is one Mate refuses before building, and one offered passes that stage.
+    #[test]
+    fn the_hook_offers_what_mate_takes() {
+        let lead = json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "bore_type": "none"});
+        let mut designs: Vec<(&str, FakeHost, &str)> = Vec::new();
+        for g1 in [
+            json!({"bore_type": "none"}),
+            lead.clone(),
+            json!({"type": "herringbone", "bore_type": "none"}),
+            json!({"type": "double_helical", "bore_type": "none"}),
+            json!({"type": "ring", "form": "straight", "teeth": 60}),
+            json!({"type": "ring", "form": "helical", "teeth": 60}),
+            json!({"type": "ring", "form": "herringbone", "teeth": 60}),
+            json!({"type": "rack", "form": "straight", "teeth": 20}),
+            json!({"type": "rack", "form": "helical", "teeth": 20}),
+            json!({"type": "worm", "bore_type": "none"}),
+            json!({"type": "worm", "starts": 2, "bore_type": "none"}),
+            json!({"type": "worm", "backlash": 0, "bore_type": "none"}),
+        ] {
+            let mut host = FakeHost::default();
+            execute(&mut host, "create", &g1).unwrap();
+            designs.push(("a gear of its own", host, "g1"));
+        }
+        // a worm wheel with its worm; a helical gear driven by another; a gear on a picked wheel's shaft
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "worm", "bore_type": "none"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "wheel_kind": "plain"})).unwrap();
+        designs.push(("a wheel with its worm", host, "g2"));
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &lead).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "teeth": 40, "bore_type": "none"})).unwrap();
+        designs.push(("a driven helical gear", host, "g2"));
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &lead).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "same_shaft", "type": "helical", "helix_angle": 5.710593, "teeth": 40, "module": 1.990074, "pressure_angle": 20, "face_width": 10, "bore_type": "none"})).unwrap();
+        designs.push(("a gear on a picked wheel's shaft", host, "g3"));
+        let choice_fields = ["relation", "type", "size_by", "ratio", "gear_id"];
+        let (mut taken, mut left_out) = (0, 0);
+        for (what, host, id) in &designs {
+            for relation in ["meshes", "crossed", "same_shaft", "worm_drive"] {
+                let types: &[&str] = if relation == "worm_drive" { &["same"] } else { &["same", "spur", "helical", "herringbone", "double_helical", "ring", "rack"] };
+                for t in types {
+                    for size_by in ["teeth", "ratio"] {
+                        if relation == "same_shaft" && size_by == "ratio" {
+                            continue;
+                        }
+                        let mut values = json!({"gear_id": id, "relation": relation, "size_by": size_by, "ratio": 2, "bore_type": "none"});
+                        if relation != "worm_drive" {
+                            values["type"] = json!(t);
+                        }
+                        if relation == "same_shaft" {
+                            values["face_width"] = json!(10);
+                        }
+                        let reply = hook(host, &values);
+                        let offered = offers(&reply, "relation", relation)
+                            && (relation == "worm_drive" || offers(&reply, "type", t))
+                            && (relation == "same_shaft" || offers(&reply, "size_by", size_by));
+                        let mut run = host.clone();
+                        run.calls.clear();
+                        let result = execute(&mut run, "mate", &values);
+                        let refused_choice = matches!(&result, Err(EntryError::Invalid(e)) if choice_fields.contains(&e.field) && !run.calls.iter().any(|(c, _)| c == "component.create"));
+                        if offered {
+                            taken += 1;
+                            if let Err(EntryError::Invalid(e)) = &result {
+                                assert!(!choice_fields[..3].contains(&e.field), "{what} {values}: offered, but Mate refuses {}: {}", e.field, e.reason);
+                            }
+                        } else {
+                            left_out += 1;
+                            assert!(refused_choice, "{what} {values}: not offered, but Mate gives {result:?}");
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("{taken} choices offered and taken, {left_out} left out and refused");
+        assert!(taken > 100 && left_out > 300, "{taken} {left_out}");
+    }
+
+    /// The dialog greys Angle for a picked rack (a pinion is placed along it by its offset) and
+    /// Offset along the rack for any other gear: a value left in either is not used, and the run
+    /// is the one without it.
+    #[test]
+    fn greyed_angle_and_rack_offset_are_not_used() {
+        let rack = json!({"type": "rack", "form": "straight", "teeth": 10});
+        let ring = json!({"type": "ring", "form": "straight", "teeth": 60});
+        for (g1, given, greyed) in [
+            (rack.clone(), json!({"teeth": 20}), json!({"angle": 30})),
+            (json!({}), json!({"teeth": 20}), json!({"rack_offset": 1})),
+            (ring, json!({"teeth": 20}), json!({"rack_offset": 1})),
+        ] {
+            let params = |extra: &Value| {
+                let mut p = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth"});
+                p.as_object_mut().unwrap().extend(given.as_object().unwrap().clone());
+                p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+                p
+            };
+            let mut plain = with_g1(g1.clone());
+            let without = execute(&mut plain, "mate", &params(&json!({}))).unwrap();
+            let mut host = with_g1(g1.clone());
+            let with = execute(&mut host, "mate", &params(&greyed)).unwrap();
+            assert_eq!(with, without, "{g1} {greyed}");
+            assert_eq!(host.calls, plain.calls, "{g1} {greyed}");
+        }
+    }
+
+    /// Worm drive: the fields the picked gear sets are greyed (crate::dialog) and their values,
+    /// sent all the same, are not used: a picked worm's Starts and Length, a picked wheel's Teeth,
+    /// Wheel and width. The run is the one without them.
+    #[test]
+    fn greyed_worm_drive_fields_are_not_used() {
+        let worm = json!({"type": "worm", "bore_type": "none"});
+        let wheel = json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "bore_type": "none"});
+        for (g1, greyed) in [
+            (worm.clone(), json!({"starts": 3, "worm_length": 5})),
+            (wheel.clone(), json!({"teeth": 77, "wheel_kind": "strong", "own_face_width": true, "face_width": 3})),
+        ] {
+            let params = |extra: &Value| {
+                let mut p = json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "wheel_kind": "plain"});
+                p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+                p
+            };
+            let mut plain = with_g1(g1.clone());
+            let without = execute(&mut plain, "mate", &params(&json!({}))).unwrap();
+            let mut host = with_g1(g1.clone());
+            let with = execute(&mut host, "mate", &params(&greyed)).unwrap();
+            assert_eq!(with, without, "{g1} {greyed}");
+            assert_eq!(host.calls, plain.calls, "{g1} {greyed}");
+        }
+    }
+
     /// Every refusal of a rack row comes before anything is built and names a field the mate
     /// dialog shows for those params, or the field the gear was picked by.
     #[test]
@@ -2619,7 +2815,6 @@ mod tests {
         let cases = [
             (spur.clone(), meshes(json!({"type": "rack", "size_by": "ratio", "ratio": 0.5})), "ratio", "a rack has no turning ratio: give its tooth count"),
             (rack.clone(), meshes(json!({"size_by": "ratio", "ratio": 2})), "ratio", "a rack has no turning ratio: give its tooth count"),
-            (rack.clone(), meshes(json!({"teeth": 20, "angle": 30})), "angle", "a pinion on a rack is placed along it by rack_offset; leave angle at 0"),
             (rack.clone(), meshes(json!({"teeth": 20, "rack_offset": 30})), "rack_offset", "one tooth of travel either way: rack_offset from -19.63 to 19.63 mm"),
             // a contact ratio under 1 is the picked pinion's shape: 0.5 module tips at 30 degrees
             (json!({"pressure_angle": 30, "addendum": 0.5, "dedendum": 0.75, "bore_type": "none"}), meshes(json!({"type": "rack", "teeth": 10})), "gear_id",
@@ -2628,8 +2823,6 @@ mod tests {
             // teeth for a module 10 rack (tip diameter 2020 mm) on teeth, the size the dialog shows
             (json!({"module": 4, "bore_type": "none"}), meshes(json!({"type": "rack", "teeth": 200, "rack_height": 30})), "teeth", "the rack is longer than 2000 mm"),
             (json!({"type": "rack", "form": "straight", "module": 10, "teeth": 60, "rack_height": 40}), meshes(json!({"teeth": 200})), "teeth", "choose another tooth count"),
-            (spur.clone(), meshes(json!({"teeth": 20, "rack_offset": 1})), "rack_offset", "rack_offset is used only when the picked gear is a rack"),
-            (json!({"type": "ring", "form": "straight", "teeth": 60}), meshes(json!({"teeth": 20, "rack_offset": 1})), "rack_offset", "only when the picked gear is a rack"),
             (json!({"type": "herringbone"}), meshes(json!({"type": "rack", "teeth": 10})), "type", "only spur and helical gears mesh with a rack"),
             (json!({"type": "double_helical"}), meshes(json!({"type": "rack", "teeth": 10})), "type", "only spur and helical gears mesh with a rack"),
             (rack.clone(), json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "relation", "only on a parallel axis"),

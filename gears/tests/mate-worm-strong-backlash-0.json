@@ -1,5 +1,5 @@
 {
-  "description": "worm-backlash-0-base.sc (the turntable worm with backlash 0): the strong wheel needs at least 0.1 mm of backlash, and the wheel takes its worm's, so the strong wheel is refused before anything is built, on wheel_kind (the field Worm drive shows for it: the plain wheel, or more backlash on the worm, is the way out).",
+  "description": "worm-backlash-0-base.sc (the turntable worm with backlash 0): the strong wheel needs at least 0.1 mm of backlash, and the wheel takes its worm's, so the strong wheel is refused before anything is built, on wheel_kind (the field Worm drive shows for it: the plain wheel, or more backlash on the worm, is the way out). Since 0.4.0 the dialog hook leaves this choice out for this gear (its hint says why), so SolidCraft refuses the script before Gears runs, naming the field; Gears' own refusal behind it (wheel_kind: gear g1's backlash of 0 mm is too small for the strong wheel) is pinned by the native tests.",
   "entry": "mate",
   "params": {
     "gear_id": "g1",
@@ -11,6 +11,6 @@
   "design": "worm-backlash-0-base.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "wheel_kind: gear g1's backlash of 0 mm is too small for the strong wheel"
+    "message": "`wheel_kind` is outside the dialog hook's available choices"
   }
 }

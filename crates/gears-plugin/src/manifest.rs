@@ -540,3 +540,90 @@ fn every_shown_field_sits_under_a_heading() {
         }
     }
 }
+
+/// The choices the dialogs make unavailable by `x-solidcraft-when` are exactly those Mate's own
+/// field rules refuse (`mate_params::field_rules`): for every relation, partner type and way of
+/// sizing the dialog shows, the type and the sizing are both offered exactly when the rules take
+/// them. A script that asks for one gets SolidCraft's `invalid_input`, and the rules stay behind it.
+#[test]
+fn mate_offers_what_its_field_rules_take() {
+    use crate::mate_params::{field_rules, Relation};
+    use gear_math::spec::GearType;
+    let manifest = manifest();
+    let props = props(&manifest, "mate");
+    let relations = [("meshes", Relation::Meshes), ("crossed", Relation::Crossed), ("same_shaft", Relation::SameShaft), ("worm_drive", Relation::WormDrive)];
+    let types = [
+        ("same", None),
+        ("spur", Some(GearType::Spur)),
+        ("helical", Some(GearType::Helical)),
+        ("herringbone", Some(GearType::Herringbone)),
+        ("double_helical", Some(GearType::DoubleHelical)),
+        ("ring", Some(GearType::Ring)),
+        ("rack", Some(GearType::Rack)),
+    ];
+    let mut refused = 0;
+    for (relation, r) in relations {
+        for (t, gear_type) in &types {
+            for size_by in ["teeth", "ratio"] {
+                let given = json!({"relation": relation, "type": t, "size_by": size_by});
+                let held = crate::params::tests::held(&props, given.as_object().unwrap());
+                // a hidden field's value is not sent: the type in a worm drive, the size on a shaft
+                let shown_type = held.get("type").map(|v| v.as_str().unwrap());
+                let shown_size = held.get("size_by").map(|v| v.as_str().unwrap());
+                let offered = shown_type.is_none_or(|t| crate::params::tests::available(&props, &held, "type").iter().any(|o| o == t))
+                    && shown_size.is_none_or(|s| crate::params::tests::available(&props, &held, "size_by").iter().any(|o| o == s));
+                let partner = if shown_type.is_some() { gear_type.as_ref() } else { None };
+                let takes = field_rules(r, partner, shown_size == Some("ratio")).is_ok();
+                assert_eq!(offered, takes, "{given}");
+                refused += usize::from(!takes);
+            }
+        }
+    }
+    // meshes: a rack by ratio; crossed: five types by either size; same shaft: a ring or rack (either size given)
+    assert_eq!(refused, 15);
+}
+
+/// Create's strong wheel (an edited worm wheel's) is offered by its starts exactly as gear-math
+/// makes it (`strong_wheel_for`, at the least backlash it takes), and where it is not, Plain is the
+/// conditional default, so a script that leaves Wheel out gets an available choice.
+#[test]
+fn create_offers_the_strong_wheel_by_its_starts() {
+    use gear_math::limits::{STRONG_WHEEL_BACKLASH_MIN, WORM_STARTS_MAX, WORM_STARTS_MIN};
+    let manifest = manifest();
+    let props = props(&manifest, "create");
+    for starts in WORM_STARTS_MIN..=WORM_STARTS_MAX {
+        let given = json!({"type": "worm_wheel", "starts": starts});
+        let held = crate::params::tests::held(&props, given.as_object().unwrap());
+        let offered = crate::params::tests::available(&props, &held, "wheel_kind");
+        let strong = gear_math::spec::strong_wheel_for(starts, STRONG_WHEEL_BACKLASH_MIN).is_ok();
+        assert_eq!(offered.contains(&"strong".to_string()), strong, "{starts} starts");
+        let conditional = props["wheel_kind"]["x-solidcraft-defaults"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| crate::params::tests::condition_holds(&d["when"], &held))
+            .map(|d| d["value"].clone());
+        let default = conditional.unwrap_or_else(|| props["wheel_kind"]["default"].clone());
+        assert!(offered.iter().any(|o| default == *o), "{starts} starts: {default} of {offered:?}");
+    }
+}
+
+/// SolidCraft refuses every script run whose choice field takes a default its own conditions do
+/// not offer, even when the script sends nothing for it (seen with solidcraft-cli 0.53.0:
+/// commands.md, "Unavailable choices"): with every field at its default, each choice field's
+/// default is offered.
+#[test]
+fn every_default_choice_is_offered() {
+    let manifest = manifest();
+    for name in ["create", "mate", "manual"] {
+        let props = props(&manifest, name);
+        let held = crate::params::tests::held(&props, &serde_json::Map::new());
+        for (key, field) in &props {
+            if field.get("oneOf").is_none() || !held.contains_key(key) {
+                continue;
+            }
+            let offered = crate::params::tests::available(&props, &held, key);
+            assert!(offered.iter().any(|o| field["default"] == *o), "{name} {key}: {} of {offered:?}", field["default"]);
+        }
+    }
+}

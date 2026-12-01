@@ -81,8 +81,8 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let early = match (&params.gear_id, &params.spec.gear_type) {
         (Some(id), GearType::WormWheel) => {
             let store = Store::load(host)?;
-            if store.gears.get(id).is_some_and(|old| old.spec.gear_type != GearType::WormWheel) {
-                return Err(EntryError::Invalid(SpecError { field: "type", reason: NOT_INTO_WORM_WHEEL.into() }));
+            if let Some(old) = store.gears.get(id) {
+                crate::edit_rules::type_rules(id, &old.spec.gear_type, &GearType::WormWheel, false).map_err(EntryError::Invalid)?;
             }
             Some(store)
         }
@@ -366,10 +366,6 @@ pub(crate) fn stays_plain(wheel: &str, old: &GearSpec, spec: &GearSpec) -> Optio
     (back && spec.wheel_kind == WheelKind::Plain)
         .then(|| format!("wheel {wheel} stays plain: choose Strong on wheel {wheel} with Edit Gear to have it calculated again"))
 }
-
-/// Why Edit refuses to make another gear a worm wheel.
-const NOT_INTO_WORM_WHEEL: &str = "a worm wheel is made by Mate Gear from its worm (relation Worm drive): \
-     another gear cannot be changed into one";
 
 /// Why `create` refuses a worm wheel of its own.
 const LONE_WORM_WHEEL: &str = "a worm wheel is made by Mate Gear from its worm (relation Worm drive), or from Create as a helical gear \

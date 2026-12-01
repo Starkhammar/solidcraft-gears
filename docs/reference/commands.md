@@ -1637,14 +1637,20 @@ and then with Gears itself (`just hook-check`).
   so not a component of that name) and parses only that object. Edit of g3 on `owner-train.sc`
   needs 410,000 fuel; with 2,000 empty components added (381,146 bytes of compact
   `component.list`, about 190 bytes each, a gear's component about 290) 1,340,000: about 2.5 fuel
-  a byte. So the hook reads at most 40,000 bytes of gears data (`dialog::STORAGE_MAX`, about 65
-  to 75 gears) and 400,000 bytes of placements (`dialog::COMPONENTS_MAX`, about 2,000
+  a byte. So the hook reads at most 37,000 bytes of gears data (`dialog::STORAGE_MAX`, about 60
+  to 70 gears) and 400,000 bytes of placements (`dialog::COMPONENTS_MAX`, about 2,000
   components of any kind), and `just hook-check` runs the largest gears data, with filler
   components bringing the placements near their limit, under 5,000,000 fuel (a margin of 2);
-  one gear more gives no hint, and placements over the limit no position. At those limits
-  (76 gears of the smallest records, placements 395,966 bytes) Edit of a star's hub needs
-  4,450,000 fuel, Edit of a chain's last gear 4,300,000, Mate 2,970,000; at 600,000 bytes of
-  placements Edit of the hub ran out of 5,000,000.
+  one gear more gives no hint, and placements over the limit no position. Gears 0.3.0 read
+  40,000 bytes (76 gears of the smallest records: Edit of a star's hub 4,450,000 fuel, Edit of a
+  chain's last gear 4,300,000, Mate 2,970,000; at 600,000 bytes of placements Edit of the hub ran
+  out of 5,000,000). The choices and greyed fields of 0.4.0 (below) cost the hook more, Edit of a
+  hub with many partners most (a greyed field's hint names every partner): at 40,000 bytes Edit
+  of the star's hub needed 4,860,000, so the limit came down to 37,000. Measured on
+  solidcraft-cli 0.53.0 at the limits (fuel bisected to 10,000; placements about 395,950
+  bytes): 70 gears of the smallest records, Edit of a star's hub 4,590,000, Edit of a chain's
+  last gear 4,300,000, Mate on it 2,870,000; 63 full records (a round bore), Edit 4,110,000,
+  Mate 2,680,000.
 - **Time.** In a script the hook adds about 50 to 75 ms to a `create` or `mate` run (a kept
   rebuild of g3 on `owner-train.sc`: 564 and 574 ms with the hook, 514 and 511 ms with the same
   package without `dialog_hook`; a `mate`, 1156 against 1083 ms). At the largest designs it reads
@@ -1667,6 +1673,54 @@ and then with Gears itself (`just hook-check`).
   diameter default to an open dialog whose module changes (a script that leaves `worm_diameter`
   out gets it, as any hook default).
 
+
+## Choices and greyed fields (`x-solidcraft-when`, `x-solidcraft-enabled-when`, the hook's patches)
+
+Verified 2026-12-01 on solidcraft-cli 0.53.0, headless only, with a throwaway probe plugin (one
+entry with `"dialog_hook": true` whose hook answered a fixed patch chosen by a field of the
+script, and whose entry replied with the params it was given; one entry without a hook), then
+with Gears itself (`just hook-check`, the plugin cases).
+
+- **An option with `x-solidcraft-when`.** `plugin check` takes it. A script that sends an option
+  whose condition is false fails before the plugin runs with `<Plugin name>: is not an available
+  choice`: an `invalid_input` error whose message still **names no field** (as on 0.52.0, Create
+  dialog schema above). A schema `default` that is an option unavailable with the other defaults
+  fails **every** run that leaves the field out, with or without a hook: Gears keeps every
+  default available (`manifest::every_default_choice_is_offered`). A conditional default
+  (`x-solidcraft-defaults`) follows a value the hook gave as a default (a field whose
+  conditional default looked at a field the hook defaulted took the conditional value).
+- **`x-solidcraft-enabled-when` false.** The value is kept and sent: a script's value, or, when
+  left out, the schema default (filled only on an entry with a hook; without one the key stays
+  out).
+- **The hook's `enabled: false`.** Taken (the rest of the reply applied with it). It changes
+  nothing a script sends: the entry gets the script's value, or the default when it is left
+  out; a `value` beside it fills only a left-out key. So the entry must not act on a greyed
+  field's value.
+- **The hook's `choices`.** Taken when they are an ordered subset of the field's options that
+  its conditions offer with the current values. A script value outside them fails before the
+  plugin runs with "<Plugin name>: `relation` is outside the dialog hook's available
+  choices", an `invalid_input` error that names the field (a plugin case expecting the message
+  `relation` passes; one expecting `params.relation` does not). A script that leaves the field out
+  gets the hook's `default` (or `value`) when one is given within the choices; without one, the
+  schema default, which fails the run when it is outside them. Empty choices fail every run. So
+  Gears gives a default within the choices whenever it narrows a field. A field's choices patched
+  while the field is hidden are taken (and its default applied once it shows).
+- **What the host ignores.** A reply that names an option its own conditions do not offer with
+  the current values in `choices`, or that sets `enabled: true` on a field its
+  `x-solidcraft-enabled-when` greys, is ignored whole and silently in a script (no default of the
+  same reply applied). So Gears never narrows a field while a controller of its options is
+  itself a value the reply leaves out (Mate's type and sizing while the relation is one the
+  picked gear does not take), and its own tests hold every reply to these rules
+  (`dialog::check_reply`).
+- **Once per script.** The hook runs once, before the entry, with the params given and the
+  schema defaults: its defaults then fill left-out keys. A worm picked in Mate Gear with no
+  relation runs as Worm drive (the only relation the hook offers it, as its default) with the
+  wheel's 40 teeth (the conditional default of Teeth, which follows it), while the hook's hint was
+  worked out for the schema's Meshes with (`just hook-check`).
+- **Not seen headless (owner checks).** How the app draws a greyed row and its hint, a narrowed
+  list, and what the open dialog does when the current choice leaves the list (the plugin
+  reference: a conditional default or the first available option, for `x-solidcraft-when`; for the
+  hook's choices Gears also gives the default).
 
 ## The manual (sketch text, preview, view)
 

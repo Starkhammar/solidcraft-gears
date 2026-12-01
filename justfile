@@ -171,8 +171,8 @@ hook-check:
     printf '%s\n' \
         'teeth: This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1' \
         'ratio: Partner: 19 teeth · This pair: 19 : 38 = 1 : 2 · Whole train g1 → g4: 1 : 1.053, g4 turns the opposite way to g1 · g4 turns 1.053 times for each turn of g1' \
-        'teeth: Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3 | at 98.0, 0.0, 0.0, Z' \
-        'teeth: Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1, g3 turns the same way as g1 · g1 turns 1.5 times for each turn of g3 | at 98.0, 0.0, 0.0, Z' \
+        'teeth: Pair g2 → g3: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3 · A new tooth count moves the partners to fit | at 98.0, 0.0, 0.0, Z' \
+        'teeth: Pair g2 → g3: 30 : 20 = 1.5 : 1 · Whole train g1 → g3: 1.5 : 1, g3 turns the same way as g1 · g1 turns 1.5 times for each turn of g3 · A new tooth count moves the partners to fit | at 98.0, 0.0, 0.0, Z' \
         'none' > owner.expected
     if diff owner.expected owner.txt; then
         echo "hook: Mate (picked and by ratio) and Edit on the owner's train give the expected hints, Edit g3's position, a new gear none"
@@ -189,6 +189,28 @@ hook-check:
     else
         echo "hook: FAILED, Mate's worm drive on worm-drive.sc says $worm (target/hook-check/worm.out)"
         exit 1
+    fi
+    # the choices (Gears 0.4.0): the worm's Mate with no relation gets Worm drive, the only one
+    # the hook offers a worm, as its default, and the wheel's 40 teeth by the schema's conditional
+    # default that follows it (the entry's params; the hook ran once, before, on the schema's
+    # default Meshes with, so its hint is for that); asked to mesh, SolidCraft refuses the run
+    # before Gears runs, naming the field
+    run "$half" "$ah" mate '{"gear_id": "g1"}' | jq -s '{commands: .}' > worm-default.json
+    solidcraft-cli run worm-default.json --in ../../gears/tests/worm-drive.sc --results --json-out worm-default.out --quiet
+    if jq -e '.[0].result.relation == "worm_drive" and .[0].result.teeth == 40' worm-default.out > /dev/null; then
+        echo "hook: a worm's Mate with no relation takes Worm drive and 40 teeth"
+    else
+        echo "hook: FAILED, a worm's Mate with no relation was given $(jq -c '.[0].result' worm-default.out) (target/hook-check/worm-default.out)"
+        exit 1
+    fi
+    run "$half" "$ah" mate '{"gear_id": "g1", "relation": "meshes"}' | jq -s '{commands: .}' > worm-meshes.json
+    if solidcraft-cli run worm-meshes.json --in ../../gears/tests/worm-drive.sc --quiet 2> worm-meshes.err; then
+        echo "hook: FAILED, a worm asked to mesh was run"; exit 1
+    fi
+    if grep -q '`relation` is outside the dialog hook' worm-meshes.err; then
+        echo "hook: a worm asked to mesh is refused by SolidCraft, naming relation"
+    else
+        echo "hook: FAILED, a worm asked to mesh: $(cat worm-meshes.err)"; exit 1
     fi
     : > hook-times.txt
     storage_max=$(sed -n 's/^pub const STORAGE_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)

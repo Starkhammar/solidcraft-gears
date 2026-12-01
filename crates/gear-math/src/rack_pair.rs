@@ -59,7 +59,7 @@ fn refuse<T>(field: &'static str, reason: impl Into<String>) -> Result<T, SpecEr
 }
 
 /// The form of the rack a pinion of `pinion_type` meshes with, or the refusal of that type.
-fn rack_form_for(pinion_type: &GearType) -> Result<Form, SpecError> {
+pub fn rack_form_for(pinion_type: &GearType) -> Result<Form, SpecError> {
     match pinion_type {
         GearType::Spur => Ok(Form::Straight),
         GearType::Helical => Ok(Form::Helical),
@@ -76,7 +76,7 @@ fn rack_form_for(pinion_type: &GearType) -> Result<Form, SpecError> {
 
 /// The type rules of a rack pair, the same whichever member was picked: a pinion of
 /// `pinion_type` with `rack`.
-fn check_types(pinion_type: &GearType, rack: &GearSpec) -> Result<(), SpecError> {
+pub fn check_types(pinion_type: &GearType, rack: &GearSpec) -> Result<(), SpecError> {
     rack_form_for(pinion_type)?;
     if rack.gear_type != GearType::Rack {
         return refuse("type", "a pinion meshes beside a rack only");

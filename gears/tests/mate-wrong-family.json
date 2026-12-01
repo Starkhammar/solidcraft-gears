@@ -1,5 +1,5 @@
 {
-  "description": "spur-base.sc: a helical partner for a spur gear is refused before anything is built.",
+  "description": "spur-base.sc: a helical partner for a spur gear is refused before anything is built. Since 0.4.0 the dialog hook leaves this choice out for this gear (its hint says why), so SolidCraft refuses the script before Gears runs, naming the field; Gears' own refusal behind it (only with another spur gear) is pinned by the native tests.",
   "entry": "mate",
   "params": {
     "gear": [
@@ -17,6 +17,6 @@
   "design": "spur-base.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "only with another spur gear"
+    "message": "`type` is outside the dialog hook's available choices"
   }
 }

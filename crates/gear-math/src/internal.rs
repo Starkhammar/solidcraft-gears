@@ -84,7 +84,7 @@ fn form_name(form: &Form) -> &'static str {
 }
 
 /// The form of the ring gear a pinion of `pinion_type` meshes inside, or the refusal of that type.
-fn ring_form_for(pinion_type: &GearType) -> Result<Form, SpecError> {
+pub fn ring_form_for(pinion_type: &GearType) -> Result<Form, SpecError> {
     match pinion_type {
         GearType::Spur => Ok(Form::Straight),
         GearType::Helical => Ok(Form::Helical),
@@ -98,7 +98,7 @@ fn ring_form_for(pinion_type: &GearType) -> Result<Form, SpecError> {
 
 /// The type rules of an internal pair, the same whichever gear was picked: a pinion of
 /// `pinion_type` inside `ring`.
-fn check_types(pinion_type: &GearType, ring: &GearSpec) -> Result<(), SpecError> {
+pub fn check_types(pinion_type: &GearType, ring: &GearSpec) -> Result<(), SpecError> {
     ring_form_for(pinion_type)?;
     if ring.gear_type != GearType::Ring {
         return refuse("type", "a pinion meshes inside a ring gear only");

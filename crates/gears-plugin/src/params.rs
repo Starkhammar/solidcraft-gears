@@ -861,6 +861,48 @@ pub(crate) mod tests {
         props.iter().filter(|(_, p)| p.get("x-solidcraft-visible-when").is_some_and(|c| visible(c, &values))).map(|(k, _)| k.clone()).collect()
     }
 
+    /// Whether `condition` holds with `values` held (as SolidCraft evaluates it).
+    pub(crate) fn condition_holds(condition: &Value, values: &serde_json::Map<String, Value>) -> bool {
+        visible(condition, values)
+    }
+
+    /// `values` as the dialog holds them: every key not given at its default, and the keys of
+    /// hidden fields dropped (worked out until nothing changes), as SolidCraft evaluates the
+    /// conditions on them.
+    pub(crate) fn held(props: &serde_json::Map<String, Value>, given: &serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
+        let mut values: serde_json::Map<String, Value> =
+            props.iter().filter_map(|(k, p)| Some((k.clone(), p.get("default")?.clone()))).collect();
+        values.extend(given.iter().filter(|(k, _)| props.contains_key(*k)).map(|(k, v)| (k.clone(), v.clone())));
+        loop {
+            let hidden: Vec<String> = props
+                .iter()
+                .filter(|(k, p)| values.contains_key(*k) && p.get("x-solidcraft-visible-when").is_some_and(|c| !visible(c, &values)))
+                .map(|(k, _)| k.clone())
+                .collect();
+            if hidden.is_empty() {
+                return values;
+            }
+            for k in hidden {
+                values.remove(&k);
+            }
+        }
+    }
+
+    /// The options of choice `field` that its `x-solidcraft-when` conditions offer with `values`
+    /// held (`held`), in schema order.
+    pub(crate) fn available(props: &serde_json::Map<String, Value>, values: &serde_json::Map<String, Value>, field: &str) -> Vec<String> {
+        props[field]["oneOf"]
+            .as_array()
+            .map(|options| {
+                options
+                    .iter()
+                    .filter(|o| o.get("x-solidcraft-when").is_none_or(|c| visible(c, values)))
+                    .map(|o| o["const"].as_str().unwrap().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// A script that leaves a controlling field out means its default: every conditional field
     /// of every entry is shown with its controllers absent exactly when it is shown with them at
     /// their declared defaults (SolidCraft drops the key of a field it does not show).

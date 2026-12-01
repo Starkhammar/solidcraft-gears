@@ -35,7 +35,7 @@ pub trait Host {
 
 /// A host that records every call and answers with replies shaped like SolidCraft's.
 #[cfg(test)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FakeHost {
     /// Every command run, with its parameters, in order.
     pub calls: Vec<(String, Value)>,

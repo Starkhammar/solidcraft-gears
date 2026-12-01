@@ -61,7 +61,7 @@ fn shift(s: &GearSpec) -> f64 {
 
 /// The fields a meshing gear must keep, in the order of the rules, each with the test of whether
 /// an edit changes it: the tooth shape both gears of a mesh share, and a ring's or rack's form.
-/// [`locked_change`] applies this list, and the manual's Editing linked gears page lists it.
+/// [`locks`] applies this list, and the manual's Editing linked gears page lists it.
 ///
 /// The tooth count and the profile shift ([`MOVING_FIELDS`]) are not locked: they set the
 /// centre distance, and the partners move to fit ([`crate::follow`]). A rack's tooth count is
@@ -107,9 +107,212 @@ pub(crate) const WORM_LOCKED_FIELDS: [(&str, Changes); 8] = [
     ("thread_share", |old, new| old.thread_share != new.thread_share),
 ];
 
-/// The first field of [`LOCKED_FIELDS`] that `new` changes from `old`.
-fn locked_change(old: &GearSpec, new: &GearSpec) -> Option<&'static str> {
-    LOCKED_FIELDS.iter().find(|(_, changes)| changes(old, new)).map(|(key, _)| *key)
+/// What the edit rules read of gear `id`'s place in the design: its links and its shaft. Made
+/// from the stored data ([`EditTies::of`]) by an edit, and from the same data by the dialog hook
+/// (`crate::dialog`), which has no joints to read: its `untracked` is always None.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct EditTies {
+    /// Its axis joint (a rack's slider).
+    pub joint: String,
+    /// The gears it meshes with (a link of any kind but `shaft`), sorted.
+    pub mates: Vec<String>,
+    /// Whether it meshes otherwise than with a worm (a link of any kind but `shaft` and `worm`).
+    pub meshes: bool,
+    /// The other gear of each of its `worm` links, in link order.
+    pub worm_partners: Vec<String>,
+    /// Its first mesh link, in link order, whose partner a change of teeth cannot move: that
+    /// partner, and whether the link is crossed (else of a kind this version does not know).
+    pub fixed: Option<(String, bool)>,
+    /// Whether it is on a shaft with another gear (locked to one, owning one, or in a shaft link).
+    pub on_shaft: bool,
+    /// A gear link SolidCraft holds on its joint that no stored link explains.
+    pub untracked: Option<Untracked>,
+}
+
+impl EditTies {
+    /// Gear `id`'s ties in `store`.
+    pub(crate) fn of(store: &Store, id: &str) -> EditTies {
+        let joint = store.gears.get(id).map(|r| r.joint.clone()).unwrap_or_default();
+        let shared = store.gears.get(id).is_some_and(|r| r.lock.is_some()) || !store.shaft_members(id).is_empty();
+        let untracked = store.untracked.iter().find(|u| u.joints.contains(&joint)).cloned();
+        let links = store.links.iter().map(|l| (l.a.as_str(), l.b.as_str(), l.kind.as_str()));
+        EditTies::from_links(id, joint, links, shared, untracked)
+    }
+
+    /// Gear `id`'s ties from its axis `joint`, the design's links (`a`, `b`, kind, in stored
+    /// order), whether it shares its joint with another gear (`shared`: locked to one, or owning
+    /// one) and the untracked link on its joint.
+    pub(crate) fn from_links<'a>(
+        id: &str,
+        joint: String,
+        links: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+        shared: bool,
+        untracked: Option<Untracked>,
+    ) -> EditTies {
+        let mut ties = EditTies { joint, on_shaft: shared, untracked, ..EditTies::default() };
+        for (a, b, kind) in links {
+            let other = if a == id { b } else if b == id { a } else { continue };
+            match kind {
+                kinds::SHAFT => ties.on_shaft = true,
+                kinds::WORM => ties.worm_partners.push(other.to_string()),
+                _ => ties.meshes = true,
+            }
+            if kind != kinds::SHAFT {
+                ties.mates.push(other.to_string());
+                if ties.fixed.is_none() && ![kinds::GEAR, kinds::INTERNAL, kinds::RACK, kinds::WORM].contains(&kind) {
+                    ties.fixed = Some((other.to_string(), kind == kinds::CROSSED));
+                }
+            }
+        }
+        ties.mates.sort();
+        ties
+    }
+}
+
+/// A value an edit of a linked gear may not change: its rule key (a key of [`LOCKED_FIELDS`],
+/// [`MOVING_FIELDS`], [`WORM_LOCKED_FIELDS`], or a worm wheel's `starts` and `worm_diameter`, a
+/// worm's helical wheel's `helix_angle`, a meshing herringbone's `face_width`), why, and the test of
+/// whether an edit changes it.
+pub(crate) struct Lock {
+    pub key: &'static str,
+    pub reason: String,
+    changes: Changes,
+}
+
+impl Lock {
+    pub(crate) fn changes(&self, old: &GearSpec, new: &GearSpec) -> bool {
+        (self.changes)(old, new)
+    }
+}
+
+/// Why Edit refuses to make another gear a worm wheel.
+pub(crate) const NOT_INTO_WORM_WHEEL: &str = "a worm wheel is made by Mate Gear from its worm (relation Worm drive): \
+     another gear cannot be changed into one";
+
+/// The type rules of an edit of gear `id` from `old` to `new` (on a shaft or not): a worm wheel is
+/// made by Mate only; the joint is kept, and a rack slides where every other gear turns; a ring
+/// has no bore, so it is on no shaft; no worm or worm wheel shares a shaft in this version. A
+/// linked gear's type is also locked ([`locks`]).
+pub(crate) fn type_rules(id: &str, old: &GearType, new: &GearType, on_shaft: bool) -> Result<(), SpecError> {
+    let refuse = |reason: String| Err(SpecError { field: "type", reason });
+    if *new == GearType::WormWheel && *old != GearType::WormWheel {
+        return refuse(NOT_INTO_WORM_WHEEL.into());
+    }
+    let rack = |t: &GearType| *t == GearType::Rack;
+    if rack(old) != rack(new) {
+        return refuse(format!(
+            "a rack slides on a slider joint and every other gear turns on a revolute joint, so gear {id} cannot change \
+             to or from a rack: create a new gear instead"
+        ));
+    }
+    let ring = |t: &GearType| *t == GearType::Ring;
+    if ring(old) != ring(new) && on_shaft {
+        return refuse(format!("gear {id} is on a shaft, and a ring gear cannot be on a shaft, so its type cannot change to or from ring"));
+    }
+    let worm = |t: &GearType| matches!(t, GearType::Worm | GearType::WormWheel);
+    if worm(new) && !worm(old) && on_shaft {
+        let what = if *new == GearType::Worm { "a worm" } else { "a worm wheel" };
+        return refuse(format!("gear {id} is on a shaft with another gear, and in this version {what} cannot share a shaft"));
+    }
+    Ok(())
+}
+
+/// What an edit of gear `id` (now `old`) may not change while it is linked as `ties` says, in the
+/// order the rules judge them, each with why ([`check_edit`] refuses the first one an edit
+/// changes; the dialog hook greys them):
+///
+/// - a worm and its wheel keep what they share ([`WORM_LOCKED_FIELDS`]); a worm wheel its worm's
+///   starts and pitch diameter, a helical gear made with Create its helix angle (its worm's lead
+///   angle);
+/// - a gear that meshes otherwise, or has a gear link no stored link explains, keeps its tooth
+///   shape ([`LOCKED_FIELDS`]); its teeth and shift ([`MOVING_FIELDS`]) too when no follow can
+///   move its partners (a crossed mate, a link of a kind this version does not know, an untracked
+///   link); a meshing herringbone or double helical gear (a herringbone ring too) its face width.
+pub(crate) fn locks(id: &str, old: &GearSpec, ties: &EditTies) -> Vec<Lock> {
+    let mut out = Vec::new();
+    let mut lock = |key: &'static str, reason: String, changes: Changes| out.push(Lock { key, reason, changes });
+    if !ties.worm_partners.is_empty() {
+        let others = &ties.worm_partners;
+        for (field, changes) in WORM_LOCKED_FIELDS {
+            let reason = if old.gear_type == GearType::Worm {
+                format!(
+                    "gear {id} is the worm of {}, which is made for it, so its {} cannot change; its starts, pitch diameter, length and centre features can",
+                    wheels_words(others),
+                    field.replace('_', " ")
+                )
+            } else {
+                format!(
+                    "gear {id} is the wheel of worm {}, made for it, so its {} cannot change; its teeth, width, kind and centre features can",
+                    joined(others),
+                    field.replace('_', " ")
+                )
+            };
+            lock(field, reason, changes);
+        }
+        if old.gear_type == GearType::WormWheel {
+            let reason = format!(
+                "the starts and pitch diameter of wheel {id} are its worm's: edit worm {} and the wheel is made for it again",
+                joined(others)
+            );
+            lock("starts", reason.clone(), |old, new| old.worm_starts != new.worm_starts);
+            lock("worm_diameter", reason, |old, new| old.worm_diameter != new.worm_diameter);
+        }
+        if old.gear_type == GearType::Helical {
+            let reason = format!("gear {id}'s helix angle is the lead angle of its worm {}, so it cannot change", joined(others));
+            lock("helix_angle", reason, |old, new| old.helix_angle_deg != new.helix_angle_deg);
+        }
+    }
+    if !ties.meshes && ties.untracked.is_none() {
+        return out;
+    }
+    let mates = joined(&ties.mates);
+    let keeps = |field: &str| {
+        format!(
+            "gear {id} meshes with {mates}, so its {} cannot change; face width, centre features, body style and the other print settings can",
+            field.replace('_', " ")
+        )
+    };
+    // A gear link SolidCraft holds on this gear's axis joint that no stored link explains (its
+    // mate was deleted by hand) is taken as a mesh mate.
+    let untracked_keeps = |u: &Untracked, field: &str| {
+        let joint = &ties.joint;
+        let other = if u.joints[0] == *joint { 1 } else { 0 };
+        let kind = if u.coupling == "rack_pinion" { "a rack and pinion link" } else { "a gear link" };
+        let own = if old.gear_type == GearType::Rack { "slider joint" } else { "axis joint" };
+        format!(
+            "gear {id}'s {own} {joint} has {kind} to {} (gear {}) that Gears does not track, so its {} cannot change: \
+             delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again",
+            u.joints[other],
+            u.gears[other],
+            field.replace('_', " ")
+        )
+    };
+    let because = |field: &str| match (ties.mates.is_empty(), &ties.untracked) {
+        (true, Some(u)) => untracked_keeps(u, field),
+        _ => keeps(field),
+    };
+    for (field, changes) in LOCKED_FIELDS {
+        lock(field, because(field), changes);
+    }
+    // The teeth and shift move the partners, which only a stored link on a parallel axis (or a
+    // worm's) can say how to do; a rack's tooth count is its length and moves nothing.
+    for (field, changes) in MOVING_FIELDS {
+        let reason = match (&ties.untracked, &ties.fixed) {
+            (Some(u), _) => untracked_keeps(u, field),
+            (None, Some((other, true))) => format!(
+                "gear {id} meshes with gear {other} on a crossed axis, so its {} cannot change: Gears moves the partners of a changed gear \
+                 only on parallel axes; delete gear {other}'s component, change gear {id} and mate again",
+                field.replace('_', " ")
+            ),
+            (None, Some((_, false))) => keeps(field),
+            (None, None) => continue,
+        };
+        lock(field, reason, changes);
+    }
+    if matches!(old.family(), GearType::Herringbone | GearType::DoubleHelical) {
+        lock("face_width", because("face_width"), |old, new| old.face_width != new.face_width);
+    }
+    out
 }
 
 /// A wheel an edited worm's new thread rebuilds: its id, its new spec, and whether it was a
@@ -205,45 +408,13 @@ pub(crate) fn rethreaded_wheels(store: &Store, id: &str, new: &GearSpec) -> Resu
     Ok(rebuilt)
 }
 
-/// The worm rules of an edit of gear `id` (to `new`) with `worm_links` (its `worm` links): the
-/// shared fields locked ([`WORM_LOCKED_FIELDS`]; a wheel's starts and pitch diameter, a helical
-/// wheel's helix angle), a wheel's new teeth or shift still meshing with its worm, the worm still
+/// The worm rules of an edit of gear `id` (to `new`) with `worm_links` (its `worm` links), after
+/// the shared fields ([`locks`]): a wheel's new teeth or shift still meshing with its worm, the worm still
 /// covering each wheel, and a new thread fitting each wheel ([`rethreaded_wheels`]). Ok: the
 /// warnings of the wheels rebuilt (one made plain says so; a wheel's own warnings, named).
 fn check_worm_edit(store: &Store, id: &str, old: &GearSpec, new: &GearSpec, worm_links: &[&crate::store::Link]) -> Result<Vec<Value>, SpecError> {
     let refuse = |field: &'static str, reason: String| Err(SpecError { field, reason });
-    let others: Vec<String> = worm_links.iter().map(|l| if l.a == id { l.b.clone() } else { l.a.clone() }).collect();
     let worm = old.gear_type == GearType::Worm;
-    if let Some((field, _)) = WORM_LOCKED_FIELDS.iter().find(|(_, changes)| changes(old, new)) {
-        let reason = if worm {
-            format!(
-                "gear {id} is the worm of {}, which is made for it, so its {} cannot change; its starts, pitch diameter, length and centre features can",
-                wheels_words(&others),
-                field.replace('_', " ")
-            )
-        } else {
-            format!(
-                "gear {id} is the wheel of worm {}, made for it, so its {} cannot change; its teeth, width, kind and centre features can",
-                joined(&others),
-                field.replace('_', " ")
-            )
-        };
-        return refuse(field, reason);
-    }
-    if old.gear_type == GearType::WormWheel {
-        let field = if old.worm_starts != new.worm_starts { Some("starts") } else if old.worm_diameter != new.worm_diameter { Some("worm_diameter") } else { None };
-        if let Some(field) = field {
-            let reason = format!(
-                "the starts and pitch diameter of wheel {id} are its worm's: edit worm {} and the wheel is made for it again",
-                joined(&others)
-            );
-            return refuse(field, reason);
-        }
-    }
-    if old.gear_type == GearType::Helical && old.helix_angle_deg != new.helix_angle_deg {
-        let reason = format!("gear {id}'s helix angle is the lead angle of its worm {}, so it cannot change", joined(&others));
-        return refuse("helix_angle", reason);
-    }
     let mut notes = Vec::new();
     let rethreaded = if worm { rethreaded_wheels(store, id, new)? } else { Vec::new() };
     for link in worm_links {
@@ -359,59 +530,10 @@ pub fn check_edit(
     after: Option<&BTreeMap<String, Frame>>,
 ) -> Result<Vec<Value>, SpecError> {
     let Some(old) = store.gears.get(id).map(|r| &r.spec) else { return Ok(Vec::new()) };
-    let mates = store.mates_of(id);
+    let ties = EditTies::of(store, id);
+    let mates = &ties.mates;
     let refuse = |field: &'static str, reason: String| Err(SpecError { field, reason });
-    // The joint is kept by a rebuild, and a rack slides where every other gear turns.
-    let rack = |s: &GearSpec| s.gear_type == GearType::Rack;
-    if rack(old) != rack(new) {
-        let reason = format!(
-            "a rack slides on a slider joint and every other gear turns on a revolute joint, so gear {id} cannot change \
-             to or from a rack: create a new gear instead"
-        );
-        return refuse("type", reason);
-    }
-    // A ring has no bore, so it is on no shaft.
-    let ring = |s: &GearSpec| s.gear_type == GearType::Ring;
-    let on_shaft = store.gears[id].lock.is_some()
-        || !store.shaft_members(id).is_empty()
-        || store.links.iter().any(|l| l.kind == kinds::SHAFT && (l.a == id || l.b == id));
-    if ring(old) != ring(new) && on_shaft {
-        return refuse("type", format!("gear {id} is on a shaft, and a ring gear cannot be on a shaft, so its type cannot change to or from ring"));
-    }
-    let worm = |s: &GearSpec| matches!(s.gear_type, GearType::Worm | GearType::WormWheel);
-    if worm(new) && !worm(old) && on_shaft {
-        let what = if new.gear_type == GearType::Worm { "a worm" } else { "a worm wheel" };
-        return refuse("type", format!("gear {id} is on a shaft with another gear, and in this version {what} cannot share a shaft"));
-    }
-    let keeps = |field: &'static str| {
-        format!(
-            "gear {id} meshes with {}, so its {} cannot change; face width, centre features, body style and the other print settings can",
-            joined(&mates),
-            field.replace('_', " ")
-        )
-    };
-    // A gear link SolidCraft holds on this gear's axis joint that no stored link explains (its
-    // mate was deleted by hand) is taken as a mesh mate.
-    let joint = &store.gears[id].joint;
-    let untracked = store.untracked.iter().find(|u| u.joints.contains(joint));
-    let untracked_keeps = |u: &Untracked, field: &str| {
-        let other = if u.joints[0] == *joint { 1 } else { 0 };
-        let kind = if u.coupling == "rack_pinion" { "a rack and pinion link" } else { "a gear link" };
-        let own = if old.gear_type == GearType::Rack { "slider joint" } else { "axis joint" };
-        format!(
-            "gear {id}'s {own} {joint} has {kind} to {} (gear {}) that Gears does not track, so its {} cannot change: \
-             delete that link in SolidCraft (joint.delete with its link index from joint.list), or delete the other gear's component and mate again",
-            u.joints[other],
-            u.gears[other],
-            field.replace('_', " ")
-        )
-    };
-    let because = |field: &'static str| match (mates.is_empty(), untracked) {
-        (true, Some(u)) => untracked_keeps(u, field),
-        // A rack's teeth are locked only by a coupling Gears does not track.
-        (false, Some(u)) if field == "teeth" && old.gear_type == GearType::Rack => untracked_keeps(u, field),
-        _ => keeps(field),
-    };
+    type_rules(id, &old.gear_type, &new.gear_type, ties.on_shaft)?;
     // The shift's value is shown only for a manual shift; a worm's teeth are its starts, its
     // helix its pitch diameter's lead angle and its face width its length.
     let shown = |field: &'static str| match (field, &old.gear_type) {
@@ -421,41 +543,12 @@ pub fn check_edit(
         ("face_width", GearType::Worm) => "worm_length",
         _ => field,
     };
+    if let Some(lock) = locks(id, old, &ties).into_iter().find(|l| l.changes(old, new)) {
+        return refuse(shown(lock.key), lock.reason);
+    }
     // A worm pair keeps what the worm and its wheel share; the rest moves the pair to fit.
     let worm_links: Vec<&crate::store::Link> = store.links.iter().filter(|l| l.kind == kinds::WORM && (l.a == id || l.b == id)).collect();
     let worm_notes = if worm_links.is_empty() { Vec::new() } else { check_worm_edit(store, id, old, new, &worm_links)? };
-    let other_meshes = store.links.iter().any(|l| l.kind != kinds::SHAFT && l.kind != kinds::WORM && (l.a == id || l.b == id));
-    if other_meshes || untracked.is_some() {
-        if let Some(field) = locked_change(old, new) {
-            return refuse(shown(field), because(field));
-        }
-        // The teeth and shift move the partners, which only a stored link on a parallel axis
-        // can say how to do; a rack's tooth count is its length and moves nothing.
-        if let Some((field, _)) = MOVING_FIELDS.iter().find(|(_, changes)| changes(old, new)) {
-            if let Some(u) = untracked {
-                return refuse(shown(field), untracked_keeps(u, field));
-            }
-            for link in store.links.iter().filter(|l| l.kind != kinds::SHAFT && (l.a == id || l.b == id)) {
-                let other = if link.a == id { &link.b } else { &link.a };
-                let kind = link.kind.as_str();
-                if kind == kinds::CROSSED {
-                    let reason = format!(
-                        "gear {id} meshes with gear {other} on a crossed axis, so its {} cannot change: Gears moves the partners of a changed gear \
-                         only on parallel axes; delete gear {other}'s component, change gear {id} and mate again",
-                        field.replace('_', " ")
-                    );
-                    return refuse(shown(field), reason);
-                }
-                if ![kinds::GEAR, kinds::INTERNAL, kinds::RACK, kinds::WORM].contains(&kind) {
-                    return refuse(shown(field), keeps(field));
-                }
-            }
-        }
-        let paired = matches!(old.family(), GearType::Herringbone | GearType::DoubleHelical);
-        if paired && old.face_width != new.face_width {
-            return refuse("face_width", because("face_width"));
-        }
-    }
     let Some(f) = frames.get(id) else { return Ok(Vec::new()) };
     let members = store.shaft_members(id);
     let neighbours = linked(store, id).into_iter().chain(members.iter().cloned());
@@ -489,7 +582,7 @@ pub fn check_edit(
         // at the run's, could not be judged, and the edit is refused for that, not for a misfit.
         let judged = |field: &'static str, too_long: bool, e: SpecError| {
             let reason = if too_long {
-                cost_reason(id, other, field, run.exhausted(), &spent, &mates)
+                cost_reason(id, other, field, run.exhausted(), &spent, mates)
             } else {
                 format!("with this change gear {id} no longer meshes with gear {other}: {}", e.reason)
             };
@@ -732,6 +825,106 @@ mod tests {
 
     fn built_nothing(host: &FakeHost) -> bool {
         host.calls.iter().all(|(c, _)| !c.starts_with("sketch.") && !c.starts_with("solid.") && c != "timeline.delete")
+    }
+
+    /// The single source of the edit rules: for gears of each kind of tie (a free spur, rack and
+    /// ring, each gear of a spur pair, a meshing herringbone, a crossed pair, a worm and its strong
+    /// wheel, a helical gear made with Create that a worm drives, a gear on a shaft), the dialog
+    /// hook greys exactly the fields an edit may not change: an edit changing a greyed field is
+    /// refused naming it, with the hint's reason; one changing a field left free is not refused
+    /// for a lock. Type offers exactly the types an edit does not refuse on `type`.
+    #[test]
+    fn the_hook_greys_what_an_edit_refuses() {
+        let lead = json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "bore_type": "none"});
+        let mut cases: Vec<(&str, FakeHost, &str)> = Vec::new();
+        for (what, g1) in [
+            ("a free spur", json!({"bore_type": "none"})),
+            ("a free rack", json!({"type": "rack", "form": "straight", "teeth": 20})),
+            ("a free ring", json!({"type": "ring", "form": "straight", "teeth": 60})),
+        ] {
+            let mut host = FakeHost::default();
+            execute(&mut host, "create", &g1).unwrap();
+            cases.push((what, host, "g1"));
+        }
+        cases.push(("the picked gear of a spur pair", pair(json!({"bore_type": "none"}), json!({"bore_type": "none"})), "g1"));
+        cases.push(("the mated gear of a spur pair", pair(json!({"bore_type": "none"}), json!({"bore_type": "none"})), "g2"));
+        cases.push(("a meshing herringbone", pair(json!({"type": "herringbone", "bore_type": "none"}), json!({"bore_type": "none"})), "g1"));
+        cases.push((
+            "a gear of a crossed pair",
+            pair(json!({"type": "helical", "bore_type": "none"}), json!({"relation": "crossed", "helix_angle": 25, "hand": "right", "bore_type": "none"})),
+            "g1",
+        ));
+        let worm_pair = || pair(json!({"type": "worm", "bore_type": "none"}), json!({"relation": "worm_drive", "bore_type": "none"}));
+        cases.push(("a worm", worm_pair(), "g1"));
+        cases.push(("a strong wheel", worm_pair(), "g2"));
+        cases.push(("a helical gear a worm drives", pair(lead.clone(), json!({"relation": "worm_drive"})), "g1"));
+        cases.push((
+            "a gear on a shaft",
+            pair(json!({"bore_type": "none"}), json!({"relation": "same_shaft", "teeth": 18, "face_width": 10, "type": "helical", "bore_type": "none"})),
+            "g2",
+        ));
+        let changes = |p: &Value| -> Vec<(&'static str, Value)> {
+            let f = |k: &str| p[k].as_f64().unwrap_or(0.0);
+            vec![
+                ("form", json!({"form": if p["form"] == "helical" { "straight" } else { "helical" }})),
+                ("module", json!({"module": f("module") + 0.5})),
+                ("pressure_angle", json!({"pressure_angle": if f("pressure_angle") == 25.0 { 20 } else { 25 }})),
+                ("helix_angle", json!({"helix_angle": f("helix_angle") + 5.0})),
+                ("hand", json!({"hand": if p["hand"] == "left" { "right" } else { "left" }})),
+                ("addendum", json!({"addendum": 1.1})),
+                ("dedendum", json!({"dedendum": 1.3})),
+                ("backlash", json!({"backlash": 0.2})),
+                ("thread_share", json!({"thread_share": if f("thread_share") == 0.5 { 0.45 } else { 0.5 }})),
+                // (a wheel of 2 starts is plain: the strong wheel is made for 1-start worms)
+                ("starts", if p.get("wheel_kind").is_some() { json!({"starts": 2, "wheel_kind": "plain"}) } else { json!({"starts": 2}) }),
+                ("worm_diameter", json!({"worm_diameter": 24})),
+                ("teeth", json!({"teeth": f("teeth") + 2.0})),
+                ("profile_shift_mode", json!({"profile_shift_mode": "manual", "profile_shift": 0.2})),
+                ("face_width", json!({"face_width": f("face_width") + 2.0})),
+                ("worm_length", json!({"worm_length": f("worm_length") + 10.0})),
+            ]
+        };
+        let types = ["spur", "helical", "herringbone", "double_helical", "ring", "rack", "worm", "worm_wheel"];
+        let (mut greyed, mut free) = (0, 0);
+        for (what, host, id) in &cases {
+            let mut host = host.clone();
+            let form = execute(&mut host, "edit", &json!({"gear_id": id})).unwrap()["params"].clone();
+            let storage = json!({"document": host.document, "format": 1, "plugin_format": 1, "read_only": false}).to_string();
+            let values = with(&form, json!({"gear_id": id}));
+            let reply = crate::dialog::update_fields("create", &values, &storage, None);
+            crate::dialog::check_reply("create", &values, &reply);
+            let hints: Vec<&str> = reply.as_object().unwrap().values().filter(|p| p["enabled"] == false).filter_map(|p| p["hint"].as_str()).collect();
+            let run = |change: &Value| {
+                let mut run = host.clone();
+                edit(&mut run, id, with(&form, change.clone()))
+            };
+            for (field, change) in changes(&form) {
+                // a field the form does not show for this gear is not judged
+                if form.get(field).is_none() && !(field == "profile_shift_mode" && form.get("profile_shift").is_some()) {
+                    continue;
+                }
+                let result = run(&change);
+                if reply[field]["enabled"] == false {
+                    greyed += 1;
+                    let e = refused(result);
+                    assert!(e.field == field || (field == "profile_shift_mode" && e.field == "profile_shift"), "{what}: {field} greyed, refused on {}", e.field);
+                    let hint = reply[field]["hint"].as_str().unwrap().to_lowercase();
+                    assert_eq!(hint, e.reason.to_lowercase(), "{what}: {field}");
+                } else {
+                    free += 1;
+                    if let Err(EntryError::Invalid(e)) = result {
+                        assert!(!hints.iter().any(|h| h.to_lowercase() == e.reason.to_lowercase()), "{what}: {field} free, refused for a lock: {}", e.reason);
+                    }
+                }
+            }
+            let own = form["type"].as_str().unwrap();
+            for t in types.iter().filter(|t| **t != own) {
+                let offered = reply["type"]["enabled"] != false && reply["type"]["choices"].as_array().is_none_or(|c| c.iter().any(|v| v == t));
+                let refused_on_type = matches!(run(&json!({"type": t})), Err(EntryError::Invalid(e)) if e.field == "type");
+                assert_eq!(offered, !refused_on_type, "{what}: type {t}, offered {offered}: {reply}");
+            }
+        }
+        assert!(greyed > 40 && free > 40, "{greyed} greyed, {free} free");
     }
 
     #[test]

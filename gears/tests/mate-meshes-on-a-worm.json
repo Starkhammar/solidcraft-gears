@@ -1,5 +1,5 @@
 {
-  "description": "worm-base.sc: a worm meshes only with its wheel, so Meshes with on a picked worm is refused on relation before anything is built.",
+  "description": "worm-base.sc: a worm meshes only with its wheel, so Meshes with on a picked worm is refused on relation before anything is built. Since 0.4.0 the dialog hook leaves this choice out for this gear (its hint says why), so SolidCraft refuses the script before Gears runs, naming the field; Gears' own refusal behind it (relation: a worm meshes only with its wheel: use Worm drive) is pinned by the native tests.",
   "entry": "mate",
   "params": {
     "gear": [
@@ -16,6 +16,6 @@
   "design": "worm-base.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "relation: a worm meshes only with its wheel: use Worm drive"
+    "message": "`relation` is outside the dialog hook's available choices"
   }
 }

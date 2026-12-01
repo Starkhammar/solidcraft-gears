@@ -1,5 +1,5 @@
 {
-  "description": "worm-drive.sc (the turntable worm g1 with its strong wheel g2): the wheel already has its worm, so a second worm drive on it is refused on the field it was picked by, before anything is built.",
+  "description": "worm-drive.sc (the turntable worm g1 with its strong wheel g2): the wheel already has its worm, so a second worm drive on it is refused on the field it was picked by, before anything is built. Since 0.4.0 the dialog hook leaves this choice out for this gear (its hint says why), so SolidCraft refuses the script before Gears runs, naming the field; Gears' own refusal behind it (gear_id: gear g2 already has its worm g1) is pinned by the native tests.",
   "entry": "mate",
   "params": {
     "gear_id": "g2",
@@ -13,6 +13,6 @@
   "design": "worm-drive.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "gear_id: gear g2 already has its worm g1"
+    "message": "`relation` is outside the dialog hook's available choices"
   }
 }

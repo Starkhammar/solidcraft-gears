@@ -222,6 +222,34 @@ impl Default for GearSpec {
     }
 }
 
+/// Whether a worm of `starts` starts and `backlash` (mm) can have the strong wheel, which
+/// [`GearSpec::validate`] asks of every strong wheel before its width and teeth: the strong wheel
+/// is made for 1-start worms (`STRONG_WHEEL_STARTS_MAX`), with at least
+/// `STRONG_WHEEL_BACKLASH_MIN` of backlash. It reads no other value, so a dialog can offer the
+/// strong wheel only where it passes.
+// `!(x >= y)` is meant: it also refuses NaN.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub fn strong_wheel_for(starts: u32, backlash: f64) -> Result<(), SpecError> {
+    if starts > STRONG_WHEEL_STARTS_MAX {
+        return err(
+            "wheel_kind",
+            format!(
+                "the strong wheel is made for {STRONG_WHEEL_STARTS_MAX}-start worms: choose the plain wheel, or a worm of {STRONG_WHEEL_STARTS_MAX} start"
+            ),
+        );
+    }
+    if !(backlash >= STRONG_WHEEL_BACKLASH_MIN - ROUNDING) {
+        return err(
+            "backlash",
+            format!(
+                "the strong wheel needs at least {STRONG_WHEEL_BACKLASH_MIN} mm of backlash: its calculated sides lean up to \
+                 0.024 mm towards the thread between the planes"
+            ),
+        );
+    }
+    Ok(())
+}
+
 impl GearSpec {
     /// The wheel type whose teeth this gear has: a ring's or a rack's by its form (spur, helical
     /// or herringbone); every other type is its own family.
@@ -519,23 +547,7 @@ impl GearSpec {
             );
         }
         if self.wheel_kind == WheelKind::Strong {
-            if self.worm_starts > STRONG_WHEEL_STARTS_MAX {
-                return err(
-                    "wheel_kind",
-                    format!(
-                        "the strong wheel is made for {STRONG_WHEEL_STARTS_MAX}-start worms: choose the plain wheel, or a worm of {STRONG_WHEEL_STARTS_MAX} start"
-                    ),
-                );
-            }
-            if !(self.print.backlash >= STRONG_WHEEL_BACKLASH_MIN - ROUNDING) {
-                return err(
-                    "backlash",
-                    format!(
-                        "the strong wheel needs at least {STRONG_WHEEL_BACKLASH_MIN} mm of backlash: its calculated sides lean up to \
-                         0.024 mm towards the thread between the planes"
-                    ),
-                );
-            }
+            strong_wheel_for(self.worm_starts, self.print.backlash)?;
             // The thread must still cut the blank at the outermost plane.
             let widest = crate::wheel_sections::widest_strong_wheel(self);
             if !(self.face_width < widest) {

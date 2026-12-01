@@ -1,5 +1,5 @@
 {
-  "description": "spur-base.sc: a ring gear meshes only on a parallel axis: crossed axes with type ring are refused on the relation, before anything is built.",
+  "description": "spur-base.sc: a ring gear meshes only on a parallel axis: crossed axes with type ring are refused on the relation, before anything is built. Since 0.4.0 the schema makes this choice unavailable (x-solidcraft-when), so SolidCraft refuses the script before Gears runs; its message names no field (solidcraft-cli 0.53.0). Gears' own refusal behind it (only on a parallel axis) is pinned by the native tests.",
   "entry": "mate",
   "params": {
     "gear": [
@@ -16,6 +16,6 @@
   "design": "spur-base.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "only on a parallel axis"
+    "message": "is not an available choice"
   }
 }

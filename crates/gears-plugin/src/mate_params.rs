@@ -105,6 +105,26 @@ impl MateParams {
     }
 }
 
+/// The rules of Mate Gear that its own fields decide, whatever gear is picked: a ring gear or a
+/// rack is no partner on a crossed axis or on the same shaft; crossed axes take a helical
+/// partner (or the picked gear's type); a rack has no turning ratio (a partner rack sized by
+/// ratio: a picked ring's rack partner is refused on its type, [`crate::mate::choice_rules`]).
+/// The dialog makes these choices unavailable by `x-solidcraft-when` (gears/plugin.json; the
+/// manifest tests hold the two to each other); a script that asks for one is refused here.
+pub fn field_rules(relation: Relation, gear_type: Option<&GearType>, by_ratio: bool) -> Result<(), SpecError> {
+    let refuse = |field, reason: &str| Err(SpecError { field, reason: reason.into() });
+    let ring_or_rack = matches!(gear_type, Some(GearType::Ring | GearType::Rack));
+    match relation {
+        Relation::SameShaft if ring_or_rack => {
+            refuse("type", "a ring gear or a rack cannot be on a shaft: choose a wheel type for the gear on the same shaft")
+        }
+        Relation::Crossed if ring_or_rack => refuse("relation", "a ring gear or a rack meshes only on a parallel axis"),
+        Relation::Crossed if gear_type.is_some_and(|t| *t != GearType::Helical) => refuse("type", "crossed axes need two helical gears"),
+        Relation::Meshes if by_ratio && gear_type == Some(&GearType::Rack) => refuse("ratio", "a rack has no turning ratio: give its tooth count"),
+        _ => Ok(()),
+    }
+}
+
 /// Reads the Mate Gear parameters and applies the dialog's defaults. The picked gear is not
 /// consulted: nothing here is checked against it.
 pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
@@ -152,12 +172,24 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     let worm_length = r.number("worm_length", 40.0)?;
 
     let refuse = |field, reason: &str| SpecError { field, reason: reason.into() };
-    if relation == "same_shaft" && matches!(gear_type, "ring" | "rack") {
-        return Err(refuse("type", "a ring gear or a rack cannot be on a shaft: choose a wheel type for the gear on the same shaft"));
-    }
-    if relation == "crossed" && matches!(gear_type, "ring" | "rack") {
-        return Err(refuse("relation", "a ring gear or a rack meshes only on a parallel axis"));
-    }
+    let relation_kind = match relation {
+        "crossed" => Relation::Crossed,
+        "same_shaft" => Relation::SameShaft,
+        "worm_drive" => Relation::WormDrive,
+        _ => Relation::Meshes,
+    };
+    // A worm drive's partner is a worm or a worm wheel: the dialog hides the type.
+    let partner_type = match gear_type {
+        _ if worm_drive => None,
+        "spur" => Some(GearType::Spur),
+        "helical" => Some(GearType::Helical),
+        "herringbone" => Some(GearType::Herringbone),
+        "double_helical" => Some(GearType::DoubleHelical),
+        "ring" => Some(GearType::Ring),
+        "rack" => Some(GearType::Rack),
+        _ => None,
+    };
+    field_rules(relation_kind, partner_type.as_ref(), size_by == "ratio")?;
     if !gap.is_finite() || gap < 0.0 {
         return Err(refuse("gap", "gap must be 0 or more"));
     }
@@ -179,23 +211,8 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
 
     Ok(MateParams {
         target,
-        relation: match relation {
-            "crossed" => Relation::Crossed,
-            "same_shaft" => Relation::SameShaft,
-            "worm_drive" => Relation::WormDrive,
-            _ => Relation::Meshes,
-        },
-        // A worm drive's partner is a worm or a worm wheel: the dialog hides the type.
-        gear_type: match gear_type {
-            _ if worm_drive => None,
-            "spur" => Some(GearType::Spur),
-            "helical" => Some(GearType::Helical),
-            "herringbone" => Some(GearType::Herringbone),
-            "double_helical" => Some(GearType::DoubleHelical),
-            "ring" => Some(GearType::Ring),
-            "rack" => Some(GearType::Rack),
-            _ => None,
-        },
+        relation: relation_kind,
+        gear_type: partner_type,
         size: if by_ratio { Size::Ratio(ratio) } else { Size::Teeth(teeth) },
         angle_deg,
         face_width: (same_shaft || own_face_width).then_some(face_width),
@@ -349,6 +366,9 @@ mod tests {
             // Likewise the partner's bore defaults to the picked gear's bore and keyway.
             ("bore_type", "default"),
             ("bore_type", "oneOf"),
+            // Create's strong wheel is offered for the starts in its own form (an edited wheel's);
+            // Mate's for the picked worm's, which the dialog hook offers (crate::dialog).
+            ("wheel_kind", "oneOf"),
         ];
         let compared = ["title", "type", "default", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "unit", "oneOf"];
         let mut shared = 0;
@@ -367,13 +387,15 @@ mod tests {
         assert_eq!(shared, 36);
         // The deliberate option lists are create's with "same" first. Only the manual page an
         // option names may differ: mate's ring partner is a ring round the picked pinion, so it
-        // names "Pinion in a ring gear" where create's ring names "Ring gear" (manifest.rs pins both).
+        // names "Pinion in a ring gear" where create's ring names "Ring gear" (manifest.rs pins both);
+        // and mate's partner types are offered by the relation (`x-solidcraft-when`, field_rules).
         let without_page = |options: &[Value]| -> Vec<Value> {
             options
                 .iter()
                 .map(|o| {
                     let mut o = o.clone();
                     o.as_object_mut().unwrap().remove("description");
+                    o.as_object_mut().unwrap().remove("x-solidcraft-when");
                     o
                 })
                 .collect()

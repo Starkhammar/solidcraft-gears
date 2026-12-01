@@ -1,7 +1,16 @@
 {
-  "description": "spur-base.sc (g1, an unlinked spur on the revolute g1 Axis): a rebuild as a rack would keep that revolute joint, and a rack slides, so it is refused on type before anything is deleted or built.",
+  "description": "spur-base.sc (g1, an unlinked spur on the revolute g1 Axis): a rebuild as a rack would keep that revolute joint, and a rack slides, so it is refused on type before anything is deleted or built. Since 0.4.0 the dialog hook leaves this choice out for this gear (its hint says why), so SolidCraft refuses the script before Gears runs, naming the field; Gears' own refusal behind it (a rack slides on a slider joint) is pinned by the native tests.",
   "entry": "create",
-  "params": {"gear_id": "g1", "type": "rack", "form": "straight", "teeth": 10, "rack_height": 12},
+  "params": {
+    "gear_id": "g1",
+    "type": "rack",
+    "form": "straight",
+    "teeth": 10,
+    "rack_height": 12
+  },
   "design": "spur-base.sc",
-  "expect": {"error": "invalid_input", "message": "a rack slides on a slider joint"}
+  "expect": {
+    "error": "invalid_input",
+    "message": "`type` is outside the dialog hook's available choices"
+  }
 }

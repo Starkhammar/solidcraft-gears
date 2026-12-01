@@ -325,16 +325,25 @@ pub struct PartnerRequest {
     pub root_fillet: bool,
 }
 
-/// The specification of a gear that meshes externally with `picked` on a parallel axis.
-pub fn mesh_partner(picked: &GearSpec, req: &PartnerRequest) -> Result<GearSpec, SpecError> {
-    // The type rule speaks before any ring or rack rule of a partner made in a ring's or a rack's image.
+/// The type rules of a partner of `gear_type` (None: the picked gear's) meshing beside `picked` on
+/// a parallel axis, which [`mesh_partner`] applies first: a ring gear or a rack has its own
+/// partners, and the two gears are of one type. They read only the types, so a dialog can offer
+/// only the partner types that pass them.
+pub fn mesh_types(picked: &GearSpec, gear_type: Option<&GearType>) -> Result<(), SpecError> {
     if matches!(picked.gear_type, GearType::Ring | GearType::Rack) {
         return ring_or_rack_refusal();
     }
-    let gear_type = req.gear_type.clone().unwrap_or_else(|| picked.gear_type.clone());
-    if gear_type != picked.gear_type {
+    if gear_type.is_some_and(|t| *t != picked.gear_type) {
         return type_refusal(&picked.gear_type);
     }
+    Ok(())
+}
+
+/// The specification of a gear that meshes externally with `picked` on a parallel axis.
+pub fn mesh_partner(picked: &GearSpec, req: &PartnerRequest) -> Result<GearSpec, SpecError> {
+    // The type rule speaks before any ring or rack rule of a partner made in a ring's or a rack's image.
+    mesh_types(picked, req.gear_type.as_ref())?;
+    let gear_type = req.gear_type.clone().unwrap_or_else(|| picked.gear_type.clone());
     let face_width = req.face_width.unwrap_or(picked.face_width);
     if gear_type == GearType::DoubleHelical && (face_width - picked.face_width).abs() > SAME {
         return face_width_refusal();
