@@ -158,7 +158,7 @@ fn drawn(entities: &[Entity]) -> Result<Vec<Item>, String> {
 /// feature the spec has that the calls did not make.
 fn shapes(spec: &GearSpec) -> Result<Shapes, String> {
     let mut host = Recorder::default();
-    let mut built = Built { body: "Gear".into(), extra_bodies: Vec::new(), features: Vec::new(), sketches: Vec::new() };
+    let mut built = Built { body: "Gear".into(), extra_bodies: Vec::new(), features: Vec::new(), sketches: Vec::new(), notes: Vec::new() };
     let frame = Frame::new([0.0; 3], Axis::Z);
     build_centre(&mut host, "m", spec, &cyl_dims(spec), &frame, &mut built, false).map_err(|e| e.message)?;
     checked(spec, read(&host.calls)?)
@@ -676,7 +676,7 @@ mod tests {
         let calls = |extra: (&str, Value)| {
             let mut host = Recorder::default();
             let spec = hub_gear().unwrap();
-            let mut built = Built { body: "Gear".into(), extra_bodies: Vec::new(), features: Vec::new(), sketches: Vec::new() };
+            let mut built = Built { body: "Gear".into(), extra_bodies: Vec::new(), features: Vec::new(), sketches: Vec::new(), notes: Vec::new() };
             build_centre(&mut host, "m", &spec, &cyl_dims(&spec), &Frame::new([0.0; 3], Axis::Z), &mut built, false).unwrap();
             host.calls.insert(1, (extra.0.to_string(), extra.1));
             host.calls

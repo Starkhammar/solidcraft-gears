@@ -192,7 +192,7 @@ pub fn station_heights(width: f64) -> Vec<f64> {
 }
 
 /// The wheel's outer radius, r2 + `WHEEL_OUTER_ADDENDUM` m_n.
-fn outer_radius(wheel: &GearSpec) -> f64 {
+pub fn outer_radius(wheel: &GearSpec) -> f64 {
     let t = thread(wheel);
     wheel.teeth as f64 * t.m_x / 2.0 + WHEEL_OUTER_ADDENDUM * t.m_n
 }

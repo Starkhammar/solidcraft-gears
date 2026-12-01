@@ -164,11 +164,13 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
     let r = Reader(map);
 
     // Read every key first, so a wrongly typed one is an error even when its controller hides it.
-    let gear_type = r.choice("type", "spur", &["spur", "helical", "herringbone", "double_helical", "ring", "rack"])?;
+    let gear_type =
+        r.choice("type", "spur", &["spur", "helical", "herringbone", "double_helical", "ring", "rack", "worm", "worm_wheel"])?;
     let form = r.choice("form", "straight", &["straight", "helical", "herringbone"])?;
     let module = r.number("module", 2.0)?;
     let teeth = r.integer("teeth", 20)?;
-    let pressure_angle = r.number("pressure_angle", 20.0)?;
+    // A worm's pressure angle defaults to 25 (the dialog's conditional default).
+    let pressure_angle = r.number("pressure_angle", if gear_type == "worm" { WORM_PRESSURE_ANGLE } else { 20.0 })?;
     let face_width = r.number("face_width", 10.0)?;
     let helix_angle = r.number("helix_angle", 20.0)?;
     let hand = r.choice("hand", "right", &["right", "left"])?;
@@ -179,6 +181,11 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
     let dedendum = r.number("dedendum", 1.25)?;
     let ring_rim = r.number("ring_rim", 5.0)?;
     let rack_height = r.number("rack_height", 12.0)?;
+    let starts = r.integer("starts", 1)?;
+    let worm_diameter = r.number("worm_diameter", 20.0)?;
+    let worm_length = r.number("worm_length", 40.0)?;
+    let thread_share = r.number("thread_share", 0.45)?;
+    let wheel_kind = r.choice("wheel_kind", "strong", &["strong", "plain"])?;
 
     // The centre keys are read here, where stage 1 read them, so the first bad key reported stays the same.
     let (centre, _) = read_centre(&r, false)?;
@@ -198,6 +205,44 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
         None => None,
         Some(v) => Some(v.as_str().ok_or_else(|| Reader::wrong("gear_id", "text"))?.to_string()),
     };
+    let placement = Placement { origin, axis };
+
+    // A worm or worm wheel: no shift, chamfer or body style; its helix is its thread's lead angle.
+    if matches!(gear_type, "worm" | "worm_wheel") {
+        let worm = gear_type == "worm";
+        let lead = gear_math::worm::lead_angle(module, starts, worm_diameter).to_degrees();
+        let spec = GearSpec {
+            gear_type: if worm { GearType::Worm } else { GearType::WormWheel },
+            module,
+            // a worm's teeth are its starts, its face width its length
+            teeth: if worm { starts } else { teeth },
+            pressure_angle_deg: pressure_angle,
+            face_width: if worm { worm_length } else { face_width },
+            // 0 for a pitch diameter and starts that give no angle (refused by validate on their fields)
+            helix_angle_deg: if lead.is_finite() { lead } else { 0.0 },
+            hand: if hand == "left" { Hand::Left } else { Hand::Right },
+            groove_width: 0.0,
+            shift: ShiftMode::None,
+            addendum,
+            dedendum,
+            centre: Centre { body: BodyStyle::Solid, rim_thickness: 0.0, web_thickness: 0.0, ..centre },
+            print: Print {
+                backlash,
+                bore_oversize,
+                tooth_chamfer: 0.0,
+                // shown only for a plain wheel
+                root_fillet: !worm && wheel_kind == "plain" && root_fillet,
+            },
+            form: Form::Straight,
+            ring_rim: 0.0,
+            rack_height: 0.0,
+            worm_diameter,
+            thread_share,
+            worm_starts: starts,
+            wheel_kind: if wheel_kind == "plain" { WheelKind::Plain } else { WheelKind::Strong },
+        };
+        return Ok(CreateParams { spec, placement, gear_id });
+    }
 
     // Then derive each feature from its controlling field. A ring or rack shows its tooth form
     // instead of the wheel's centre, shift, chamfer and fillet fields: those take empty values.
@@ -253,8 +298,11 @@ pub fn read_create(params: &Value) -> Result<CreateParams, SpecError> {
         worm_starts: 0,
         wheel_kind: WheelKind::Strong,
     };
-    Ok(CreateParams { spec, placement: Placement { origin, axis }, gear_id })
+    Ok(CreateParams { spec, placement, gear_id })
 }
+
+/// A worm's pressure angle when its key is left out: the create schema's conditional default.
+const WORM_PRESSURE_ANGLE: f64 = 25.0;
 
 /// The inverse of [`parse_create`]: the parameters that give `spec` and `placement` back. Like
 /// SolidCraft, it leaves out the keys of hidden fields.
@@ -263,6 +311,9 @@ pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) 
     let mut put = |key: &str, value: Value| {
         p.insert(key.to_string(), value);
     };
+    if matches!(spec.gear_type, GearType::Worm | GearType::WormWheel) {
+        return worm_params(spec, placement, gear_id);
+    }
     let plain = matches!(spec.gear_type, GearType::Ring | GearType::Rack);
     put(
         "type",
@@ -320,41 +371,7 @@ pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) 
         put("backlash", spec.print.backlash.into());
     } else {
         let c = &spec.centre;
-        match c.bore {
-            Bore::None => put("bore_type", "none".into()),
-            Bore::Round { d } => {
-                put("bore_type", "round".into());
-                put("bore_diameter", d.into());
-                put("keyway", c.keyway.is_some().into());
-            }
-            Bore::D { d, flat_depth } => {
-                put("bore_type", "d".into());
-                put("bore_diameter", d.into());
-                put("d_flat_depth", flat_depth.into());
-            }
-            Bore::Hex { across_flats } => {
-                put("bore_type", "hex".into());
-                put("bore_diameter", across_flats.into());
-            }
-        }
-        if let Some((width, depth)) = c.keyway {
-            put("keyway_width", width.into());
-            put("keyway_depth", depth.into());
-        }
-        put("hub", c.hub.is_some().into());
-        if let Some((d, h)) = c.hub {
-            put("hub_diameter", d.into());
-            put("hub_height", h.into());
-            let screw = match c.set_screw {
-                SetScrew::None => "none",
-                SetScrew::M3 => "M3",
-                SetScrew::M4 => "M4",
-            };
-            put("set_screw", screw.into());
-            if c.set_screw != SetScrew::None {
-                put("nut_trap", c.nut_trap.into());
-            }
-        }
+        put_centre(&mut put, c);
         let (style, count) = match c.body {
             BodyStyle::Solid => ("solid", None),
             BodyStyle::Spokes { count } => ("spokes", Some(count)),
@@ -375,6 +392,90 @@ pub fn to_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) 
         put("root_fillet", spec.print.root_fillet.into());
     }
 
+    let [x, y, z] = placement.origin;
+    put("pos_x", x.into());
+    put("pos_y", y.into());
+    put("pos_z", z.into());
+    put("axis", format!("{:?}", placement.axis).into());
+    if let Some(id) = gear_id {
+        put("gear_id", id.into());
+    }
+    Value::Object(p)
+}
+
+/// The bore, keyway and hub keys of `c` (not its body style), as the dialog shows them.
+fn put_centre(put: &mut impl FnMut(&str, Value), c: &Centre) {
+    match c.bore {
+        Bore::None => put("bore_type", "none".into()),
+        Bore::Round { d } => {
+            put("bore_type", "round".into());
+            put("bore_diameter", d.into());
+            put("keyway", c.keyway.is_some().into());
+        }
+        Bore::D { d, flat_depth } => {
+            put("bore_type", "d".into());
+            put("bore_diameter", d.into());
+            put("d_flat_depth", flat_depth.into());
+        }
+        Bore::Hex { across_flats } => {
+            put("bore_type", "hex".into());
+            put("bore_diameter", across_flats.into());
+        }
+    }
+    if let Some((width, depth)) = c.keyway {
+        put("keyway_width", width.into());
+        put("keyway_depth", depth.into());
+    }
+    put("hub", c.hub.is_some().into());
+    if let Some((d, h)) = c.hub {
+        put("hub_diameter", d.into());
+        put("hub_height", h.into());
+        let screw = match c.set_screw {
+            SetScrew::None => "none",
+            SetScrew::M3 => "M3",
+            SetScrew::M4 => "M4",
+        };
+        put("set_screw", screw.into());
+        if c.set_screw != SetScrew::None {
+            put("nut_trap", c.nut_trap.into());
+        }
+    }
+}
+
+/// [`to_params`] of a worm or worm wheel: the keys its dialog shows. A worm: `type`, `module`,
+/// `starts`, `worm_diameter`, `worm_length`, `pressure_angle`, `hand`, `thread_share`,
+/// `addendum`, `dedendum`, `backlash`, the centre keys and `bore_oversize`; a wheel: `type`,
+/// `module`, `teeth`, `starts`, `worm_diameter`, `thread_share`, `wheel_kind`, `face_width`,
+/// `pressure_angle`, `hand`, `addendum`, `dedendum`, `backlash`, `root_fillet` (a plain wheel),
+/// the centre keys and `bore_oversize`; then the placement.
+fn worm_params(spec: &GearSpec, placement: &Placement, gear_id: Option<&str>) -> Value {
+    let mut p = serde_json::Map::new();
+    let mut put = |key: &str, value: Value| {
+        p.insert(key.to_string(), value);
+    };
+    let worm = spec.gear_type == GearType::Worm;
+    put("type", if worm { "worm" } else { "worm_wheel" }.into());
+    put("module", spec.module.into());
+    put("starts", spec.worm_starts.into());
+    put("worm_diameter", spec.worm_diameter.into());
+    put("thread_share", spec.thread_share.into());
+    if worm {
+        put("worm_length", spec.face_width.into());
+    } else {
+        put("teeth", spec.teeth.into());
+        put("face_width", spec.face_width.into());
+        put("wheel_kind", if spec.wheel_kind == WheelKind::Plain { "plain" } else { "strong" }.into());
+        if spec.wheel_kind == WheelKind::Plain {
+            put("root_fillet", spec.print.root_fillet.into());
+        }
+    }
+    put("pressure_angle", spec.pressure_angle_deg.into());
+    put("hand", if spec.hand == Hand::Left { "left" } else { "right" }.into());
+    put("addendum", spec.addendum.into());
+    put("dedendum", spec.dedendum.into());
+    put("backlash", spec.print.backlash.into());
+    put_centre(&mut put, &spec.centre);
+    put("bore_oversize", spec.print.bore_oversize.into());
     let [x, y, z] = placement.origin;
     put("pos_x", x.into());
     put("pos_y", y.into());
@@ -671,6 +772,7 @@ pub(crate) mod tests {
             "profile_shift" => json!({"profile_shift_mode": "manual"}),
             "addendum" => json!({"dedendum": 1.6, "profile_shift_mode": "none"}),
             "body_count" | "web_thickness" => json!({"body_style": "holes"}),
+            "starts" | "thread_share" => json!({"type": "worm"}),
             _ => json!({}),
         };
         let with = |field: &str, value: f64| {
@@ -707,7 +809,7 @@ pub(crate) mod tests {
             limited,
             [
                 "addendum", "backlash", "body_count", "bore_oversize", "dedendum", "groove_width", "helix_angle", "module",
-                "pressure_angle", "profile_shift", "teeth", "tooth_chamfer", "web_thickness",
+                "pressure_angle", "profile_shift", "starts", "teeth", "thread_share", "tooth_chamfer", "web_thickness",
             ]
         );
     }
@@ -964,6 +1066,121 @@ pub(crate) mod tests {
     #[test]
     fn integers_may_be_written_with_a_zero_fraction() {
         assert_eq!(parse(json!({"teeth": 24.0})).unwrap().spec.teeth, 24);
+    }
+
+    /// The turntable worm as the dialog's defaults give it: module 2, 1 start, pitch diameter 20,
+    /// 40 mm long, pressure angle 25, share 0.45, the dialog's round 5 mm bore, solid.
+    fn turntable_worm() -> GearSpec {
+        let base = GearSpec::default();
+        GearSpec {
+            gear_type: GearType::Worm,
+            teeth: 1,
+            pressure_angle_deg: 25.0,
+            face_width: 40.0,
+            helix_angle_deg: gear_math::worm::lead_angle(2.0, 1, 20.0).to_degrees(),
+            centre: Centre { bore: Bore::Round { d: 5.0 }, ..base.centre.clone() },
+            print: Print { root_fillet: false, ..base.print.clone() },
+            worm_diameter: 20.0,
+            thread_share: 0.45,
+            worm_starts: 1,
+            ..base
+        }
+    }
+
+    #[test]
+    fn worm_reads_and_round_trips() {
+        let s = parse(json!({"type": "worm"})).unwrap().spec;
+        assert_eq!(s, turntable_worm());
+        assert!((s.helix_angle_deg - 5.710593).abs() < 1e-6, "{}", s.helix_angle_deg);
+        assert_eq!((s.centre.body.clone(), s.shift.clone()), (BodyStyle::Solid, ShiftMode::None));
+        // its teeth are its starts and its face width its length, whatever the hidden keys say
+        let s = parse(json!({"type": "worm", "teeth": 30, "face_width": 5, "profile_shift_mode": "manual", "profile_shift": 0.3,
+                             "tooth_chamfer": 0.5, "root_fillet": true, "body_style": "holes", "helix_angle": 30}))
+        .unwrap()
+        .spec;
+        assert_eq!(s, turntable_worm());
+
+        let placement = Placement { origin: [1.0, 2.0, 3.0], axis: Axis::X };
+        let p = parse(json!({"type": "worm", "starts": 2, "hand": "left", "worm_length": 30, "bore_type": "round", "bore_diameter": 5,
+                             "pos_x": 1, "pos_y": 2, "pos_z": 3, "axis": "X"}))
+        .unwrap();
+        assert_eq!((p.spec.teeth, p.spec.worm_starts, p.spec.face_width, p.spec.hand.clone()), (2, 2, 30.0, Hand::Left));
+        let params = to_params(&p.spec, &placement, None);
+        for key in ["teeth", "face_width", "helix_angle", "profile_shift_mode", "body_style", "root_fillet", "tooth_chamfer", "wheel_kind"] {
+            assert!(params.get(key).is_none(), "{key} in {params}");
+        }
+        for key in ["starts", "worm_diameter", "worm_length", "pressure_angle", "hand", "thread_share", "bore_type", "bore_oversize"] {
+            assert!(params.get(key).is_some(), "{key} not in {params}");
+        }
+        let back = parse_create(&params).unwrap();
+        assert_eq!((back.spec, back.placement), (p.spec, placement));
+    }
+
+    #[test]
+    fn worm_wheel_reads_and_round_trips() {
+        let placement = Placement { origin: [0.0; 3], axis: Axis::Z };
+        let given = json!({"type": "worm_wheel", "teeth": 40, "face_width": 12, "pressure_angle": 25, "root_fillet": true,
+                           "bore_type": "none"});
+        let strong = read_create(&given).unwrap().spec;
+        assert_eq!((strong.gear_type.clone(), strong.wheel_kind.clone(), strong.worm_starts, strong.teeth), (GearType::WormWheel, WheelKind::Strong, 1, 40));
+        assert!(!strong.print.root_fillet, "a strong wheel shows no root fillet");
+        assert!((strong.helix_angle_deg - 5.710593).abs() < 1e-6);
+        let mut plain_given = given.clone();
+        plain_given["wheel_kind"] = json!("plain");
+        let plain = read_create(&plain_given).unwrap().spec;
+        assert!(plain.print.root_fillet && plain.wheel_kind == WheelKind::Plain);
+        for spec in [strong, plain] {
+            let p = to_params(&spec, &placement, None);
+            assert_eq!(p.get("root_fillet").is_some(), spec.wheel_kind == WheelKind::Plain, "{p}");
+            for key in ["helix_angle", "profile_shift_mode", "body_style", "worm_length", "tooth_chamfer"] {
+                assert!(p.get(key).is_none(), "{key} in {p}");
+            }
+            assert_eq!(read_create(&p).unwrap().spec, spec);
+        }
+    }
+
+    /// The stored shape (Review Focus 5): a worm's and a worm wheel's records have a `type` that
+    /// 0.3.0 does not know, so 0.3.0's `read_create` refuses them and keeps them aside as unreadable.
+    #[test]
+    fn a_worm_record_is_unknown_to_0_3_0() {
+        let placement = Placement { origin: [0.0; 3], axis: Axis::Z };
+        let worm = to_params(&turntable_worm(), &placement, None);
+        let wheel = to_params(&read_create(&json!({"type": "worm_wheel", "teeth": 40})).unwrap().spec, &placement, None);
+        let known_to_0_3_0 = ["spur", "helical", "herringbone", "double_helical", "ring", "rack"];
+        assert_eq!((&worm["type"], &wheel["type"]), (&json!("worm"), &json!("worm_wheel")));
+        assert!(!known_to_0_3_0.contains(&worm["type"].as_str().unwrap()) && !known_to_0_3_0.contains(&wheel["type"].as_str().unwrap()));
+    }
+
+    #[test]
+    fn create_shows_the_worm_fields() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
+        let worm = visible_for(&manifest, "worm", &json!({}));
+        let has = |keys: &[String], k: &str| keys.iter().any(|x| x == k);
+        for key in ["starts", "worm_diameter", "worm_length", "thread_share", "pressure_angle", "hand", "bore_type", "bore_diameter",
+                    "keyway", "bore_oversize", "hub"] {
+            assert!(has(&worm, key), "{key} not shown for a worm: {worm:?}");
+        }
+        for key in ["teeth", "face_width", "helix_angle", "profile_shift_mode", "body_style", "tooth_chamfer", "root_fillet", "wheel_kind",
+                    "form"] {
+            assert!(!has(&worm, key), "{key} shown for a worm: {worm:?}");
+        }
+        let wheel = visible_for(&manifest, "worm_wheel", &json!({}));
+        for key in ["teeth", "face_width", "wheel_kind", "starts", "worm_diameter", "thread_share", "hand", "bore_type"] {
+            assert!(has(&wheel, key), "{key} not shown for a worm wheel: {wheel:?}");
+        }
+        for key in ["worm_length", "helix_angle", "profile_shift_mode", "body_style", "tooth_chamfer", "root_fillet", "form"] {
+            assert!(!has(&wheel, key), "{key} shown for a strong worm wheel: {wheel:?}");
+        }
+        assert!(has(&visible_for(&manifest, "worm_wheel", &json!({"wheel_kind": "plain"})), "root_fillet"));
+        // a worm's pressure angle defaults to 25 in the dialog as in the entry
+        let props = &manifest["runtime"]["entries"][0]["input_schema"]["properties"];
+        assert_eq!(props["pressure_angle"]["x-solidcraft-defaults"], json!([{"when": {"field": "type", "eq": "worm"}, "value": 25}]));
+        assert_eq!(read_create(&json!({"type": "worm"})).unwrap().spec.pressure_angle_deg, WORM_PRESSURE_ANGLE);
+        // the dialog's defaults are the entry's
+        for (key, value) in [("starts", json!(1)), ("worm_diameter", json!(20)), ("worm_length", json!(40)), ("thread_share", json!(0.45)),
+                             ("wheel_kind", json!("strong"))] {
+            assert_eq!(props[key]["default"], value, "{key}");
+        }
     }
 
     #[test]

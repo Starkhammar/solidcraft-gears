@@ -5,7 +5,9 @@ use crate::frame::{cross, dot, Frame};
 use crate::mate::hub_height;
 use gear_math::dims::{cyl_dims, ring_outer_radius};
 use gear_math::rack::{rack_length, rack_shear};
-use gear_math::spec::{GearSpec, GearType};
+use gear_math::spec::{GearSpec, GearType, WheelKind};
+use gear_math::wheel_sections::outer_radius;
+use gear_math::worm::{plain_wheel, thread};
 
 /// A gear's shape across its axis, in its frame's x and y.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +30,9 @@ pub struct Bounds {
 /// The bounds of `spec`: a wheel's tip disc, as high as its face width and hub; a ring's annulus
 /// from its tooth tips to its rim, its face width high; a rack's strip along its length from its
 /// back (ha·m − H) to its tips (ha·m), its face width high; a helical rack's teeth lean along x by
-/// its shear over the width, so its strip runs from min(0, shear) to length + max(0, shear).
+/// its shear over the width, so its strip runs from min(0, shear) to length + max(0, shear). A
+/// worm's disc is its thread's tip radius r_a1, as long as the worm (and its hub); a worm wheel's
+/// its outer radius r_e (strong) or its tip radius (plain), its face width (and hub) high.
 pub fn bounds(spec: &GearSpec) -> Bounds {
     match spec.gear_type {
         GearType::Ring => Bounds {
@@ -41,13 +45,17 @@ pub fn bounds(spec: &GearSpec) -> Bounds {
             let (from, to) = (shear.min(0.0), rack_length(spec) + shear.max(0.0));
             Bounds { shape: Shape::Strip { from, to, low: tips - spec.rack_height, high: tips }, height: spec.face_width }
         }
-        // A worm's and a worm wheel's tip radius is their helical stand-in's (`cyl_dims`).
-        GearType::Spur
-        | GearType::Helical
-        | GearType::Herringbone
-        | GearType::DoubleHelical
-        | GearType::Worm
-        | GearType::WormWheel => {
+        // A worm: its thread's tip radius, as long as the worm and its hub.
+        GearType::Worm => Bounds { shape: Shape::Disc { r: thread(spec).ra1 }, height: spec.face_width + hub_height(spec) },
+        // A strong wheel reaches out to its outer radius r_e, a plain one to its tips.
+        GearType::WormWheel => {
+            let r = match spec.wheel_kind {
+                WheelKind::Strong => outer_radius(spec),
+                WheelKind::Plain => cyl_dims(&plain_wheel(spec)).tip_r,
+            };
+            Bounds { shape: Shape::Disc { r }, height: spec.face_width + hub_height(spec) }
+        }
+        GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => {
             Bounds { shape: Shape::Disc { r: cyl_dims(spec).tip_r }, height: spec.face_width + hub_height(spec) }
         }
     }
@@ -243,6 +251,30 @@ mod tests {
         assert_eq!(b.height, 10.0);
         let Shape::Strip { from, to, low, high } = b.shape else { panic!("{b:?}") };
         assert!(from == 0.0 && (to - 62.831853).abs() < 1e-6 && (low + 10.0).abs() < 1e-12 && (high - 2.0).abs() < 1e-12, "{from} {to} {low} {high}");
+    }
+
+    /// The turntable's worm (tip radius 11.990074, 40 long) and its z40 wheel, 12 wide: strong out
+    /// to r_e 42.985112, plain to its tips at r2 + m_n = 41.990074.
+    #[test]
+    fn bounds_of_a_worm_and_its_wheel() {
+        let read = |v: serde_json::Value| crate::params::parse_create(&v).unwrap().spec;
+        let disc = |b: Bounds| match b.shape {
+            Shape::Disc { r } => (r, b.height),
+            other => panic!("{other:?}"),
+        };
+        let (r, h) = disc(bounds(&read(serde_json::json!({"type": "worm"}))));
+        assert!((r - 11.990074).abs() < 1e-6 && h == 40.0, "{r} {h}");
+        let (_, h) = disc(bounds(&read(serde_json::json!({"type": "worm", "hub": true, "hub_diameter": 14}))));
+        assert_eq!(h, 46.0);
+        let wheel = |kind: &str| {
+            crate::params::read_create(&serde_json::json!({"type": "worm_wheel", "teeth": 40, "face_width": 12, "pressure_angle": 25, "wheel_kind": kind}))
+                .unwrap()
+                .spec
+        };
+        let (r, h) = disc(bounds(&wheel("strong")));
+        assert!((r - 42.985112).abs() < 1e-6 && h == 12.0, "{r} {h}");
+        let (r, _) = disc(bounds(&wheel("plain")));
+        assert!((r - 41.990074).abs() < 1e-6, "{r}");
     }
 
     #[test]

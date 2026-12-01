@@ -10,7 +10,7 @@ use crate::build::centre::build_centre;
 use crate::build::teeth::{build_teeth, ring_spline_tolerance};
 use crate::frame::Frame;
 use crate::host::{Host, HostError};
-use crate::params::{parse_create, read_target, to_params, Placement, Target};
+use crate::params::{read_create, read_target, to_params, Placement, Target};
 use crate::store::{kinds, read_joints, GearRecord, Link, Store};
 use gear_math::crossed::crossed_geometry;
 use gear_math::dims::{cyl_dims, ring_outer_radius, CylDims};
@@ -18,7 +18,9 @@ use gear_math::internal::internal_geometry;
 use gear_math::mesh::parallel_geometry;
 use gear_math::rack::{rack_length, rack_pitch};
 use gear_math::rack_pair::rack_geometry;
-use gear_math::spec::{Form, GearSpec, GearType, SpecError};
+use gear_math::spec::{Form, GearSpec, GearType, SpecError, WheelKind};
+use gear_math::wheel_sections::outer_radius;
+use gear_math::worm::{plain_wheel, thread};
 use gear_math::warnings::warnings;
 use serde_json::{json, Value};
 
@@ -68,7 +70,12 @@ pub fn execute(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value
 /// gear in place instead (a turned gear or a slid rack where it stands). The parameters are
 /// checked before any host call.
 fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
-    let params = parse_create(raw).map_err(EntryError::Invalid)?;
+    // parse_create, with a lone worm wheel refused before its values are checked
+    let params = read_create(raw).map_err(EntryError::Invalid)?;
+    if params.spec.gear_type == GearType::WormWheel && params.gear_id.is_none() {
+        return Err(EntryError::Invalid(SpecError { field: "type", reason: LONE_WORM_WHEEL.into() }));
+    }
+    params.spec.validate().map_err(EntryError::Invalid)?;
     let spec = &params.spec;
     let preview = host.is_preview()?;
     let mut store = Store::load(host)?;
@@ -91,6 +98,7 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
             let (component, occurrence, occurrence_id) = begin_component(host, &id, &unique_component_name(&store, spec, &id))?;
             let mut built = build_teeth(host, &id, spec, &frame, preview)?;
             build_centre(host, &id, spec, &dims, &frame, &mut built, preview)?;
+            notes.append(&mut built.notes);
             let joint = if spec.gear_type == GearType::Rack {
                 finish_rack(host, &id, &occurrence, &frame, &frame)?
             } else {
@@ -136,7 +144,9 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
                 follow::apply(host, calls)?;
                 followed = Some((f.moved(&frames), f.after.clone(), f.links.clone()));
             }
-            (id.clone(), rebuild(host, &store, id, old, spec, &dims, preview)?)
+            let (record, built_notes) = rebuild(host, &store, id, old, spec, &dims, preview)?;
+            notes.extend(built_notes);
+            (id.clone(), record)
         }
     };
     let mut reply = json!({
@@ -163,7 +173,10 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
 /// A gear's dimensions as a reply gives them: [`dims_reply`] for spur to double helical gears; a
 /// ring's diameters (`tip_diameter` the inner circle of its tooth tips, `root_diameter` the outer
 /// circle of its roots) and `outside_diameter`; a rack's `pitch`, `length`, `height` (tips to
-/// back) and `pitch_line_height` (from the back).
+/// back) and `pitch_line_height` (from the back); a worm's `pitch_diameter`, `tip_diameter`,
+/// `root_diameter`, `lead`, `lead_angle` (degrees) and `length`; a worm wheel's
+/// `pitch_diameter`, `throat_diameter` (2 (r2 + ha m_n)), `outside_diameter` (a strong wheel's
+/// outer radius r_e doubled, a plain wheel's tip diameter) and `lead_angle`.
 pub(crate) fn reply_dims(spec: &GearSpec) -> Value {
     match spec.gear_type {
         GearType::Ring => {
@@ -177,12 +190,32 @@ pub(crate) fn reply_dims(spec: &GearSpec) -> Value {
             "height": spec.rack_height,
             "pitch_line_height": spec.rack_height - spec.addendum * spec.module,
         }),
-        GearType::Spur
-        | GearType::Helical
-        | GearType::Herringbone
-        | GearType::DoubleHelical
-        | GearType::Worm
-        | GearType::WormWheel => dims_reply(&cyl_dims(spec)),
+        GearType::Worm => {
+            let t = thread(spec);
+            json!({
+                "pitch_diameter": 2.0 * t.r1,
+                "tip_diameter": 2.0 * t.ra1,
+                "root_diameter": 2.0 * t.rf1,
+                "lead": t.lead,
+                "lead_angle": t.lead_angle.to_degrees(),
+                "length": spec.face_width,
+            })
+        }
+        GearType::WormWheel => {
+            let t = thread(spec);
+            let plain = cyl_dims(&plain_wheel(spec));
+            let outside = match spec.wheel_kind {
+                WheelKind::Strong => outer_radius(spec),
+                WheelKind::Plain => plain.tip_r,
+            };
+            json!({
+                "pitch_diameter": 2.0 * plain.pitch_r,
+                "throat_diameter": 2.0 * (plain.pitch_r + spec.addendum * t.m_n),
+                "outside_diameter": 2.0 * outside,
+                "lead_angle": t.lead_angle.to_degrees(),
+            })
+        }
+        GearType::Spur | GearType::Helical | GearType::Herringbone | GearType::DoubleHelical => dims_reply(&cyl_dims(spec)),
     }
 }
 
@@ -218,6 +251,10 @@ pub(crate) fn warnings_reply(spec: &GearSpec, dims: &CylDims, notes: Vec<Value>)
     reply.extend(notes);
     reply
 }
+
+/// Why `create` refuses a worm wheel of its own.
+const LONE_WORM_WHEEL: &str = "a worm wheel is made by Mate Gear from its worm (relation Worm drive), or from Create as a helical gear \
+     that a worm is then mated to";
 
 const PLACEMENT_IGNORED: &str =
     "a gear cannot be moved by editing it: the rebuild keeps its position and axis, so pos_x, pos_y, pos_z and axis were not applied";
@@ -269,7 +306,8 @@ pub(crate) fn shown_placement(record: &GearRecord, now: Option<&Frame>) -> Place
 /// gear is built in its component's frame, so a gear its joint has turned rebuilds turned. When
 /// the type, module, tooth count or helix angle change, the component takes the name a new gear
 /// of `spec` would get, made unique in the design. A record saved without its placement's id
-/// (stage 1) takes the id of the placement found. Returns the updated record.
+/// (stage 1) takes the id of the placement found. Returns the updated record and the build's
+/// warnings (`Built::notes`).
 fn rebuild(
     host: &mut dyn Host,
     store: &Store,
@@ -278,7 +316,7 @@ fn rebuild(
     spec: &GearSpec,
     dims: &CylDims,
     preview: bool,
-) -> Result<GearRecord, HostError> {
+) -> Result<(GearRecord, Vec<Value>), HostError> {
     let list = host.run("component.list", json!({}))?;
     let frame = component_frame_from(&list, id, old)?;
     let occurrence_id = placement_id(&list, id, old)?;
@@ -293,7 +331,7 @@ fn rebuild(
     } else {
         (old.component.clone(), old.occurrence.clone())
     };
-    Ok(GearRecord {
+    let record = GearRecord {
         spec: spec.clone(),
         component,
         occurrence,
@@ -302,7 +340,8 @@ fn rebuild(
         sketches: built.sketches,
         occurrence_id,
         ..old.clone()
-    })
+    };
+    Ok((record, built.notes))
 }
 
 pub(crate) fn unreadable_gear(field: &'static str, id: &str) -> EntryError {
@@ -469,9 +508,30 @@ pub(crate) fn unique_component_name(store: &Store, spec: &GearSpec, id: &str) ->
 
 /// "Spur m2 z20", "Helical m2 z20 β20", "Herringbone m2 z20 β20", "Double helical m2 z20 β20";
 /// "Ring m2 z60", "Ring m2 z60 β20" (helical), "Herringbone ring m2 z60 β20", "Rack m2 z10", "Rack
-/// m2 z10 β20" (helical). From the second gear on the id is appended, "Spur m2 z20 (g2)", so
-/// names stay unique.
+/// m2 z10 β20" (helical); "Worm m2 1 start", "Worm m2 2 starts", "Worm wheel m2 z40", "Worm wheel
+/// m2 z40 plain". From the second gear on the id is appended, "Spur m2 z20 (g2)", so names stay
+/// unique.
 fn component_name(spec: &GearSpec, id: &str) -> String {
+    let name = match spec.gear_type {
+        GearType::Worm => {
+            let n = spec.worm_starts;
+            format!("Worm m{} {n} start{}", spec.module, if n == 1 { "" } else { "s" })
+        }
+        GearType::WormWheel => {
+            let plain = if spec.wheel_kind == WheelKind::Plain { " plain" } else { "" };
+            format!("Worm wheel m{} z{}{plain}", spec.module, spec.teeth)
+        }
+        _ => wheel_name(spec),
+    };
+    if id == "g1" {
+        name
+    } else {
+        format!("{name} ({id})")
+    }
+}
+
+/// [`component_name`] of a type before worms, without the id.
+fn wheel_name(spec: &GearSpec) -> String {
     let helix = if spec.family() == GearType::Spur { String::new() } else { format!(" β{}", spec.helix_angle_deg) };
     let kind = match (&spec.gear_type, &spec.form) {
         (GearType::Spur, _) => "Spur",
@@ -482,15 +542,9 @@ fn component_name(spec: &GearSpec, id: &str) -> String {
         (GearType::Ring, _) => "Ring",
         (GearType::Rack, Form::Herringbone) => "Herringbone rack",
         (GearType::Rack, _) => "Rack",
-        (GearType::Worm, _) => "Worm",
-        (GearType::WormWheel, _) => "Worm wheel",
+        (GearType::Worm | GearType::WormWheel, _) => unreachable!("named by component_name"),
     };
-    let name = format!("{kind} m{} z{}{helix}", spec.module, spec.teeth);
-    if id == "g1" {
-        name
-    } else {
-        format!("{name} ({id})")
-    }
+    format!("{kind} m{} z{}{helix}", spec.module, spec.teeth)
 }
 
 #[cfg(test)]
@@ -499,7 +553,7 @@ pub(crate) mod tests {
     use crate::frame::Axis;
     use crate::host::HostErrorKind;
     use crate::host::{FakeComponent, FakeHost};
-    use crate::params::Placement;
+    use crate::params::{parse_create, Placement};
     use crate::store::Store;
     use serde_json::json;
 
@@ -585,6 +639,81 @@ pub(crate) mod tests {
         assert_eq!(component_name(&spec(json!({"type": "rack", "teeth": 10})), "g1"), "Rack m2 z10");
         assert_eq!(component_name(&spec(json!({"type": "rack", "teeth": 10, "form": "helical"})), "g1"), "Rack m2 z10 β20");
         assert_eq!(component_name(&spec(json!({"type": "rack", "teeth": 10})), "g3"), "Rack m2 z10 (g3)");
+    }
+
+    #[test]
+    fn create_worm_rides_a_revolute_joint() {
+        let mut host = FakeHost::default();
+        let reply = execute(&mut host, "create", &json!({"type": "worm"})).unwrap();
+        assert_eq!((&reply["gear"], &reply["component"], &reply["body"], &reply["joint"]), (&json!("g1"), &json!("Worm m2 1 start"), &json!("g1 Gear"), &json!("g1 Axis")));
+        assert_eq!(
+            find(&host, "joint.as_built")[0],
+            &json!({"type": "revolute", "a": 0, "b": "Worm m2 1 start:1", "at": {"point": [0.0, 0.0, 0.0], "z": [0.0, 0.0, 1.0]}, "name": "g1 Axis"})
+        );
+        let close = |v: &Value, expected: f64| assert!((v.as_f64().unwrap() - expected).abs() < 1e-6, "{v} against {expected}");
+        let dims = &reply["dims"];
+        close(&dims["lead_angle"], 5.710593);
+        close(&dims["lead"], std::f64::consts::TAU); // pi x 2
+        close(&dims["pitch_diameter"], 20.0);
+        close(&dims["tip_diameter"], 23.980149);
+        close(&dims["root_diameter"], 15.024814);
+        close(&dims["length"], 40.0);
+        assert_eq!(reply["warnings"], json!([]));
+        // the coil, its core and ends, then the dialog's round bore
+        let order = commands(&host);
+        let coil = order.iter().position(|c| *c == "solid.coil").unwrap();
+        let bore = order.iter().rposition(|c| *c == "solid.extrude").unwrap();
+        assert!(coil < bore && bore < order.iter().position(|c| *c == "component.activate.parent").unwrap());
+        let store = Store::load(&mut host).unwrap();
+        let record = &store.gears["g1"];
+        assert_eq!(record.joint, "g1 Axis");
+        assert_eq!(record.features, ["g1 Coil 1", "g1 Core", "g1 End 1", "g1 End 2", "g1 Bore"]);
+        assert_eq!(record.sketches, ["g1 Thread 1", "g1 Bore"]);
+        assert_eq!(record.spec, parse_create(&json!({"type": "worm"})).unwrap().spec);
+    }
+
+    /// The heaviest worm Create makes stays well inside the host call budget: 4 starts with a hub,
+    /// set screw, nut trap and bore.
+    #[test]
+    fn a_four_start_worm_with_its_centre_features_takes_few_calls() {
+        let mut host = FakeHost::default();
+        let params = json!({"type": "worm", "starts": 4, "hub": true, "hub_diameter": 15, "hub_height": 8, "set_screw": "M3",
+                            "nut_trap": true, "bore_type": "round", "bore_diameter": 5});
+        let reply = execute(&mut host, "create", &params).unwrap();
+        assert_eq!(reply["component"], "Worm m2 4 starts");
+        assert_eq!(find(&host, "solid.coil").len(), 4);
+        assert!(host.calls.len() <= 40, "{} host calls", host.calls.len());
+        // and a second worm is named with its id
+        assert_eq!(execute(&mut host, "create", &json!({"type": "worm", "starts": 2, "pos_x": 50})).unwrap()["component"], "Worm m2 2 starts (g2)");
+    }
+
+    #[test]
+    fn a_lone_worm_wheel_is_refused() {
+        let mut host = FakeHost::default();
+        let e = execute(&mut host, "create", &json!({"type": "worm_wheel"})).unwrap_err();
+        let EntryError::Invalid(e) = e else { panic!("{e:?}") };
+        assert_eq!(e.field, "type");
+        assert!(e.reason.contains("made by Mate Gear"), "{}", e.reason);
+        assert!(host.calls.is_empty(), "{:?}", host.calls);
+        // also with values that would be refused on their own fields
+        let e = execute(&mut host, "create", &json!({"type": "worm_wheel", "teeth": 2})).unwrap_err();
+        assert!(matches!(e, EntryError::Invalid(SpecError { field: "type", .. })), "{e:?}");
+    }
+
+    #[test]
+    fn component_names_and_dims_of_worm_wheels() {
+        let wheel = |kind: &str| {
+            read_create(&json!({"type": "worm_wheel", "teeth": 40, "face_width": 12, "pressure_angle": 25, "wheel_kind": kind})).unwrap().spec
+        };
+        assert_eq!(component_name(&wheel("strong"), "g1"), "Worm wheel m2 z40");
+        assert_eq!(component_name(&wheel("plain"), "g2"), "Worm wheel m2 z40 plain (g2)");
+        let close = |v: &Value, expected: f64| assert!((v.as_f64().unwrap() - expected).abs() < 1e-6, "{v} against {expected}");
+        let strong = reply_dims(&wheel("strong"));
+        close(&strong["pitch_diameter"], 80.0);
+        close(&strong["throat_diameter"], 83.980149);
+        close(&strong["outside_diameter"], 85.970224);
+        close(&strong["lead_angle"], 5.710593);
+        close(&reply_dims(&wheel("plain"))["outside_diameter"], 83.980149);
     }
 
     #[test]

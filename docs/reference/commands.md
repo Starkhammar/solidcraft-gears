@@ -1966,6 +1966,19 @@ overlap (the smallest distance is given).
   at its default, conditional ones included (`{type: worm}` gives `pressure_angle` 25 where the
   base default is 20; a key the script sends is kept). Without the hook an omitted key does not
   arrive at all. `plugin check` accepts the annotation.
+- **Create Gear's worm** (verified 2026-12-01, solidcraft-cli 0.52.0, Gears' own `create` through
+  `plugin.run`): the worm is built in place in its component, as the other types are, with the
+  coil's `axis` the frame's z as a vector and its `base` the section's centre in world
+  coordinates; nothing is moved after the build. The turntable worm with a 5 mm bore
+  (`gears/tests/worm-base.sc`) measures 11220.0538 mm³, 33 faces, box ±11.990074 across and
+  0 .. 40 along z, as the hand-built worm above. A thin box (0.01 high, from the axis out past
+  the tip on +x, ±12.99 across) probes the thread: at z 0.001 the overlap's centre is at y
+  +0.0141 and reaches x 11.9901 (thread 0 centred on +x at z 0); at z = lead / 4 = 1.5708 its
+  centre is at y +2.5124 (the thread turns counter-clockwise going up: a right hand). The same
+  worm with `hand: left`: −0.0141 and −2.5124. On `axis: X` (frame x = +Y, y = +Z, z = +X) the
+  probe across x gives z +0.0141 and +2.5124 at the same heights, and the volume is the same: the
+  coil's hand follows the axis vector. Plugin cases (`plugin test`, the whole run): the turntable
+  worm 2.5 s, 2 starts at pitch diameter 12 4.6 s, 4 starts 10.1 s; refusals under 0.1 s.
 
 | Question | Result | Limit set (`gear_math::limits`) |
 |---|---|---|

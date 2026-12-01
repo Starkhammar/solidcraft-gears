@@ -1,0 +1,10 @@
+{
+  "description": "A worm of 4 starts (the most) at the least pitch diameter the range allows (6 modules: 12 mm; lead angle atan(8 / 12) = 33.690068 degrees, the steepest a worm can have), module 2, 40 mm, no bore. Four coils joined, one body. Volume 4346.3223 mm3: the feasibility build measured 3496.8356 for this worm with a 5.2 mm bore cut (commands.md, Worm gears), plus the bore's cylinder of 849.4513 gives 4346.2869 (8e-6 relative, inside the tolerance).",
+  "entry": "create",
+  "params": {"type": "worm", "starts": 4, "worm_diameter": 12, "bore_type": "none"},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Worm m2 4 starts", "dims": {"lead": 25.132741, "lead_angle": 33.690068}, "warnings": []}},
+    "model": {"body_count": 1, "total": {"volume_mm3": 4346.3223}},
+    "tolerance": 0.0001
+  }
+}

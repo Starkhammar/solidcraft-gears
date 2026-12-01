@@ -1,0 +1,6 @@
+{
+  "description": "A worm wheel is made from its worm, not on its own: create with type worm_wheel and no gear_id is refused on type before any host call, saying it is made by Mate Gear from its worm, or from Create as a helical gear that a worm is then mated to.",
+  "entry": "create",
+  "params": {"type": "worm_wheel"},
+  "expect": {"error": "invalid_input", "message": "made by Mate Gear"}
+}

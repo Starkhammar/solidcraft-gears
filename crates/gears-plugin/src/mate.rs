@@ -67,6 +67,10 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     store.check_links(&joints);
     let list = host.run("component.list", json!({}))?;
     let picked = pick(&store, &joints, &params.target, &list)?;
+    if matches!(picked.record.spec.gear_type, GearType::Worm | GearType::WormWheel) {
+        let reason = format!("gear {} is a worm or a worm wheel, which this version of Mate Gear cannot mate: pick another gear", picked.id);
+        return Err(refuse(target_field(&params.target), reason));
+    }
     if params.relation == Relation::SameShaft {
         return same_shaft(host, store, &list, &picked, &params, preview);
     }
@@ -928,6 +932,24 @@ mod tests {
         let mut host = with_g1(json!({}));
         let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "ratio", "ratio": 1.53})));
         assert!(e.reason.contains("1.55 (31 teeth)"), "{}", e.reason);
+    }
+
+    /// Mate does not make worm drives yet: a picked worm is refused plainly, by every relation,
+    /// before anything is built.
+    #[test]
+    fn a_picked_worm_is_refused() {
+        for (params, field) in [
+            (json!({"gear_id": "g1"}), "gear_id"),
+            (json!({"gear_id": "g1", "relation": "crossed", "type": "helical"}), "gear_id"),
+            (json!({"gear_id": "g1", "relation": "same_shaft"}), "gear_id"),
+            (json!({"gear": [{"type": "body", "name": "g1 Gear"}]}), "gear"),
+        ] {
+            let mut host = with_g1(json!({"type": "worm"}));
+            let e = invalid(execute(&mut host, "mate", &params));
+            assert_eq!(e.field, field, "{params}");
+            assert!(e.reason.contains("worm"), "{}", e.reason);
+            assert!(find(&host, "component.create").is_empty() && find(&host, "storage.set").is_empty(), "{params}");
+        }
     }
 
     #[test]

@@ -1,0 +1,10 @@
+{
+  "description": "A left-hand worm of 2 starts at the least pitch diameter the range allows (6 modules: 12 mm; lead angle atan(4 / 12) = 18.434949 degrees), module 2, 40 mm, no bore (a 5 mm bore would leave a core wall under 2 mm). Two coils joined, one body. Volume 4361.9990 mm3: the feasibility build measured 3512.5123 for this worm with a 5.2 mm bore cut (commands.md, Worm gears), and the bore's cylinder is pi x 2.6^2 x 40 = 849.4513, 4361.9636 in all (8e-6 relative, inside the tolerance); a left hand has the volume of a right hand.",
+  "entry": "create",
+  "params": {"type": "worm", "starts": 2, "hand": "left", "worm_diameter": 12, "bore_type": "none"},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Worm m2 2 starts", "dims": {"lead": 12.566371, "lead_angle": 18.434949}, "warnings": []}},
+    "model": {"body_count": 1, "total": {"volume_mm3": 4361.999}},
+    "tolerance": 0.0001
+  }
+}

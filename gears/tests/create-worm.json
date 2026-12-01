@@ -1,0 +1,16 @@
+{
+  "description": "The turntable worm: module 2, 1 start, pitch diameter 20, 40 mm long, pressure angle 25 (the worm's default), thread share 0.45, backlash 0.1, right hand, a round 5 mm bore (cut 5.2 with the oversize). One coil of the thread's axial section, the core cylinder of the root diameter 15.024814 joined, the ends cut square, the bore cut. Volume 11220.0538 mm3: the analytic volume of the ZA thread on its core (11220.0539) and what the feasibility build measured for this worm (commands.md, Worm gears; the 0.6 % coil gap of the first spike came from a section that was not the analytic one and is gone). Tip radius r_a1 = 10 + 1.990074 = 11.990074, so the box is +-11.990074 across and 0 .. 40 along the axis. Lead pi x 2 = 6.283185, lead angle atan(2 / 20) = 5.710593 degrees.",
+  "entry": "create",
+  "params": {"type": "worm", "bore_type": "round", "bore_diameter": 5},
+  "expect": {
+    "reply": {"result": {"gear": "g1", "component": "Worm m2 1 start", "body": "g1 Gear", "joint": "g1 Axis",
+                         "dims": {"lead": 6.283185, "lead_angle": 5.710593, "pitch_diameter": 20, "tip_diameter": 23.980149, "root_diameter": 15.024814, "length": 40},
+                         "warnings": []}},
+    "model": {
+      "body_count": 1,
+      "total": {"volume_mm3": 11220.0538},
+      "bodies": [{"name": "g1 Gear", "bbox": {"min": [-11.990074, -11.990074, 0], "max": [11.990074, 11.990074, 40]}}]
+    },
+    "tolerance": 0.0001
+  }
+}

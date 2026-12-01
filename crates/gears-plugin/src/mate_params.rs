@@ -353,12 +353,15 @@ mod tests {
                 })
                 .collect()
         };
+        // A worm and a worm wheel are made with Create only, until Mate makes worm drives.
+        let not_worm = |o: &&Value| !matches!(o["const"].as_str(), Some("worm" | "worm_wheel"));
         for key in ["type", "bore_type"] {
             let options = mate[key]["oneOf"].as_array().unwrap();
+            let theirs: Vec<Value> = create[key]["oneOf"].as_array().unwrap().iter().filter(not_worm).cloned().collect();
             assert_eq!(options[0]["const"], "same", "{key}");
-            assert_eq!(without_page(&options[1..]), without_page(create[key]["oneOf"].as_array().unwrap()), "{key}");
+            assert_eq!(without_page(&options[1..]), without_page(&theirs), "{key}");
             let pages = |options: &[Value]| options.iter().filter(|o| o["const"] != "ring").map(|o| o["description"].clone()).collect::<Vec<_>>();
-            assert_eq!(pages(&options[1..]), pages(create[key]["oneOf"].as_array().unwrap()), "{key}");
+            assert_eq!(pages(&options[1..]), pages(&theirs), "{key}");
             assert_eq!(mate[key]["default"], "same", "{key}");
         }
     }

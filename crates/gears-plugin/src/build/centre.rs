@@ -240,7 +240,7 @@ mod tests {
     use serde_json::{json, Value};
 
     fn built() -> Built {
-        Built { body: "g1 Gear".into(), extra_bodies: Vec::new(), features: Vec::new(), sketches: Vec::new() }
+        Built { body: "g1 Gear".into(), extra_bodies: Vec::new(), features: Vec::new(), sketches: Vec::new(), notes: Vec::new() }
     }
 
     fn run_with(spec: &GearSpec, built: &mut Built, preview: bool) -> Vec<(String, Value)> {

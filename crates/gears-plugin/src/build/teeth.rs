@@ -43,6 +43,8 @@ pub struct Built {
     pub extra_bodies: Vec<String>,
     pub features: Vec<String>,
     pub sketches: Vec<String>,
+    /// Warnings the build adds to the reply (`{code, message}`): empty for the types before worms.
+    pub notes: Vec<Value>,
 }
 
 /// Builds the toothed body of `spec` in `frame`, naming everything `<id> <role>`.
@@ -57,8 +59,17 @@ pub struct Built {
 /// helical preview saves only about 1.2 s, as the mirror itself is the slow part) and the tooth
 /// chamfer is not cut.
 pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame, preview: bool) -> Result<Built, HostError> {
-    if spec.gear_type == GearType::Rack {
-        return build_rack(host, id, spec, frame);
+    match spec.gear_type {
+        GearType::Rack => return build_rack(host, id, spec, frame),
+        GearType::Worm => return super::worm::build_worm(host, id, spec, frame),
+        // Made by Mate from its worm, in a later version: `create` refuses a lone wheel.
+        GearType::WormWheel => {
+            return Err(HostError {
+                kind: HostErrorKind::CommandFailed,
+                message: format!("gear {id}: this version of Gears cannot build a worm wheel"),
+            })
+        }
+        _ => {}
     }
     let ring = spec.gear_type == GearType::Ring;
     let shape = if ring { ring_virtual(spec) } else { spec.clone() };
@@ -71,6 +82,7 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
         extra_bodies: Vec::new(),
         features: vec![teeth_feature.clone()],
         sketches: vec![profile.clone()],
+        notes: Vec::new(),
     };
 
     host.run("sketch.create", json!({"plane": plane(frame.origin, frame.x, frame.y), "name": profile}))?;
@@ -107,7 +119,7 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
             sweep(host, id, spec, frame, &mut built, row, twist_deg)?;
         }
         GearType::Ring | GearType::Rack => unreachable!("a ring is built as its virtual gear; a rack returns above"),
-        GearType::Worm | GearType::WormWheel => unreachable!("create and mate make no worms or worm wheels in this version"),
+        GearType::Worm | GearType::WormWheel => unreachable!("built above"),
         GearType::Herringbone | GearType::DoubleHelical => {
             sweep(host, id, spec, frame, &mut built, row, twist_deg)?;
             if shape.gear_type == GearType::DoubleHelical {
@@ -163,7 +175,7 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
 fn build_rack(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame) -> Result<Built, HostError> {
     let profile = format!("{id} Profile");
     let mut built =
-        Built { body: format!("{id} Gear"), extra_bodies: Vec::new(), features: vec![format!("{id} Teeth")], sketches: vec![profile.clone()] };
+        Built { body: format!("{id} Gear"), extra_bodies: Vec::new(), features: vec![format!("{id} Teeth")], sketches: vec![profile.clone()], notes: Vec::new() };
     host.run("sketch.create", json!({"plane": plane(frame.origin, frame.x, frame.y), "name": profile}))?;
     created_curves(id, "sketch.line", &host.run("sketch.line", json!({"points": rack_points(spec)}))?)?;
     host.run("sketch.finish", json!({}))?;
@@ -712,7 +724,7 @@ mod tests {
         assert_eq!(extrude[0]["name"], "g1 Teeth");
         assert_eq!(extrude[0]["body_name"], "g1 Gear");
         assert!(find(&calls, "solid.revolve").is_empty());
-        assert_eq!(built, Built { body: "g1 Gear".into(), extra_bodies: vec![], features: vec!["g1 Teeth".into()], sketches: vec!["g1 Profile".into()] });
+        assert_eq!(built, Built { body: "g1 Gear".into(), extra_bodies: vec![], features: vec!["g1 Teeth".into()], sketches: vec!["g1 Profile".into()], notes: vec![] });
     }
 
     /// The ring's spaces are the virtual gear's teeth, so the sweep twists them as that helical
@@ -839,7 +851,7 @@ mod tests {
         assert!(find(&calls, "sketch.move").is_empty() && find(&calls, "solid.sweep").is_empty() && find(&calls, "solid.revolve").is_empty());
         let extrude = find(&calls, "solid.extrude");
         assert_eq!(extrude, [&serde_json::json!({"sketch": "g1 Profile", "distance": 10.0, "operation": "new", "name": "g1 Teeth", "body_name": "g1 Gear"})]);
-        assert_eq!(built, Built { body: "g1 Gear".into(), extra_bodies: vec![], features: vec!["g1 Teeth".into()], sketches: vec!["g1 Profile".into()] });
+        assert_eq!(built, Built { body: "g1 Gear".into(), extra_bodies: vec![], features: vec!["g1 Teeth".into()], sketches: vec!["g1 Profile".into()], notes: vec![] });
     }
 
     /// A helical rack's teeth slant along x by `rack_shear` over the width (10 tan 20 = 3.639702;

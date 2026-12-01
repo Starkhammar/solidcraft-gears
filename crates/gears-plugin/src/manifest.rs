@@ -292,6 +292,14 @@ const FIELD_TOPICS: &[(&str, &str, &str)] = &[
     ("create", "type=double_helical", "Double helical gear"),
     ("create", "type=ring", "Ring gear"),
     ("create", "type=rack", "Rack"),
+    // the worm fields point at the nearest existing pages until the worm's own pages are written
+    ("create", "type=worm", "Start here"),
+    ("create", "type=worm_wheel", "Start here"),
+    ("create", "wheel_kind", "Start here"),
+    ("create", "starts", "Teeth"),
+    ("create", "worm_diameter", "Teeth"),
+    ("create", "thread_share", "Backlash"),
+    ("create", "worm_length", "Face width"),
     ("create", "form", "Ring gear"),
     ("create", "module", "Module"),
     ("create", "teeth", "Teeth"),
@@ -438,7 +446,8 @@ fn headings_are_the_designed_ones() {
         let props = props(&manifest, name);
         declared_order(name).iter().filter_map(|k| props[k]["x-solidcraft-section"].as_str().map(String::from)).collect()
     };
-    assert_eq!(headings("create"), ["Type", "Teeth", "Size", "Centre", "Fit for printing", "Placement"]);
+    // a worm's Length is the twin of Face width under Size
+    assert_eq!(headings("create"), ["Type", "Teeth", "Size", "Size", "Centre", "Fit for printing", "Placement"]);
     assert_eq!(headings("mate"), ["Partner", "Size", "Size", "Placement", "Placement", "Centre", "Fit"]);
     for name in ["create", "mate"] {
         let schema = schema(&manifest, name);
@@ -499,7 +508,7 @@ fn every_shown_field_sits_under_a_heading() {
         all
     };
     let create_on = json!({"profile_shift_mode": "manual", "keyway": true, "hub": true, "set_screw": "M3", "nut_trap": true, "body_style": "spokes"});
-    for t in ["spur", "helical", "herringbone", "double_helical", "ring", "rack"] {
+    for t in ["spur", "helical", "herringbone", "double_helical", "ring", "rack", "worm", "worm_wheel"] {
         let forms: &[&str] = match t {
             "ring" => &["straight", "helical", "herringbone"],
             "rack" => &["straight", "helical"],
@@ -512,6 +521,7 @@ fn every_shown_field_sits_under_a_heading() {
             check("create", on(json!({"bore_type": "d"}), given));
         }
     }
+    check("create", json!({"type": "worm_wheel", "wheel_kind": "plain"}));
     let mate_on = json!({"own_face_width": true, "profile_shift_mode": "manual", "bore_type": "round", "keyway": true, "hub": true,
                          "set_screw": "M3", "nut_trap": true, "body_style": "holes"});
     for relation in ["meshes", "crossed", "same_shaft"] {

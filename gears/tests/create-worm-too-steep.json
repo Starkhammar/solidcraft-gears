@@ -1,0 +1,6 @@
+{
+  "description": "A worm of 4 starts at module 2 with a pitch diameter of 10 mm: its lead angle would be atan(8 / 10) = 38.7 degrees. Refused on worm_diameter before any host call. The pitch diameter range (6 to 20 modules, 12 to 40 mm here) refuses it first: with at most 4 starts and at least 6 modules no worm reaches the lead angle limit of 45 degrees (33.7 at the steepest), and both rules name worm_diameter.",
+  "entry": "create",
+  "params": {"type": "worm", "starts": 4, "worm_diameter": 10},
+  "expect": {"error": "invalid_input", "message": "worm_diameter"}
+}
