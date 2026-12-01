@@ -6,7 +6,7 @@ Version 0.4.0. Tested headless with `solidcraft-cli` 0.53.0: `just test` in full
 
 **New:** worm drives. Create Gear makes a worm (1 to 4 starts); Mate Gear's Worm drive makes its wheel, strong (its teeth calculated from the worm's thread, for 1-start worms) or plain (a helical gear at the worm's lead angle), or a worm for a picked worm wheel or a helical gear made with Create; Edit Gear moves and remakes a worm pair to fit a change; List gives the `worm` link and the ratio. Also new since the first 0.3.0 builds: a meshing gear's new tooth count or profile shift moves the gears it meshes with to fit (Edit Gear); the ratio of the pair and the whole train shown as you type in Mate Gear and Edit Gear, and per train in List; the dialogs offer only the choices that work and grey what does not apply; the manual's Worm and Worm drive pages (33 pages).
 
-**Installing 0.4.0 asks for approval again.** Against Gears 0.3.0 its manifest lists seven more SolidCraft commands and one more capability, all used by features added since:
+**Installing 0.4.0 asks for approval again.** Compared with the released Gears 0.3.0 (its release package, built before the edits that move gears and the dialogs' helper were added), its manifest lists seven more SolidCraft commands (`joint.edit`, `joint.inspect`, `solid.coil`, `solid.loft`, `solid.pattern.circular`, `solid.combine`, `sketch.spline.fit_point`) and one more capability (`dialog@0.1`), all used by features added since; a later 0.3.0 build may already have some of them:
 
 - `joint.edit`: moving a gear's axis joint, and with it the gear, to keep it in mesh after an edit;
 - `joint.inspect`: reading where each joint stands before any is moved (read only);

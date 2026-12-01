@@ -1735,8 +1735,8 @@ with Gears itself (`just hook-check`, the plugin cases).
   (`dialog::CONFIRM_MAX`); otherwise no tie narrows or greys anything, the entries' refusals
   remain, and a hint names the ties from the saved links (only words). In a design of gears only
   (a gear about 300 bytes of `component.list` and 500 of `joint.list`), a gear with 1 to 3 other
-  gears near it (its partners, the gears on its shaft and theirs) is confirmed in any design the
-  hook reads (60 to 70 gears), one with 5 up to about 44 gears in the design, 10 up to about 23,
+  gears near it (its partners, the gears on its shaft and theirs) is confirmed in a design of up to
+  about 60 gears, one with 5 up to about 44 gears in the design, 10 up to about 23,
   20 up to about 12; each other component counts about 190 and 27 bytes more. Seen on
   `worm-drive.sc` with the worm's component deleted, and on `helical-for-worm-base.sc` after Mate
   and `joint.delete {link: 0}`: Mate on the wheel (on the formerly driven gear) with Worm drive
@@ -1922,8 +1922,9 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
 ## Icons and the package
 
 - `plugin check` refuses a `plugin.json` over 64 KiB ("manifest size exceeds 64 KiB"; its fix line
-  says 16 KiB), solidcraft-cli 0.53.0. The manifest is written one field to a line (38,012 bytes
-  with the worm drive's fields); `jq`'s pretty-printed copy of it is 67,582 bytes and is refused,
+  says 16 KiB), solidcraft-cli 0.53.0. The manifest is written one field to a line (38,806 bytes
+  for Gears 0.4.0, 35,427 compact; `manifest::the_manifest_stays_under_the_size_limit` keeps it
+  under 60 KiB compact); `jq`'s pretty-printed copy of it is 67,582 bytes and is refused,
   so the checks that copy the package with a changed manifest (`fuel-check`, `hook-check`) write
   it with `jq -c`.
 - `plugin check` reads every `x-solidcraft-icon` and warns (not errors) about an image the app would
@@ -2129,7 +2130,10 @@ of the mid-plane at r2 (64 points across a pitch) finds space 0 centred where th
 the preview has it. Host calls of the wheel's teeth: 6 for the blank, 6 a plane, 4 (5 with the
 core), whatever the tooth count; the heaviest Edit run of a stored 80-tooth wheel of 5 planes
 with keyway, hub, set screw and nut trap is 63 calls (native test). The preview (the plain wheel)
-of the turntable wheel: 2.9 s.
+of the turntable wheel: 2.9 s. A preview kept headless (`plugin.run` with `preview: true` keeps
+its result in a script, above) stores the wheel's record with `wheel_kind: strong`, as the Run
+will build it, while the body in the design is the plain stand-in; a later Run of anything that
+rebuilds the wheel builds the strong one. This matters only where a preview run is kept, as headless.
 
 **Flanks through every point.** With the flanks drawn by `sketch.spline.fit_tolerance` (tolerance
 0.0005, which picks its own subset of the 61 points in each plane) SolidCraft refused 6 of the

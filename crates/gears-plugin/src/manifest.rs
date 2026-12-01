@@ -666,3 +666,15 @@ fn every_default_choice_is_offered() {
         }
     }
 }
+
+/// SolidCraft 0.53.0's `plugin check` refuses a `plugin.json` over 64 KiB ("manifest size exceeds
+/// 64 KiB"; commands.md, "Icons and the package"): the manifest stays under 60 KiB, as written and
+/// compact (the copies the checks write).
+#[test]
+fn the_manifest_stays_under_the_size_limit() {
+    let written = include_str!("../../../gears/plugin.json").len();
+    let compact = manifest().to_string().len();
+    for (what, bytes) in [("as written", written), ("compact", compact)] {
+        assert!(bytes < 60 * 1024, "the manifest is {bytes} bytes {what}: SolidCraft 0.53.0 refuses a plugin.json over 64 KiB");
+    }
+}

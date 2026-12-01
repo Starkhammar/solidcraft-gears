@@ -442,6 +442,7 @@ mod tests {
             format!("lead angle is under about {SELF_HOLDING_LEAD_ANGLE}° (the default worm's is {default_lead})"),
             format!("({estimate} s for the default 40 teeth)"),
             format!("takes SolidCraft about {STRONG_WHEEL_MOVE_SECONDS} s more"),
+            format!("a worm wheel has {WORM_WHEEL_TEETH_FLOOR} to {WORM_WHEEL_TEETH_MAX} teeth (more at a pressure angle of 20°, where its teeth would be undercut: {least_20})"),
         ] {
             assert!(limits.contains(&quoted), "limits.md does not say {quoted:?}");
         }

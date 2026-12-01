@@ -756,8 +756,8 @@ mod tests {
         let g = generating(&wheel);
         let land = |h: f64| tooth_at(&wheel, &g, h, wheel_tip_radius(&wheel, h));
         // The three lands (1.4189 at the mid-plane, 1.1677 at the corner h = 3.866, 2.3395 at
-        // h = 6) were confirmed by an independent brute force of the swept thread (review of the
-        // wheel sections, agreeing to 1.4e-14 mm); the others here follow from these sections.
+        // h = 6) were confirmed by an independent brute force of the swept thread, which agreed
+        // to 1.4e-14 mm; the others here follow from these sections.
         // 1.419 at the mid-plane (as `mid_plane_strength`), thinner towards the corner at
         // |h| = √((r_f1 + c)² − (a − r_e)²) = 3.867, wider again on the cylinder
         close(land(0.0), 1.419);
