@@ -523,7 +523,7 @@ impl GearSpec {
                 return err(
                     "wheel_kind",
                     format!(
-                        "the strong wheel is made for worms of at most {STRONG_WHEEL_STARTS_MAX} starts: choose the plain wheel, or fewer starts"
+                        "the strong wheel is made for {STRONG_WHEEL_STARTS_MAX}-start worms: choose the plain wheel, or a worm of {STRONG_WHEEL_STARTS_MAX} start"
                     ),
                 );
             }
@@ -546,6 +546,16 @@ impl GearSpec {
                     format!(
                         "the worm's thread does not reach the edges of a strong wheel this wide: make it at most {} mm wide",
                         crate::worm::mm(quoted)
+                    ),
+                );
+            }
+            // SolidCraft refused a 5-plane wheel of fewer teeth (commands.md, the build table)
+            if crate::worm::plane_count(self.face_width) > 3 && self.teeth < WHEEL_FIVE_PLANES_TEETH_MIN {
+                return err(
+                    "face_width",
+                    format!(
+                        "a strong wheel of fewer than {WHEEL_FIVE_PLANES_TEETH_MIN} teeth may be at most {WHEEL_FIVE_PLANES_WIDTH} mm wide: \
+                         make it at most {WHEEL_FIVE_PLANES_WIDTH} mm wide, or give it more teeth"
                     ),
                 );
             }

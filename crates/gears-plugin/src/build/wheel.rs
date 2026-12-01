@@ -315,6 +315,10 @@ mod tests {
     fn every_strong_wheel_has_its_tops() {
         for teeth in [12, 24, 40, 60, 80] {
             for width in [6.0, 12.0, 16.0] {
+                // 5 planes need 17 teeth
+                if teeth < 17 && width > 12.0 {
+                    continue;
+                }
                 let spec = wheel(json!({"teeth": teeth, "face_width": width}));
                 let (built, host) = build(&spec);
                 assert!(calls(&host, "solid.torus").is_empty());
@@ -351,6 +355,31 @@ mod tests {
             assert_eq!(curves, &["sketch.spline.fit_point", "sketch.arc.center_point", "sketch.spline.fit_point"]);
         }
         assert_eq!(built.features.len(), 5);
+    }
+
+    /// The wheels `just wheel-check` builds are strong wheels the rules accept (the corners of the
+    /// region the strong wheel is offered in), and a 2-start strong wheel or one of 16 teeth and
+    /// 5 planes is refused before anything is built.
+    #[test]
+    fn the_wheel_check_corners_are_offered() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gears/tests/wheels");
+        let mut count = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let case: Value = serde_json::from_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap()).unwrap();
+            let spec = parse_create(&case["params"]).unwrap().spec;
+            assert_eq!((spec.wheel_kind.clone(), spec.validate()), (gear_math::spec::WheelKind::Strong, Ok(())), "{case}");
+            count += 1;
+        }
+        assert_eq!(count, 6);
+        let field = |more: Value| {
+            let mut params = json!({"type": "worm_wheel", "teeth": 40, "face_width": 12, "pressure_angle": 25});
+            params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            crate::params::read_create(&params).unwrap().spec.validate().map_err(|e| e.field)
+        };
+        assert_eq!(field(json!({"starts": 2})), Err("wheel_kind"));
+        assert_eq!(field(json!({"starts": 2, "wheel_kind": "plain"})), Ok(()));
+        assert_eq!(field(json!({"teeth": 16, "face_width": 15})), Err("face_width"));
+        assert_eq!(field(json!({"teeth": 17, "face_width": 15})), Ok(()));
     }
 
     /// The sectors start 2.5 mm from the axis: a core cylinder 6 mm across fills the hole they

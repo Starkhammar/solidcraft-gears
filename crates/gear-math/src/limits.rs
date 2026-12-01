@@ -70,9 +70,11 @@ pub const THIN_FACE: f64 = 0.4;
 /// Starts (threads) of a worm: worms of 1 to 4 starts built valid at 6 and 10 modules across.
 pub const WORM_STARTS_MIN: u32 = 1;
 pub const WORM_STARTS_MAX: u32 = 4;
-/// The most starts of a worm under a strong (throated) wheel: no strong wheel for 3 or 4 starts
-/// built in any variant tried; the plain wheel serves those.
-pub const STRONG_WHEEL_STARTS_MAX: u32 = 2;
+/// The most starts of a worm under a strong (throated) wheel: with 1 start SolidCraft built 89 of
+/// the 90 strong wheels tried; with 2 starts it refused 13 of 90 (at 3 planes and at 5, with
+/// nothing in common), and the turntable's 2-start wheel of 3 planes touches its worm; none for 3
+/// or 4 starts built. The plain wheel serves worms of more starts.
+pub const STRONG_WHEEL_STARTS_MAX: u32 = 1;
 /// A worm's axial module, mm: the 1.25 pair builds and runs clear (0.034 mm apart at the closest);
 /// module 5 builds (with 5 planes) in about a minute and runs clear.
 pub const WORM_MODULE_MIN: f64 = 1.25;
@@ -105,6 +107,9 @@ pub const WORM_WHEEL_TEETH_FLOOR: u32 = 12;
 pub const WHEEL_WIDTH_PER_TIP_DIAMETER: f64 = 0.7;
 /// A strong wheel wider than this (mm) is built from 5 planes instead of 3.
 pub const WHEEL_FIVE_PLANES_WIDTH: f64 = 12.0;
+/// The fewest teeth of a strong wheel of 5 planes (wider than `WHEEL_FIVE_PLANES_WIDTH`): the one
+/// 1-start wheel SolidCraft refused had 12 teeth and 5 planes; from 17 teeth up every one built.
+pub const WHEEL_FIVE_PLANES_TEETH_MIN: u32 = 17;
 /// The strong wheel's outer planes lie this far past each face, mm.
 pub const WHEEL_PLANE_OVERREACH: f64 = 0.3;
 /// The strong wheel's outer radius is its pitch radius plus this many normal modules.
@@ -112,7 +117,9 @@ pub const WHEEL_OUTER_ADDENDUM: f64 = 1.5;
 /// The least backlash of a strong wheel, mm: every pair built at 0.1 stayed 0.024 mm apart or more.
 pub const STRONG_WHEEL_BACKLASH_MIN: f64 = 0.1;
 /// About how long SolidCraft takes to build a strong wheel, seconds a tooth, with 3 planes and with
-/// 5 (most of it the union of the sectors; quoted by the preview's note, rounded up to 5 s).
+/// 5 (most of it the union of the sectors; quoted by the preview's note, rounded up to 5 s): at or
+/// above the measured times of the large wheels (m2 z80 3 planes 73 s; m5 z80 30 mm 97 to 120 s,
+/// m2 z80 15.5 mm 86 to 118 s, against 130 s), at most a third under the small ones.
 pub const STRONG_WHEEL_SECONDS_PER_TOOTH: [f64; 2] = [1.2, 1.6];
 /// The lead angle under which a worm is likely to hold its wheel, degrees (a literature figure,
 /// not measured; quoted by the manual's caution).
@@ -360,10 +367,24 @@ mod tests {
         assert_eq!(refused(s), "backlash");
         accepted(wheel(STRONG_WHEEL_STARTS_MAX, WheelKind::Strong));
         let more = wheel(STRONG_WHEEL_STARTS_MAX + 1, WheelKind::Plain);
+        accepted(more.clone());
         assert_eq!(refused(GearSpec { wheel_kind: WheelKind::Strong, ..more }), "wheel_kind");
+        let e = GearSpec { wheel_kind: WheelKind::Strong, ..wheel(STRONG_WHEEL_STARTS_MAX + 1, WheelKind::Plain) }.validate().unwrap_err();
+        assert_eq!(e.reason, "the strong wheel is made for 1-start worms: choose the plain wheel, or a worm of 1 start");
         // a strong wheel wider than this gets 5 planes
         assert_eq!(crate::worm::plane_count(WHEEL_FIVE_PLANES_WIDTH), 3);
         assert_eq!(crate::worm::plane_count(WHEEL_FIVE_PLANES_WIDTH + 0.01), 5);
+        // and 5 planes need at least 17 teeth; fewer are built from 3, up to 12 mm wide
+        let five = |teeth: u32, face_width: f64| GearSpec { teeth, face_width, ..strong.clone() };
+        accepted(five(WHEEL_FIVE_PLANES_TEETH_MIN, WHEEL_FIVE_PLANES_WIDTH + 0.01));
+        accepted(five(WHEEL_FIVE_PLANES_TEETH_MIN - 1, WHEEL_FIVE_PLANES_WIDTH));
+        let e = five(WHEEL_FIVE_PLANES_TEETH_MIN - 1, WHEEL_FIVE_PLANES_WIDTH + 0.01).validate().unwrap_err();
+        assert_eq!(
+            (e.field, e.reason.as_str()),
+            ("face_width", "a strong wheel of fewer than 17 teeth may be at most 12 mm wide: make it at most 12 mm wide, or give it more teeth")
+        );
+        // the plain wheel has no such bound
+        accepted(GearSpec { wheel_kind: WheelKind::Plain, ..five(WHEEL_FIVE_PLANES_TEETH_MIN - 1, 16.0) });
     }
 
     /// The worm limits that the reference quotes but no rule holds yet are quoted from their
@@ -377,6 +398,8 @@ mod tests {
             format!("`WHEEL_OUTER_ADDENDUM` {WHEEL_OUTER_ADDENDUM}\nnormal modules"),
             format!("`SELF_HOLDING_LEAD_ANGLE` {SELF_HOLDING_LEAD_ANGLE}°"),
             format!("`LEAD_ANGLE_MAX` {LEAD_ANGLE_MAX}"),
+            format!("`STRONG_WHEEL_STARTS_MAX` {STRONG_WHEEL_STARTS_MAX}"),
+            format!("`WHEEL_FIVE_PLANES_TEETH_MIN` {WHEEL_FIVE_PLANES_TEETH_MIN}"),
         ] {
             assert!(text.contains(&quoted), "commands.md does not say {quoted:?}");
         }

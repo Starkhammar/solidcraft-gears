@@ -626,7 +626,7 @@ mod tests {
             let e = worm_for(&wheel, starts, 40.0, &request(starts)).unwrap_err();
             assert_eq!((e.field, e.reason.as_str()), ("starts", "this wheel is made for a worm of 1 start"));
         }
-        let two = wheel_for(&turntable_worm(2), &request(40), WheelKind::Strong).unwrap();
+        let two = wheel_for(&turntable_worm(2), &request(40), WheelKind::Plain).unwrap();
         let e = worm_for(&two, 1, 40.0, &request(1)).unwrap_err();
         assert_eq!(e.reason, "this wheel is made for a worm of 2 starts");
         close(worm_for(&two, 2, 40.0, &request(2)).unwrap().worm_diameter, 20.0);

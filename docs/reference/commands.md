@@ -1985,7 +1985,7 @@ overlap (the smallest distance is given).
 | Question | Result | Limit set (`gear_math::limits`) |
 |---|---|---|
 | Coil worm built then moved | Follows its occurrence: volume equal, along the placed axis, drives; 13 calls, about 2.1 s | |
-| 3 and 4 starts | Worms valid; strong wheels for 3 and 4 starts do not build; 2 starts only at 20°/0.5 or with 5 planes | `WORM_STARTS_MAX` 4, `STRONG_WHEEL_STARTS_MAX` 2 |
+| 3 and 4 starts | Worms valid; strong wheels for 3 and 4 starts do not build; 2 starts only at 20°/0.5 or with 5 planes (and less reliably than that: see the build table below) | `WORM_STARTS_MAX` 4; the strong wheel for 1 start only (the build table) |
 | Steepest thread | The coil built up to 63.4° | `LEAD_ANGLE_MAX` 45, a guard: the steepest worm the other limits allow is 33.7° (4 starts, 6 modules across) |
 | Longest worm | 20 turns, 6.2 s, valid | `WORM_TURNS_MAX` 20 |
 | Modules ≤ 1.25, largest module | 1.0 and 1.25 build and are clear; a tip land of 0.8 mm from module 1.25 at 20°/0.5; module 5 builds with 5 planes in 59 s | `WORM_MODULE_MIN` 1.25, `WORM_MODULE_MAX` 5 |
@@ -2003,7 +2003,7 @@ The other worm limits: `WORM_DIAMETER_MODULES_MIN` 6 and `MAX` 20 (worms built a
 `WHEEL_FIVE_PLANES_WIDTH` 12 mm, `WHEEL_PLANE_OVERREACH` 0.3 mm, `WHEEL_OUTER_ADDENDUM` 1.5
 normal modules, `STRONG_WHEEL_BACKLASH_MIN` 0.1 mm (every pair built at 0.1 stayed 0.024 mm or
 more apart), `SELF_HOLDING_LEAD_ANGLE` 6° (a literature figure, not measured). Not settled: why
-the 3- and 4-start strong wheels fail; the plain wheel with a 3- or 4-start worm (not built yet);
+the 3- and 4-start strong wheels fail (2 starts: see the build table below);
 `WORM_DIAMETER_MODULES_MAX` rests on the worm alone.
 
 ### The strong wheel's build table
@@ -2088,6 +2088,21 @@ planes, at the cut), and with 2 starts 77 of 90: refusals at 3 planes as well as
 module, with nothing in common the plugin could test beforehand (z36 and z44 build, z40 at 20°
 does not; share 0.48 builds and 0.50 does not). Every refusal is SMLib's check of a boolean
 result (the join, or the cut), never of the space body itself.
+
+**The rule** (`GearSpec::validate`): the strong wheel is made for 1-start worms only
+(`STRONG_WHEEL_STARTS_MAX` 1; a worm of 2 to 4 starts gets the plain wheel, which builds and runs
+clear with 1, 3 and 4 starts, below), refused on `wheel_kind` otherwise; it is built from 3
+planes up to `WHEEL_FIVE_PLANES_WIDTH` (12 mm) wide and from 5 above, and a wheel of 5 planes
+needs at least `WHEEL_FIVE_PLANES_TEETH_MIN` 17 teeth (refused on `face_width`, naming the 12 mm
+that works). The proven region is the tested grid for 1 start: modules 1.25, 2, 3 and 5, 12 (17
+at 20°) to 80 teeth, 25°/0.45 and 20°/0.5, the widths of the table, and the variations round the
+turntable wheel. A wheel between or beyond those points has not been built, and SolidCraft may
+still refuse it: the run then fails with SolidCraft's message and the design is as it was (a
+failed command cannot be caught, above); the plain wheel builds for every worm. A strong wheel
+takes from about 10 s to about 2 minutes (the largest, module 5 with 80 teeth and 30 mm wide, 97
+to 120 s); the preview's note quotes `strong_wheel_seconds`, 1.2 s a tooth with 3 planes and 1.6
+with 5 (`STRONG_WHEEL_SECONDS_PER_TOOTH`), rounded up to 5 s: 50 s for the turntable wheel, 130 s
+for module 5 at 80 teeth.
 
 **Pairs on real solids** (the wheel by the plugin at its frame, turned on its joint so that space 0
 faces +x, the worm built and placed as the feasibility pairs were, linked worm-first; the exact

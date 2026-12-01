@@ -1,5 +1,5 @@
 {
-  "description": "Strong worm wheel, the largest module and fewest teeth at 25°, 30 mm wide: 5 planes; built in 27 s when measured (docs/reference/commands.md, \"The strong wheel's build table\").",
+  "description": "Strong worm wheel, the largest module and fewest teeth at 25°, 12 mm wide: 3 planes; built in 14 s when measured (docs/reference/commands.md, \"The strong wheel's build table\").",
   "params": {
     "module": 5,
     "teeth": 12,
@@ -8,9 +8,9 @@
     "pressure_angle": 25,
     "thread_share": 0.45,
     "bore_type": "none",
-    "face_width": 30.0,
+    "face_width": 12.0,
     "type": "worm_wheel"
   },
-  "volume": 93555.7756,
-  "faces": 512
+  "volume": 34662.9681,
+  "faces": 73
 }
