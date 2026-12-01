@@ -255,8 +255,8 @@ mod tests {
             ("worm", format!("Thread share ({} to {})", num(THREAD_SHARE_MIN), num(THREAD_SHARE_MAX))),
             ("worm", format!("Up to {} leads long", num(WORM_TURNS_MAX))),
             // the thin tip warning's limit, two passes of the nozzle it is judged against
-            ("worm", format!("For a {} mm nozzle keep the tip {} mm or more (two passes)", num(THIN_THREAD_TIP / 2.0), num(THIN_THREAD_TIP))),
-            ("worm_drive", format!("for {}-start worms", STRONG_WHEEL_STARTS_MAX)),
+            ("worm", format!("For a {} mm nozzle keep the tip {} mm or more (two passes)", num(types::NOZZLE), num(THIN_THREAD_TIP))),
+            ("worm_drive", format!("({}-start worms)", STRONG_WHEEL_STARTS_MAX)),
             ("worm_drive", format!("up to {} min", num(mate::strong_wheel_minutes()))),
             ("worm_drive", format!("Under {}° lead angle", num(SELF_HOLDING_LEAD_ANGLE))),
         ];
@@ -927,7 +927,9 @@ mod tests {
         }
         // the dialog's worm: module 2 at 25°, as the page says
         assert_eq!((spec.module, spec.pressure_angle_deg), (2.0, 25.0));
-        assert!(text.contains("m2 at 25°"));
+        assert!(text.contains(&format!("the m{} worm here", num(spec.module))));
+        assert!(text.contains(&format!("Section, {} times", num(types::WORM_SECTION_SCALE))));
+        assert!(text.contains(&format!("Side view, {} times", num(types::WORM_SIDE_SCALE))));
         assert!(t.tip_land >= THIN_THREAD_TIP);
     }
 
@@ -978,8 +980,10 @@ mod tests {
         let text = page_text("worm_drive");
         for words in [
             format!("here {} : {}", wheel.teeth, worm.worm_starts),
-            format!("{} turns a minute", num(60.0 / reply["ratio"].as_f64().unwrap())),
-            format!("Run takes {} s here", strong_wheel_seconds(&wheel)),
+            format!("{} rpm motor gives the wheel {} turns a minute", num(mate::EXAMPLE_MOTOR_RPM), num(mate::EXAMPLE_MOTOR_RPM / reply["ratio"].as_f64().unwrap())),
+            format!("about {} s here", strong_wheel_seconds(&wheel)),
+            format!("mid-plane, {} times", num(s)),
+            format!("worm end on, {} times", num(mate::RIM_SCALE)),
             format!("(here {}°)", num(reply["lead_angle"].as_f64().unwrap())),
         ] {
             assert!(text.contains(&words), "{text:?} does not say {words:?}");
@@ -993,16 +997,20 @@ mod tests {
         assert!(w.pair.lead_angle.to_degrees() < SELF_HOLDING_LEAD_ANGLE);
     }
 
-    /// Editing linked gears says a new worm thread rebuilds its wheel: Edit of the worm's pitch
-    /// diameter on a pair Mate made recalculates the wheel in the same run.
+    /// Editing linked gears says a worm's new diameter or starts rebuild its wheel: Edit of the
+    /// worm's pitch diameter or starts on a pair Mate made recalculates the wheel in the same run.
     #[test]
     fn editing_a_worm_thread_rebuilds_its_wheel() {
         use crate::entries::execute;
-        assert!(page_text("editing_linked").contains("a new worm thread rebuilds its wheel"));
-        let mut host = crate::host::FakeHost::default();
-        execute(&mut host, "create", &json!({"type": "worm"})).unwrap();
-        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive"})).unwrap();
-        let reply = execute(&mut host, "create", &json!({"gear_id": "g1", "type": "worm", "worm_diameter": 24})).unwrap();
-        assert_eq!(reply["rebuilt"], json!(["g2"]), "{reply}");
+        assert!(page_text("editing_linked").contains("a worm's new diameter or\nstarts rebuilds its wheel"));
+        for change in [json!({"worm_diameter": 24}), json!({"starts": 2})] {
+            let mut host = crate::host::FakeHost::default();
+            execute(&mut host, "create", &json!({"type": "worm"})).unwrap();
+            execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive"})).unwrap();
+            let mut params = json!({"gear_id": "g1", "type": "worm"});
+            params.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            let reply = execute(&mut host, "create", &params).unwrap();
+            assert_eq!(reply["rebuilt"], json!(["g2"]), "{change}: {reply}");
+        }
     }
 }

@@ -5,15 +5,15 @@
 
 use std::f64::consts::FRAC_PI_2;
 
+use gear_math::centre::bore_cut_diameter;
 use gear_math::crossed::{crossed_geometry, crossed_partner};
 use gear_math::dims::{cyl_dims, ring_outer_radius, stated_least_ring_backlash};
 use gear_math::internal::{internal_geometry, internal_phase, ring_partner, smallest_ring};
+use gear_math::limits::{SELF_HOLDING_LEAD_ANGLE, STRONG_WHEEL_SECONDS_BASE, STRONG_WHEEL_SECONDS_PER_TOOTH, STRONG_WHEEL_STARTS_MAX, WORM_WHEEL_TEETH_MAX};
 use gear_math::mesh::{mesh_partner, parallel_geometry};
 use gear_math::phase::external_phase;
 use gear_math::rack::{rack_length, rack_space_x};
 use gear_math::rack_pair::{pinion_for_rack, pinion_on_rack_phase, rack_geometry, rack_holds_pinion_both_ways};
-use gear_math::centre::bore_cut_diameter;
-use gear_math::limits::{SELF_HOLDING_LEAD_ANGLE, STRONG_WHEEL_SECONDS_BASE, STRONG_WHEEL_STARTS_MAX, STRONG_WHEEL_SECONDS_PER_TOOTH, WORM_WHEEL_TEETH_MAX};
 use gear_math::spec::{GearSpec, SpecError, WheelKind};
 use gear_math::wheel_sections::{blank_profile, strong_wheel_seconds, wheel_tip_radius};
 use gear_math::worm::{thread, wheel_for, worm_geometry, WormPair};
@@ -22,9 +22,8 @@ use serde_json::{json, Value};
 use crate::manual::draw::{angle_dimension, arrowhead, centred, dimension, gear, hidden_behind, label, narrow_dimension, rack};
 use crate::manual::draw::{radial_dimension, read_gear, relabelled, ring, side_view, side_view_at, turn_arrow, turned_about};
 use crate::manual::draw::{arc, circle, hatch, wheel_mid_plane, worm_profile};
-use crate::mate_params::Size;
 use crate::manual::page::{item_extent, num, Align, Item, Page, Rect, P, LABEL_HEIGHT, PICTURE};
-use crate::mate_params::{parse_mate, MateParams};
+use crate::mate_params::{parse_mate, MateParams, Size};
 
 /// From one caption line to the next, mm.
 const CAPTION_PITCH: f64 = 7.0;
@@ -499,19 +498,20 @@ pub fn editing_linked() -> Result<Page, String> {
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
-            "New teeth or shift: partners move to the new centre distance and turn to mesh, and".into(),
-            "the gears beyond with them (not on crossed axes). A rack may change its length; herringbone".into(),
-            "and double helical keep their width; a new worm thread rebuilds its wheel.".into(),
+            "Partners move to the new centre distance and turn to mesh, with the gears beyond (not on".into(),
+            "crossed axes); herringbone and double helical keep their width; a worm's new diameter or".into(),
+            "starts rebuilds its wheel. Each change is checked as by Mate.".into(),
         ],
         see_also: vec!["meshing"],
     })
 }
 
-
 /// The worm drive page's views are drawn this many times their size.
 pub(super) const WORM_DRIVE_SCALE: f64 = 1.3;
 /// The wheel's rim round the worm is drawn this many times its size.
 pub(super) const RIM_SCALE: f64 = 3.0;
+/// The motor speed of the worm drive page's example, revolutions a minute.
+pub(super) const EXAMPLE_MOTOR_RPM: f64 = 60.0;
 
 /// The longest a strong wheel is said to take, whole minutes: the most teeth at 5 planes.
 pub(super) fn strong_wheel_minutes() -> f64 {
@@ -550,10 +550,10 @@ pub fn worm_drive() -> Result<Page, String> {
         picture.push(line(points, false));
     }
     picture.push(line(vec![[a * s, -(half * s + 4.0)], [a * s, half * s + 4.0]], true));
-    picture.push(label("worm cut along its axis", [(a - t.ra1) * s, half * s + 4.0 + LABEL_HEIGHT + 3.5], Align::Left));
+    picture.push(label("worm, axial cut", [(a - t.ra1) * s, half * s + 4.0 + LABEL_HEIGHT + 3.5], Align::Left));
     let distance = dimension([0.0, 0.0], [a * s, 0.0], -(tip * s + 6.0), &format!("centre distance {} mm", num(a)));
     picture.extend(distance);
-    picture.push(label(&format!("wheel z{}, mid-plane", wheel.teeth), [-0.62 * tip * s, tip * s - 2.0], Align::Right));
+    picture.push(label(&format!("wheel z{}, mid-plane, {} times", wheel.teeth, num(s)), [-0.62 * tip * s, tip * s - 2.0], Align::Right));
     // the rim cut through the wheel's axis: r across, its lower face at the bottom, RIM_SCALE
     // times its size; the worm end on
     let s = RIM_SCALE;
@@ -583,27 +583,30 @@ pub fn worm_drive() -> Result<Page, String> {
     let worm_centre = at(&[a, w / 2.0]);
     picture.push(circle(worm_centre, t.rf1 * s, false));
     picture.push(circle(worm_centre, t.ra1 * s, true));
-    let caption = format!("wheel rim cut, worm end on, {} times", num(s));
-    picture.push(label(&caption, [(x0 + worm_centre[0] + t.ra1 * s) / 2.0, -(t.ra1 * s) - 4.0], Align::Centre));
+    let middle = (x0 + worm_centre[0] + t.ra1 * s) / 2.0;
+    picture.push(label(&format!("rim cut, worm end on, {} times", num(s)), [middle, -(t.ra1 * s) - 4.0], Align::Centre));
+    picture.push(label("orange: worm tips", [middle, -(t.ra1 * s) - 4.0 - CAPTION_PITCH], Align::Centre));
     let seconds = strong_wheel_seconds(&wheel);
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
             format!(
-                "Ratio = wheel teeth : starts, here {} : {}: a 60 rpm motor gives {} turns a minute.",
+                "Ratio = wheel teeth : starts, here {} : {}: a {} rpm motor gives the wheel {} turns a minute.",
                 wheel.teeth,
                 t.starts,
-                num(60.0 / pair.ratio)
+                num(EXAMPLE_MOTOR_RPM),
+                num(EXAMPLE_MOTOR_RPM / pair.ratio)
             ),
             format!(
-                "Strong wheel, for {}-start worms: its tops wrap the worm; Run takes {} s here, up to {} min.",
-                STRONG_WHEEL_STARTS_MAX,
-                seconds,
+                "Strong wheel ({}-start worms): teeth fit the thread across their width; Run: about {} s here,",
+                STRONG_WHEEL_STARTS_MAX, seconds
+            ),
+            format!(
+                "up to {} min. Plain wheel: quick, touches only near its middle, more play; previews show it.",
                 num(strong_wheel_minutes())
             ),
-            "Plain wheel: quick, touches near its middle, more play; previews show it. Edit refits the pair.".into(),
             format!(
-                "Under {}° lead angle (here {}°) it often holds when stopped: never rely on that for safety.",
+                "Under {}° lead angle (here {}°) it often self-locks: never rely on it for safety.",
                 num(SELF_HOLDING_LEAD_ANGLE),
                 num(pair.lead_angle.to_degrees())
             ),

@@ -344,7 +344,9 @@ pub(super) fn worm_gear() -> Result<GearSpec, String> {
 
 /// The Worm page's section is drawn this many times its size, its side view `WORM_SIDE_SCALE`.
 pub(super) const WORM_SECTION_SCALE: f64 = 6.5;
-const WORM_SIDE_SCALE: f64 = 2.5;
+pub(super) const WORM_SIDE_SCALE: f64 = 2.5;
+/// The nozzle the thin tip warning is judged against: `THIN_THREAD_TIP` is two passes of it, mm.
+pub(super) const NOZZLE: f64 = THIN_THREAD_TIP / 2.0;
 
 /// Worm: the dialog's worm, on the left cut through its axis over three leads (its upper half,
 /// from the bore up: `worm_profile` from `thread_section`), hatched, the tip land dimensioned on
@@ -370,7 +372,7 @@ pub fn worm() -> Result<Page, String> {
     let corner = |side: f64| [(third + side * t.tip_land / 2.0) * s, t.ra1 * s];
     let tip = dimension(corner(-1.0), corner(1.0), 6.0, &format!("tip {} mm", num(t.tip_land)));
     picture.extend(relabelled(tip, [corner(1.0)[0] + 4.0, t.ra1 * s + 6.0 + LABEL_HEIGHT / 2.0], Align::Left));
-    picture.push(label(&format!("Section, {} times its size", num(s)), [span * s / 2.0, bore * s - CAPTION], Align::Centre));
+    picture.push(label(&format!("Section, {} times", num(s)), [span * s / 2.0, bore * s - CAPTION], Align::Centre));
     // seen from the side: the axis at y0, the worm from x0; a thread at the front centred at
     // axial u sits at u - hand lead / 4 on top and u + hand lead / 4 below
     let length = spec.face_width;
@@ -424,12 +426,12 @@ pub fn worm() -> Result<Page, String> {
     let angle = angle_dimension(vertex, from, to, reach - 5.0, &format!("lead angle {}°", num(gamma)));
     picture.extend(relabelled(angle, [vertex[0] + 3.0, vertex[1] + reach - 3.0], Align::Left));
     let bottom = extent_of(&picture).min[1];
-    picture.push(label(&format!("Side view, {} times its size", num(k)), [x0 + middle * k, bottom - CAPTION - 2.0], Align::Centre));
+    picture.push(label(&format!("Side view, {} times", num(k)), [x0 + middle * k, bottom - CAPTION - 2.0], Align::Centre));
     Ok(Page {
         picture: centred(picture, PICTURE),
         explanation: vec![
             format!(
-                "A screw of {} to {} threads (starts); each turn moves a thread one lead: starts × axial pitch.",
+                "A screw of {} to {} threads (starts); a turn moves a thread one lead: starts × thread spacing.",
                 WORM_STARTS_MIN, WORM_STARTS_MAX
             ),
             format!(
@@ -438,14 +440,14 @@ pub fn worm() -> Result<Page, String> {
                 num(WORM_DIAMETER_MODULES_MAX)
             ),
             format!(
-                "Thread share ({} to {}): its part of the pitch. Hand: as a screw's. Up to {} leads long.",
+                "Thread share ({} to {}): how thick the thread is. Hand: as a screw's. Up to {} leads long.",
                 num(THREAD_SHARE_MIN),
                 num(THREAD_SHARE_MAX),
                 num(WORM_TURNS_MAX)
             ),
             format!(
-                "For a {} mm nozzle keep the tip {} mm or more (two passes): m2 at 25° gives {} mm.",
-                num(THIN_THREAD_TIP / 2.0),
+                "For a {} mm nozzle keep the tip {} mm or more (two passes): the m2 worm here gives {} mm.",
+                num(NOZZLE),
                 num(THIN_THREAD_TIP),
                 num(t.tip_land)
             ),
