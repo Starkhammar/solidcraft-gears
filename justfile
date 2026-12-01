@@ -50,7 +50,7 @@ fuel-check: build
     mkdir -p $pkg/tests
     cp -R gears/gears.wasm gears/icons $pkg/
     fuel=$(jq '.runtime.limits.fuel * 2 / 3 | floor' gears/plugin.json)
-    jq --argjson fuel "$fuel" '.runtime.limits.fuel = $fuel' gears/plugin.json > $pkg/plugin.json
+    jq -c --argjson fuel "$fuel" '.runtime.limits.fuel = $fuel' gears/plugin.json > $pkg/plugin.json
     for case in mate-ring-too-close-to-check mate-pinion-395-in-400-pa25 mate-ring-387-gives-up-naming mate-m04-400-too-long-to-check mate-rack-m03-400-pa25-backlash-0 edit-too-many-large-partners edit-pinion-395-in-400-wider edit-script; do
         cp gears/tests/$case.json $pkg/tests/
         design=$(jq -r '.design // empty' gears/tests/$case.json)
@@ -153,8 +153,8 @@ hook-check:
         cp -R gears/icons target/hook-check/$pkg/gears/
     done
     probe='(.runtime.entries[] | select(.name == "create" or .name == "mate") | .input_schema.properties) += {"probe": {"type": "string", "title": "Probe", "default": ""}}'
-    jq "$probe | .runtime.limits.fuel = 5000000" gears/plugin.json > target/hook-check/half/gears/plugin.json
-    jq "$probe" gears/plugin.json > target/hook-check/seed/gears/plugin.json
+    jq -c "$probe | .runtime.limits.fuel = 5000000" gears/plugin.json > target/hook-check/half/gears/plugin.json
+    jq -c "$probe" gears/plugin.json > target/hook-check/seed/gears/plugin.json
     half="$PWD/target/hook-check/half/gears"; seed="$PWD/target/hook-check/seed/gears"
     ah=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$half\"}" | jq -r .approval)
     as=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$seed\"}" | jq -r .approval)

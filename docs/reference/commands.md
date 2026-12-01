@@ -1828,6 +1828,11 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
 
 ## Icons and the package
 
+- `plugin check` refuses a `plugin.json` over 64 KiB ("manifest size exceeds 64 KiB"; its fix line
+  says 16 KiB), solidcraft-cli 0.53.0. The manifest is written one field to a line (38,012 bytes
+  with the worm drive's fields); `jq`'s pretty-printed copy of it is 67,582 bytes and is refused,
+  so the checks that copy the package with a changed manifest (`fuel-check`, `hook-check`) write
+  it with `jq -c`.
 - `plugin check` reads every `x-solidcraft-icon` and warns (not errors) about an image the app would
   leave out, e.g. `image "icons/spur.svg": colour red is not a palette colour` with the path of the
   annotation. The gears icons are drawn by `tools/icons/icons.py` (`just icons`) in an isometric
