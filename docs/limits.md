@@ -1,6 +1,6 @@
 # Limits
 
-What Gears does not make, what it refuses and why, and how long its builds take. The limits of each field are in the [Parameters](usage.md#parameters) table, and Mate Gear's own refusals in [What Mate Gear refuses](usage.md#what-mate-gear-refuses).
+What Gearwright does not make, what it refuses and why, and how long its builds take. The limits of each field are in the [Parameters](usage.md#parameters) table, and Mate Gear's own refusals in [What Mate Gear refuses](usage.md#what-mate-gear-refuses).
 
 ## Not in this version
 

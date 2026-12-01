@@ -1,8 +1,12 @@
 # Versions and compatibility
 
+**Called Gears up to 0.3.0; renamed Gearwright in 0.4.0; the same plugin, designs made with Gears open unchanged.** Only what a person reads changed: the name in SolidCraft's plugin list and install confirmation, the ribbon button (**Gearwright**), the name SolidCraft puts before the plugin's messages (`Gearwright: ...`), the plugin's own messages, the documents and the package (`gearwright.zip`). The plugin's id stays `gears`, and with it everything SolidCraft and the designs know it by: the entry ids (`gears.create`, `gears.mate`, `gears.edit`, `gears.list`, `gears.manual`), the plugin's data in a design (kept under its id, in the same format), and the names it writes into a design (`g1 Gear`, `g1 Axis`, `Manual Picture` ...). So SolidCraft takes Gearwright 0.4.0 as the next version of Gears: installed over Gears 0.3.0, its confirmation says it replaces the installed Gears 0.3.0 (seen in a dry run with `solidcraft-cli` 0.53.0).
+
+A design also records the name of the plugin that last saved its data (seen with `solidcraft-cli` 0.53.0: a design saved by Gears 0.3.0 records Gears, and Gearwright's first change to it records Gearwright). Where SolidCraft names the plugin of a design's data without the plugin installed, as in its note "Contains ... data", a design last saved by Gears may still say Gears.
+
 Version 0.4.0. Tested headless with `solidcraft-cli` 0.53.0: `just test` in full, `just wheel-check` and the worm mesh scripts; the whole of `just mesh-check` has not yet been run on 0.53.0 (it was last run in full on 0.52.0, with 0.3.0), and the new dialog behaviour has not yet been seen in the app (see [development.md](development.md)). Gears 0.3.0 was tested on SolidCraft 0.52.0 (app and `solidcraft-cli`); the verified command behaviour in `docs/reference/commands.md` was first recorded on 0.51.2, and each later entry names the version it was verified on.
 
-## Gears 0.4.0
+## Gearwright 0.4.0
 
 **New:** worm drives. Create Gear makes a worm (1 to 4 starts); Mate Gear's Worm drive makes its wheel, strong (its teeth calculated from the worm's thread, for 1-start worms) or plain (a helical gear at the worm's lead angle), or a worm for a picked worm wheel or a helical gear made with Create; Edit Gear moves and remakes a worm pair to fit a change; List gives the `worm` link and the ratio. Also new since the first 0.3.0 builds: a meshing gear's new tooth count or profile shift moves the gears it meshes with to fit (Edit Gear); the ratio of the pair and the whole train shown as you type in Mate Gear and Edit Gear, and per train in List; the dialogs offer only the choices that work and grey what does not apply; the manual's Worm and Worm drive pages (33 pages).
 

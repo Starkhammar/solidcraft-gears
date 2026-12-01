@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws every icon of the Gears plugin (gears/icons/*.svg) in one style: SolidCraft's own 3D tool
+"""Draws every icon of the Gearwright plugin (gears/icons/*.svg) in one style: SolidCraft's own 3D tool
 icons, an isometric view with grey sides, one blue face and a dark outline.
 
 Each icon is a small scene of bodies in world space (+x right-down, +y left-down, +z up; the viewer

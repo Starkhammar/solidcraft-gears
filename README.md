@@ -1,8 +1,12 @@
-# <img src="gears/icons/gear.svg" alt="" width="40" align="top"> Gears for SolidCraft
+# <img src="gears/icons/gear.svg" alt="" width="40" align="top"> Gearwright for SolidCraft
 
 A plugin for the SolidCraft CAD app that makes spur, helical, herringbone, double helical, ring and rack gears and worm drives for 3D printing, and mates them so they turn together.
 
-![A spur pair with a hub and spokes, a herringbone gear with holes, a helical pair, a pinion in a ring gear and a pinion on a rack, all made by Gears](docs/images/showcase.png)
+Its gears come out in mesh, linked and checked: a partner is placed with its teeth between the other gear's, linked by SolidCraft's joints so that the train turns together, and checked for colliding teeth before it is built.
+
+Gearwright was called Gears up to version 0.3.0; it is the same plugin, and designs made with Gears open unchanged ([versions](docs/versions.md)).
+
+![A spur pair with a hub and spokes, a herringbone gear with holes, a helical pair, a pinion in a ring gear and a pinion on a rack, all made by Gearwright](docs/images/showcase.png)
 
 ## What you get
 
@@ -34,11 +38,23 @@ The icons of the ribbon menu and the dialogs.
 
 ## Install
 
-1. Get `gears.zip`: build it with `just zip` (see [Build and test](#build-and-test)). No release is published yet.
-2. In SolidCraft open **Preferences › Plugins**, choose **Install plugin…** and pick `gears.zip`.
+**From GitHub** (SolidCraft 0.53 or later):
+
+1. In SolidCraft open **Preferences › Plugins** and choose **Install from URL…**.
+2. Enter `Starkhammar/solidcraft-gearwright` and choose **Review package**: SolidCraft fetches the package of the latest release.
+3. Read the confirmation screen and click **Install**. No restart is needed. SolidCraft records the repository for updates.
+
+This route was checked headless only: `solidcraft-cli` 0.53.0 installs from a repository's latest release with the same command (`plugin.install` with `url`), tried on this plugin's 0.3.0 release; the dialog itself has not been seen yet.
+
+**From a .zip:**
+
+1. Download the `.zip` from the [latest release](https://github.com/Starkhammar/solidcraft-gearwright/releases/latest), or build `gearwright.zip` with `just zip` (see [Build and test](#build-and-test)).
+2. In SolidCraft open **Preferences › Plugins**, choose **Install plugin…** and pick the `.zip`.
 3. Read the confirmation screen and click **Install**. No restart is needed.
 
-Gears 0.4.0 was tested headless with `solidcraft-cli` 0.53.0; its new dialog behaviour (the worm fields, the choices offered and the greyed fields) has not yet been seen in the app. Gears 0.3.0 was tested on SolidCraft 0.52.0, the app and `solidcraft-cli` (see [Development](docs/development.md)). The **Gears** button appears in the **Model** ribbon tab, in the Plugins group; its menu, and the Plugins menu, hold the five entries `create`, `mate`, `edit`, `list` and `manual` (SolidCraft shows a plugin entry by its manifest name). This README calls them Create Gear, Mate Gear, Edit Gear, List and the Manual.
+Installed over Gears 0.3.0, the confirmation says that it replaces the installed Gears 0.3.0 (seen in a dry run with `solidcraft-cli` 0.53.0): it is the same plugin, its id still `gears`, so the designs made with Gears keep working. It asks for approval again, since it uses more of SolidCraft than 0.3.0 did (see [versions](docs/versions.md)).
+
+Gearwright 0.4.0 was tested headless with `solidcraft-cli` 0.53.0; its new dialog behaviour (the worm fields, the choices offered and the greyed fields) has not yet been seen in the app. Gears 0.3.0 was tested on SolidCraft 0.52.0, the app and `solidcraft-cli` (see [Development](docs/development.md)). The **Gearwright** button appears in the **Model** ribbon tab, in the Plugins group; its menu, and the Plugins menu, hold the five entries `create`, `mate`, `edit`, `list` and `manual` (SolidCraft shows a plugin entry by its manifest name). This README calls them Create Gear, Mate Gear, Edit Gear, List and the Manual. Scripts and agents reach them as `gears.create`, `gears.mate` and so on: SolidCraft names an entry by the plugin's id, `gears`, which did not change with the name.
 
 ## Use
 
@@ -61,7 +77,7 @@ The full reference, with every field, reply, refusal and warning, and the tables
 
 ## The manual
 
-Open it with **Gears › manual**; its dialog has one field, the Topic (the manifest titles the entry "Manual" and tells you to choose a topic and press Run; whether SolidCraft shows that title and line in the dialog has not been seen yet, on 0.52.0 or 0.53.0). Choose a topic and press **Run**: the page is drawn in the 3D view, in the design's root component, beside your bodies (at the origin in an empty design, otherwise just clear of the bodies on the nearest side, never over or under them), and the camera turns square on to it, placed clear of the ribbon, the Browser and the History bar. A page is a title, a picture drawn from the plugin's own geometry (the gears on a page are ones Create Gear and Mate Gear would make, by the plugin's own rules), a short explanation and the related topics. The topics, grouped as in the list:
+Open it with **Gearwright › manual**; its dialog has one field, the Topic (the manifest titles the entry "Manual" and tells you to choose a topic and press Run; whether SolidCraft shows that title and line in the dialog has not been seen yet, on 0.52.0 or 0.53.0). Choose a topic and press **Run**: the page is drawn in the 3D view, in the design's root component, beside your bodies (at the origin in an empty design, otherwise just clear of the bodies on the nearest side, never over or under them), and the camera turns square on to it, placed clear of the ribbon, the Browser and the History bar. A page is a title, a picture drawn from the plugin's own geometry (the gears on a page are ones Create Gear and Mate Gear would make, by the plugin's own rules), a short explanation and the related topics. The topics, grouped as in the list:
 
 - **Start:** Start here.
 - **Gear types:** Spur gear, Helical gear, Herringbone gear, Double helical gear, Ring gear, Rack, Worm.
@@ -81,7 +97,7 @@ The page is made of sketches named `Manual Picture`, `Manual Text`, `Manual Text
 - the next Create Gear, Mate Gear or Edit Gear removes it before building (List leaves it);
 - one **Undo** after the Manual removes it, since each run is one undo step.
 
-Only the sketches the plugin recorded are removed, so a sketch of your own stays, whatever its name; without a record (a page from an earlier build, or one whose record an older Gears dropped) nothing is removed, and Close the manual says so: delete such a page's sketches (`Manual Picture`, `Manual Text`, `Manual Text 2` and so on) by hand. If one of the page's names is already taken in your design, the page is drawn under the next free set (`Manual Picture (2)`, `Manual Text (2)`, …). Nothing you made is ever deleted: if you build a feature on a page's sketch (an extrude of the picture, say), Create, Mate and Edit leave the page where it is and say so in a warning, and the Manual and Close the manual refuse, naming your feature, until you delete it or build it on a sketch of your own. Anything you draw inside one of the page's sketches is part of that sketch and goes with the page. The page never touches your gears, their links or which component is active. SolidCraft 0.52.0 did not show a sketch-only result in a dialog's live preview (seen in the app on 0.52.0; not seen again on 0.53.0), so the page appears when you press Run, not while the dialog is open.
+Only the sketches the plugin recorded are removed, so a sketch of your own stays, whatever its name; without a record (a page from an earlier build, or one whose record an older version dropped) nothing is removed, and Close the manual says so: delete such a page's sketches (`Manual Picture`, `Manual Text`, `Manual Text 2` and so on) by hand. If one of the page's names is already taken in your design, the page is drawn under the next free set (`Manual Picture (2)`, `Manual Text (2)`, …). Nothing you made is ever deleted: if you build a feature on a page's sketch (an extrude of the picture, say), Create, Mate and Edit leave the page where it is and say so in a warning, and the Manual and Close the manual refuse, naming your feature, until you delete it or build it on a sketch of your own. Anything you draw inside one of the page's sketches is part of that sketch and goes with the page. The page never touches your gears, their links or which component is active. SolidCraft 0.52.0 did not show a sketch-only result in a dialog's live preview (seen in the app on 0.52.0; not seen again on 0.53.0), so the page appears when you press Run, not while the dialog is open.
 
 From a script, `plugin.run` with entry `manual` and `{"topic": "<id>"}` draws a page (the ids are the manifest's, such as `pressure_angle`); `{"topic": "close"}` removes it.
 
@@ -98,7 +114,7 @@ The details, and why: [docs/limits.md](docs/limits.md). Older versions and the d
 
 ## Build and test
 
-You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `jq` and `solidcraft-cli` (Gears 0.4.0 is tested with 0.53.0: `just test` in full, `just wheel-check` and the worm mesh scripts, but not yet the whole of `just mesh-check`; Gears 0.3.0 was tested with 0.52.0).
+You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `jq` and `solidcraft-cli` (Gearwright 0.4.0 is tested with 0.53.0: `just test` in full, `just wheel-check` and the worm mesh scripts, but not yet the whole of `just mesh-check`; Gears 0.3.0 was tested with 0.52.0).
 
 ```
 just build         # compile and make gears/gears.wasm
@@ -109,14 +125,14 @@ just wheel-check   # build strong worm wheels at the corners of their tested siz
 just manual-check  # every manual page through the plugin, kept, replacing a page: under 200 host calls and 3 s each; Close and Create remove it
 just manual-pages  # draw the manual's pages to target/manual/<topic>.png
 just icons         # draw the icons in gears/icons/
-just zip           # build, then make gears.zip for Install plugin…
+just zip           # build, then make gearwright.zip for Install plugin…
 ```
 
 What each check proves, the test sample, timings and the rules for working on the code: [docs/development.md](docs/development.md). Verified SolidCraft command behaviour: [docs/reference/commands.md](docs/reference/commands.md).
 
 ## Roadmap
 
-Planned, not built: bevel gears, planetary sets and hypoid gears. Worm drives came in Gears 0.4.0.
+Planned, not built: bevel gears, planetary sets and hypoid gears. Worm drives came in 0.4.0.
 
 ## Licence
 
