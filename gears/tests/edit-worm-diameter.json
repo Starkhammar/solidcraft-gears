@@ -40,7 +40,7 @@
         "warnings": [
           {
             "code": "wheel_rebuilt",
-            "message": "wheel g2 is rebuilt for the new thread of worm g1: the strong wheel is calculated again (about 45 s)"
+            "message": "wheel g2 is rebuilt for the new thread of worm g1: the strong wheel is calculated again (about 50 s)"
           }
         ]
       }

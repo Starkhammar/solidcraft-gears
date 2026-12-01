@@ -41,6 +41,9 @@ pub struct FakeHost {
     pub calls: Vec<(String, Value)>,
     /// What `plugin.preview` answers.
     pub preview: bool,
+    /// `joint.gear` may give a joint a second link to follow (SolidCraft refuses it): for a test
+    /// of data changed by other means.
+    pub loose_links: bool,
     /// The plugin's main document in the design (`storage.get` / `storage.set`).
     pub document: Value,
     /// Every form requested with `open_form`: entry and params.
@@ -401,6 +404,11 @@ impl Host for FakeHost {
                     let message = format!("joint {} cannot be geared to itself", params["a"]);
                     return self.refuse(command, params, message);
                 }
+                // As SolidCraft refuses (commands.md, "Moving a built gear": a joint follows one link at most).
+                if !self.loose_links && self.motion_links.iter().any(|l| l.b == b) {
+                    let message = format!("invalid parameters for `joint.gear`: {} already follows a motion link: couple it the other way round (as a)", params["b"].as_str().unwrap_or_default());
+                    return self.refuse(command, params, message);
+                }
                 let mut coupling = json!({"type": "gear", "ra": params["ra"], "rb": params["rb"]});
                 let internal = params["internal"] == true;
                 if internal {
@@ -694,7 +702,8 @@ mod tests {
         let (p1, p2, r) = (host.joints[0].id, host.joints[1].id, host.joints[2].id);
         assert_eq!((&links[0]["a"], &links[0]["b"], &links[0]["coupling"], &links[0]["unit"]), (&json!(p1), &json!(r), &json!({"type": "rack_pinion", "radius": 20.0}), &json!("mm")));
         assert_eq!((&links[1]["a"], &links[1]["b"], &links[1]["unit"]), (&json!(r), &json!(p2), &json!("deg")));
-        // a gear link is listed as before
+        // a gear link is listed as before (P2 already follows the rack)
+        host.loose_links = true;
         host.run("joint.gear", json!({"a": "P1 Axis", "b": "P2 Axis", "ra": 20, "rb": 20})).unwrap();
         let list = host.run("joint.list", json!({})).unwrap();
         assert!(list["links"][2].get("unit").is_none(), "{list}");

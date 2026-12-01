@@ -414,6 +414,7 @@ mod tests {
         finish_component(&mut host, "g1", "P1:1", &frame).unwrap();
         finish_component(&mut host, "g2", "P2:1", &frame.moved([60.0, 0.0, 0.0])).unwrap();
         host.calls.clear();
+        host.loose_links = true;
         assert_eq!(link_gears(&mut host, "g1 Axis", "g2 Axis", 20, 40, false).unwrap(), 0);
         assert_eq!(host.calls, [("joint.gear".to_string(), json!({"a": "g1 Axis", "b": "g2 Axis", "ra": 20, "rb": 40}))]);
         assert_eq!(link_gears(&mut host, "g1 Axis", "g2 Axis", 20, 40, true).unwrap(), 1);

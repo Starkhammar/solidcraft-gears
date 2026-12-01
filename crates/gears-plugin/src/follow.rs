@@ -955,6 +955,7 @@ mod tests {
     /// makes one; a design can hold one only if its data were changed).
     fn with_extra_link(a: &str, b: &str) -> FakeHost {
         let mut host = owner_train();
+        host.loose_links = true;
         let joint = |g: &str| format!("{g} Axis");
         host.run("joint.gear", json!({"a": joint(a), "b": joint(b), "ra": 20, "rb": 38})).unwrap();
         host.document["links"].as_array_mut().unwrap().push(json!({"a": a, "b": b, "kind": "gear"}));

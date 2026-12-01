@@ -4,7 +4,16 @@ What Gears does not make, what it refuses and why, and how long its builds take.
 
 ## Not in this version
 
-Bevel gears, worm gears, planetary sets (as one command) and hypoid gears are not made by this version: see the Roadmap in the [README](../README.md#roadmap). Mate Gear cannot link two gears that already exist; it always builds a new partner ([Mate Gear](usage.md#mate-gear)).
+Bevel gears, planetary sets (as one command) and hypoid gears are not made by this version: see the Roadmap in the [README](../README.md#roadmap). Mate Gear cannot link two gears that already exist; it always builds a new partner ([Mate Gear](usage.md#mate-gear)).
+
+## Worm gears
+
+A worm is made by Create Gear, its wheel by Mate Gear (Worm drive), or a worm by Mate Gear for a helical gear made with Create (see [Mate Gear](usage.md#mate-gear)). Their rules:
+
+- a worm has 1 to 4 starts, an axial module of 1.25 to 5, a pitch diameter of 6 to 20 axial modules, a lead angle up to 45°, a thread share of 0.4 to 0.5, at most 20 leads of length, and a core wall of at least 2 mm round its bore; a thread tip under 0.8 mm is warned (`thin_thread_tip`);
+- a worm wheel has 12 to 80 teeth (more at a pressure angle of 20°, where its teeth would be undercut: 17), and is at most 0.7 times its worm's tip diameter wide; the worm must cover the length of it the wheel's teeth reach;
+- the strong wheel (its teeth calculated from the worm's thread) is made for 1-start worms only, needs a backlash of at least 0.1 mm, and wider than 12 mm (5 planes) at least 17 teeth; it takes SolidCraft about 10 s to about 2 minutes to build. It was built and checked on a tested grid (modules 1.25 to 5, 12 to 80 teeth, both pressure angles); outside it SolidCraft may refuse a wheel these rules allow, and then the whole run fails with SolidCraft's message and the design is unchanged: choose the plain wheel or other values;
+- a worm wheel meshes only with its worm, and a worm shares its shaft with no gear in this version.
 
 ## Refusals
 

@@ -2120,10 +2120,12 @@ still refuse it: the run then fails with SolidCraft's message and the design is 
 failed command cannot be caught, above); the plain wheel builds for every worm. A strong wheel
 takes from about 10 s to about 2 minutes (the largest, module 5 with 80 teeth and 30 mm wide, 97
 to 120 s; the slowest a tooth, module 2 with 17 teeth at 25° and 15.5 mm wide, about 100 s); the
-preview's note quotes `strong_wheel_seconds`, `STRONG_WHEEL_SECONDS_BASE` [15, 50] s plus
-`STRONG_WHEEL_SECONDS_PER_TOOTH` [0.7, 1] s a tooth with 3 and 5 planes, rounded up to 5 s: 45 s
+preview's note quotes `strong_wheel_seconds`, `STRONG_WHEEL_SECONDS_BASE` [21, 50] s plus
+`STRONG_WHEEL_SECONDS_PER_TOOTH` [0.7, 1] s a tooth with 3 and 5 planes, rounded up to 5 s: 50 s
 for the turntable wheel, 130 s for module 5 at 80 teeth, 70 s for module 2 at 17 teeth with 5
-planes (a native test holds it to never more than a third under any wheel of the table).
+planes (a native test holds it to never more than a third under any wheel of the table, nor under
+the whole Mate run of the turntable wheel, 55 to 72 s, or the edits measured below; an edit that
+also moves a strong wheel takes about a minute more, which the note does not count).
 
 **Pairs on real solids** (the wheel by the plugin at its frame, turned on its joint so that space 0
 faces +x, the worm built and placed as the feasibility pairs were, linked worm-first; the exact
@@ -2193,6 +2195,13 @@ indicative.
   picked helical gear about 5 s. The heaviest
   worm-drive Mate run (a strong wheel of 80 teeth, 16 mm wide, 5 planes, with keyway, hub, set
   screw and nut trap, for a worm 60 mm long) makes 64 host calls (native test).
+- **A worm for a gear another gear turns** (solidcraft-cli 0.53.0): a helical gear that is Mate's
+  partner of another (its joint already follows a link) given a worm: the worm was built, then
+  `joint.gear {a: worm joint, b: wheel joint}` failed ("g2 Axis already follows a motion link:
+  couple it the other way round (as a)") and the whole run with it. The worm must be `a`, so Mate
+  refuses such a pick before building (`mate-worm-on-a-driven-gear-refused`), and the fake host
+  refuses a second link to a joint as SolidCraft does. So every SolidCraft link of a worm pair
+  starts at the worm, whose joint follows no link: no worm pair lies below another gear in a train.
 - **Not verified:** how the app's dialog shows the Wheel field's hint and whether the hook's
   default of `plain` (for a worm of more than 1 start) is shown in the open dialog; a script that
   leaves `wheel_kind` out gets it (the hook's default fills a left-out key, above).

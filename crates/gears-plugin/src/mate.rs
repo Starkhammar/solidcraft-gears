@@ -80,6 +80,16 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         if let Some(worm) = worm_of(&store, &picked.id).filter(|_| spec.gear_type != GearType::Worm) {
             return Err(refuse(target_field(&params.target), format!("gear {} already has its worm {worm}", picked.id)));
         }
+        // The worm drives: a wheel whose shaft another gear drives cannot take one (SolidCraft
+        // lets a joint follow one link only).
+        let joint = joints.ids.get(&picked.record.joint);
+        if spec.gear_type != GearType::Worm && joint.is_some_and(|j| joints.links.iter().any(|(_, b, _)| b == j)) {
+            return Err(refuse(target_field(&params.target), driven_wheel(&picked.id)));
+        }
+        // A picked wheel has its teeth: the pair is sized by the worm's starts.
+        if spec.gear_type != GearType::Worm && matches!(params.size, Size::Ratio(_)) {
+            return Err(refuse("size_by", "the wheel has its teeth: choose the worm's starts".into()));
+        }
         // A wheel is sized by its teeth, or by the ratio to the worm's starts; a worm by its starts.
         let teeth = match (&spec.gear_type, params.size) {
             (_, Size::Teeth(z)) => z,
@@ -536,6 +546,14 @@ fn crossed_placement(picked: &Picked, p: &GearSpec, q: &GearSpec, angle: f64) ->
     let tilted = flat.rotated_about(centre, towards, pair.shaft_angle);
     let placed = tilted.moved(tilted.z.map(|c| -q.face_width / 2.0 * c));
     (placed, phase, pair)
+}
+
+/// Why a worm drive is refused for picked gear `id`, whose shaft another gear drives.
+pub(crate) fn driven_wheel(id: &str) -> String {
+    format!(
+        "gear {id} is turned by another gear, and a worm must drive its wheel (a joint follows one link only): \
+         give the worm to the gear that drives the train, one that nothing else drives"
+    )
 }
 
 /// The gear that gear `id` has as its worm, or as its worm's wheel (a `worm` link either way round).
@@ -1194,7 +1212,7 @@ mod tests {
         calls
     }
 
-    /// Review focus 4: a preview builds the plain wheel in place of the strong one, at the same
+    /// A preview builds the plain wheel in place of the strong one, at the same
     /// placement, phase, joint and link as the Run, and says so.
     #[test]
     fn the_preview_places_the_wheel_as_the_run_does() {
@@ -1219,7 +1237,7 @@ mod tests {
         assert!(reply["warnings"].as_array().unwrap().iter().all(|w| w["code"] != "strong_wheel_on_run"), "{reply}");
     }
 
-    /// Review focus 1: a worm turned on its joint before Mate (37 degrees) gets its wheel phased
+    /// A worm turned on its joint before Mate (37 degrees) gets its wheel phased
     /// to where its thread now is, `external_phase` of the stand-ins with the worm's turn, and
     /// one link, made after the wheel is placed and before anything drives.
     #[test]
@@ -1319,6 +1337,37 @@ mod tests {
         let e = invalid(execute(&mut host, "mate", &worm_drive(json!({"wheel_kind": "strong"}))));
         assert_eq!(e.field, "wheel_kind");
         assert!(e.reason.contains("1-start worms"), "{}", e.reason);
+    }
+
+    /// A helical gear that another gear drives (g2, Mate's partner of g1) cannot be given a worm:
+    /// its joint already follows a link, and SolidCraft lets a joint follow one only (it fails the
+    /// worm's link after the worm is built). Refused on the pick before anything is built; the
+    /// gear that drives the train takes one.
+    #[test]
+    fn a_driven_gear_gets_no_worm() {
+        let helical = json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "face_width": 12, "bore_type": "none"});
+        let mut host = with_g1(helical);
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 40})).unwrap();
+        host.calls.clear();
+        let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g2", "relation": "worm_drive"})));
+        assert_eq!(e.field, "gear_id");
+        assert_eq!(
+            e.reason,
+            "gear g2 is turned by another gear, and a worm must drive its wheel (a joint follows one link only): give the worm to the gear that drives the train, one that nothing else drives"
+        );
+        assert!(find(&host, "solid.coil").is_empty() && find(&host, "component.create").is_empty());
+        // the gear that drives the train takes one
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "angle": 180})).unwrap();
+        // the fake refuses a second link to a joint as SolidCraft does
+        assert!(host.run("joint.gear", json!({"a": "g3 Axis", "b": "g2 Axis", "ra": 1, "rb": 40})).is_err());
+    }
+
+    /// A picked wheel has its teeth: Worm drive sized by ratio is refused on Size by.
+    #[test]
+    fn a_picked_wheel_is_not_sized_by_ratio() {
+        let mut host = with_g1(json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "face_width": 12, "bore_type": "none"}));
+        let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "ratio", "ratio": 40})));
+        assert_eq!((e.field, e.reason.as_str()), ("size_by", "the wheel has its teeth: choose the worm's starts"));
     }
 
     /// Every refusal of a worm drive, or of a worm or worm wheel in another relation, names a field

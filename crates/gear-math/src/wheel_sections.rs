@@ -831,7 +831,7 @@ mod tests {
     #[test]
     fn the_quoted_time_is_never_far_under_the_build_table() {
         // The build table of commands.md, 1 start: (teeth, planes, seconds measured), 25°/0.45
-        // and 20°/0.5 (its first column is z17 at 20°), modules 1.25 to 5; and the review's m2
+        // and 20°/0.5 (its first column is z17 at 20°), modules 1.25 to 5; and an m2
         // z17 at 25°, 15.5 mm wide.
         let three = [
             [(12, 10), (24, 40), (40, 46), (60, 53), (80, 58)],
@@ -860,8 +860,14 @@ mod tests {
                 assert!(quoted <= measured as f64 * 3.0 + 20.0, "z{teeth} {width} mm: {quoted} s for {measured} s");
             }
         }
+        // whole plugin runs (solidcraft-cli 0.53.0): Mate's turntable wheel (55 to 72 s), an edit
+        // that rebuilt it with 50 teeth (61 s), and one with 40 teeth 15 mm wide (66 s)
+        for (teeth, width, measured) in [(40, 12.0, 72.0), (50, 12.0, 61.0), (40, 15.0, 66.0)] {
+            let quoted = strong_wheel_seconds(&GearSpec { teeth, face_width: width, ..GearSpec::default() }) as f64;
+            assert!(quoted >= measured * 2.0 / 3.0 && quoted <= measured * 3.0 + 20.0, "z{teeth} {width} mm: {quoted} s for {measured} s");
+        }
         // the turntable wheel, and module 5 at 80 teeth, 30 mm wide
-        assert_eq!(strong_wheel_seconds(&GearSpec { teeth: 40, face_width: 12.0, ..GearSpec::default() }), 45);
+        assert_eq!(strong_wheel_seconds(&GearSpec { teeth: 40, face_width: 12.0, ..GearSpec::default() }), 50);
         assert_eq!(strong_wheel_seconds(&GearSpec { teeth: 80, face_width: 30.0, ..GearSpec::default() }), 130);
     }
 

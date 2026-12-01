@@ -123,11 +123,12 @@ pub const STRONG_WHEEL_BACKLASH_MIN: f64 = 0.1;
 /// union of the sectors; quoted by the preview's note, rounded up to 5 s). Fitted to the build
 /// table of commands.md (1 start) so that it is never more than a third under any measured wheel
 /// (the small 5-plane wheels take far longer a tooth than the large ones: m2 z17 at 25° 15.5 mm
-/// wide about 100 s, m2 z80 86 to 118 s), and no more than about half over the largest.
+/// wide about 100 s, m2 z80 86 to 118 s), nor under the whole Mate run of the turntable wheel
+/// (55 to 72 s), and no more than about half over the largest.
 pub const STRONG_WHEEL_SECONDS_PER_TOOTH: [f64; 2] = [0.7, 1.0];
 /// The fixed part of a strong wheel's time, seconds, with 3 planes and with 5
 /// (`STRONG_WHEEL_SECONDS_PER_TOOTH`).
-pub const STRONG_WHEEL_SECONDS_BASE: [f64; 2] = [15.0, 50.0];
+pub const STRONG_WHEEL_SECONDS_BASE: [f64; 2] = [21.0, 50.0];
 /// The lead angle under which a worm is likely to hold its wheel, degrees (a literature figure,
 /// not measured; quoted by the manual's caution).
 pub const SELF_HOLDING_LEAD_ANGLE: f64 = 6.0;
@@ -392,6 +393,29 @@ mod tests {
         );
         // the plain wheel has no such bound
         accepted(GearSpec { wheel_kind: WheelKind::Plain, ..five(WHEEL_FIVE_PLANES_TEETH_MIN - 1, 16.0) });
+    }
+
+    /// The worm limits as docs/limits.md quotes them.
+    #[test]
+    fn the_limits_page_quotes_the_worm_limits() {
+        let text = include_str!("../../../docs/limits.md");
+        for quoted in [
+            format!("{WORM_STARTS_MIN} to {WORM_STARTS_MAX} starts"),
+            format!("axial module of {WORM_MODULE_MIN} to {WORM_MODULE_MAX}"),
+            format!("pitch diameter of {WORM_DIAMETER_MODULES_MIN} to {WORM_DIAMETER_MODULES_MAX} axial modules"),
+            format!("lead angle up to {LEAD_ANGLE_MAX}°"),
+            format!("thread share of {THREAD_SHARE_MIN} to {THREAD_SHARE_MAX}"),
+            format!("at most {WORM_TURNS_MAX} leads"),
+            format!("core wall of at least {WORM_CORE_WALL_MIN} mm"),
+            format!("thread tip under {THIN_THREAD_TIP} mm"),
+            format!("{WORM_WHEEL_TEETH_FLOOR} to {WORM_WHEEL_TEETH_MAX} teeth"),
+            format!("at most {WHEEL_WIDTH_PER_TIP_DIAMETER} times its worm's tip diameter"),
+            format!("made for {STRONG_WHEEL_STARTS_MAX}-start worms only"),
+            format!("backlash of at least {STRONG_WHEEL_BACKLASH_MIN} mm"),
+            format!("wider than {WHEEL_FIVE_PLANES_WIDTH} mm (5 planes) at least {WHEEL_FIVE_PLANES_TEETH_MIN} teeth"),
+        ] {
+            assert!(text.contains(&quoted), "limits.md does not say {quoted:?}");
+        }
     }
 
     /// The worm limits that the reference quotes but no rule holds yet are quoted from their

@@ -35,7 +35,7 @@ The icons of the ribbon menu and the dialogs.
 2. In SolidCraft open **Preferences › Plugins**, choose **Install plugin…** and pick `gears.zip`.
 3. Read the confirmation screen and click **Install**. No restart is needed.
 
-Gears 0.3.0 was tested on SolidCraft 0.52.0 (the app and `solidcraft-cli`). The **Gears** button appears in the **Model** ribbon tab, in the Plugins group; its menu, and the Plugins menu, hold the five entries `create`, `mate`, `edit`, `list` and `manual` (SolidCraft shows a plugin entry by its manifest name). This README calls them Create Gear, Mate Gear, Edit Gear, List and the Manual.
+Gears 0.3.0 was tested on SolidCraft 0.52.0 (the app and `solidcraft-cli`); the worm gears of the coming 0.4.0 are tested headless with `solidcraft-cli` 0.53.0 (see [Development](docs/development.md)). The **Gears** button appears in the **Model** ribbon tab, in the Plugins group; its menu, and the Plugins menu, hold the five entries `create`, `mate`, `edit`, `list` and `manual` (SolidCraft shows a plugin entry by its manifest name). This README calls them Create Gear, Mate Gear, Edit Gear, List and the Manual.
 
 ## Use
 
@@ -94,7 +94,7 @@ The details, and why: [docs/limits.md](docs/limits.md). Older versions and the d
 
 ## Build and test
 
-You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `jq` and `solidcraft-cli` (tested with 0.52.0).
+You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `jq` and `solidcraft-cli` (tested with 0.52.0; the worm gears of the coming 0.4.0 with 0.53.0: `just test` in full and the worm mesh scripts, but not yet the whole of `just mesh-check`).
 
 ```
 just build         # compile and make gears/gears.wasm

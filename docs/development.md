@@ -4,7 +4,7 @@ How Gears is built and tested, what the checks prove and how long they take. Ver
 
 ## Build
 
-You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `jq` and `solidcraft-cli` (tested with 0.52.0).
+You need Rust with the `wasm32-unknown-unknown` target, `wasm-tools`, `just`, `jq` and `solidcraft-cli` (tested with 0.52.0; the worm gears of the coming 0.4.0 with 0.53.0: `just test` in full and the worm mesh scripts, but not yet the whole of `just mesh-check`).
 
 ```
 just build         # compile and make gears/gears.wasm
