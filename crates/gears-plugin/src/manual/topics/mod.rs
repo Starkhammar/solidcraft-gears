@@ -51,6 +51,7 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "double_helical", title: "Double helical gear", group: Group::GearTypes, page: types::double_helical },
     Topic { id: "ring", title: "Ring gear", group: Group::GearTypes, page: types::ring_gear },
     Topic { id: "rack", title: "Rack", group: Group::GearTypes, page: types::rack_gear },
+    Topic { id: "worm", title: "Worm", group: Group::GearTypes, page: types::worm },
     Topic { id: "module", title: "Module", group: Group::Teeth, page: teeth::module },
     Topic { id: "teeth", title: "Teeth", group: Group::Teeth, page: teeth::teeth },
     Topic { id: "pressure_angle", title: "Pressure angle", group: Group::Teeth, page: teeth::pressure_angle },
@@ -74,6 +75,7 @@ pub const TOPICS: &[Topic] = &[
     Topic { id: "crossed", title: "Crossed helical gears", group: Group::WorkingTogether, page: mate::crossed },
     Topic { id: "pinion_in_ring", title: "Pinion in a ring gear", group: Group::WorkingTogether, page: mate::pinion_in_ring },
     Topic { id: "pinion_on_rack", title: "Pinion on a rack", group: Group::WorkingTogether, page: mate::pinion_on_rack },
+    Topic { id: "worm_drive", title: "Worm drive", group: Group::WorkingTogether, page: mate::worm_drive },
     Topic { id: "editing_linked", title: "Editing linked gears", group: Group::WorkingTogether, page: mate::editing_linked },
 ];
 
@@ -96,6 +98,8 @@ mod tests {
     use gear_math::limits::{RACK_OVER_TEETH, RACK_TEETH_MAX, RACK_TEETH_MIN};
     use gear_math::limits::{BODY_COUNT_MAX, BODY_COUNT_MIN, BORE_OVERSIZE_MAX, HUB_OVER_BORE, KEYWAY_HUB_MARGIN};
     use gear_math::limits::{NUT_WALL_EXTRA, SET_SCREW_HUB_EXTRA};
+    use gear_math::limits::{SELF_HOLDING_LEAD_ANGLE, STRONG_WHEEL_STARTS_MAX, THIN_THREAD_TIP, THREAD_SHARE_MAX, THREAD_SHARE_MIN};
+    use gear_math::limits::{WORM_DIAMETER_MODULES_MAX, WORM_DIAMETER_MODULES_MIN, WORM_STARTS_MAX, WORM_STARTS_MIN, WORM_TURNS_MAX};
     use gear_math::pockets::{hole_diameter, pocket_radii, MIN_HOLE_DIAMETER};
     use gear_math::spec::{BodyStyle, GearSpec, GearType, ShiftMode, MAX_TIP_DIAMETER, MAX_TWIST_TURNS};
     use gear_math::warnings::warnings;
@@ -246,6 +250,15 @@ mod tests {
             ("rack", format!("{} to {} teeth", RACK_TEETH_MIN, RACK_TEETH_MAX)),
             ("rack", format!("{} mm", num(MAX_TIP_DIAMETER))),
             ("pinion_in_ring", format!("{:.3} mm", stated_least_ring_backlash(2.0))),
+            ("worm", format!("{} to {} threads", WORM_STARTS_MIN, WORM_STARTS_MAX)),
+            ("worm", format!("({} to {} modules)", num(WORM_DIAMETER_MODULES_MIN), num(WORM_DIAMETER_MODULES_MAX))),
+            ("worm", format!("Thread share ({} to {})", num(THREAD_SHARE_MIN), num(THREAD_SHARE_MAX))),
+            ("worm", format!("Up to {} leads long", num(WORM_TURNS_MAX))),
+            // the thin tip warning's limit, two passes of the nozzle it is judged against
+            ("worm", format!("For a {} mm nozzle keep the tip {} mm or more (two passes)", num(THIN_THREAD_TIP / 2.0), num(THIN_THREAD_TIP))),
+            ("worm_drive", format!("for {}-start worms", STRONG_WHEEL_STARTS_MAX)),
+            ("worm_drive", format!("up to {} min", num(mate::strong_wheel_minutes()))),
+            ("worm_drive", format!("Under {}° lead angle", num(SELF_HOLDING_LEAD_ANGLE))),
         ];
         for (id, words) in quoted {
             let text = (find(id).unwrap().page)().unwrap().explanation.join(" ");
@@ -879,5 +892,117 @@ mod tests {
         assert!(rack_holds_pinion_both_ways(&r.pinion, &r.rack, shift));
         let gap = rack_mesh_gap(&r.pinion, &r.rack, r.pinion_phase, -std::f64::consts::FRAC_PI_2, shift, MESH_SAMPLES);
         assert!(!gap.overlap && gap.min_gap > 0.0, "{gap:?}");
+    }
+
+    /// Worm: the section is `thread_section`'s, three threads whose tips are the thread's tip
+    /// land (the turntable worm's 0.912203 mm) drawn WORM_SECTION_SCALE times its size; the
+    /// numbers the page quotes are the thread's.
+    #[test]
+    fn worm_page_draws_the_thread_of_gear_math() {
+        let spec = types::worm_gear().unwrap();
+        let t = gear_math::worm::thread(&spec);
+        assert!((t.tip_land - 0.912203).abs() < 1e-6, "{}", t.tip_land);
+        // the tip of `thread_section` is the thread's tip land
+        let section = gear_math::worm::thread_section(&spec, 0);
+        assert!((section[2][1] - section[1][1] - t.tip_land).abs() < 1e-12);
+        let page = page_of("worm");
+        let tips: Vec<f64> = lines(&page)
+            .into_iter()
+            .filter(|p| p.len() > 10)
+            .flat_map(|p| p.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>())
+            .filter(|(a, b)| (a[1] - b[1]).abs() < 1e-9 && b[0] > a[0])
+            .map(|(a, b)| (b[0] - a[0]) / types::WORM_SECTION_SCALE)
+            .filter(|w| (w - 0.912203).abs() < 1e-6)
+            .collect();
+        assert_eq!(tips.len(), 3, "three thread tips in the section: {tips:?}");
+        let text = page_text("worm");
+        for words in [
+            format!("tip {} mm", num(t.tip_land)),
+            format!("gives {} mm", num(t.tip_land)),
+            format!("lead {} mm", num(t.lead)),
+            format!("lead angle {}°", num(t.lead_angle.to_degrees())),
+            format!("pitch diameter {} mm", num(spec.worm_diameter)),
+        ] {
+            assert!(text.contains(&words), "{text:?} does not say {words:?}");
+        }
+        // the dialog's worm: module 2 at 25°, as the page says
+        assert_eq!((spec.module, spec.pressure_angle_deg), (2.0, 25.0));
+        assert!(text.contains("m2 at 25°"));
+        assert!(t.tip_land >= THIN_THREAD_TIP);
+    }
+
+    /// Worm drive: the worm and wheel are the ones Mate makes from the dialog's defaults (the
+    /// strong wheel), the worm's axis stands at Mate's centre distance from the wheel's centre,
+    /// the wheel's mid-plane outline and the worm's section facing it are apart, and the numbers
+    /// quoted are the pair's.
+    #[test]
+    fn worm_drive_picture_is_the_pair_mate_makes() {
+        use gear_math::mesh_check::polyline_gap;
+        use gear_math::wheel_sections::{strong_wheel_seconds, wheel_tip_radius};
+        let w = mate::worm_mate().unwrap();
+        let (worm, wheel, reply) = mated(json!({"type": "worm"}), json!({"relation": "worm_drive"}));
+        assert_eq!((&worm, &wheel), (&w.worm, &w.wheel));
+        assert_eq!(reply["built"], "strong");
+        assert!((reply["centre_distance"].as_f64().unwrap() - w.pair.centre_distance).abs() < 1e-9);
+        let page = page_of("worm_drive");
+        let s = mate::WORM_DRIVE_SCALE;
+        let mut closed = outlines(&page, 10);
+        closed.sort_by_key(|p| std::cmp::Reverse(p.len()));
+        let outline = closed[0].clone();
+        let (lo, hi) = outline.iter().fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| {
+            ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])
+        });
+        let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let far = outline.iter().map(|p| (p[0] - centre[0]).hypot(p[1] - centre[1])).fold(0.0, f64::max);
+        assert!((far - wheel_tip_radius(&wheel, 0.0) * s).abs() < 1e-6, "{far}");
+        // the worm's axis: the upright construction line right of the wheel
+        let axis = page
+            .picture
+            .iter()
+            .find_map(|i| match i {
+                Item::Line { points, construction: true } if points.len() == 2 && (points[0][0] - points[1][0]).abs() < 1e-9 && points[0][0] > centre[0] => Some(points[0][0]),
+                _ => None,
+            })
+            .expect("the worm's axis");
+        let distance = (axis - centre[0]) / s;
+        assert!((distance - reply["centre_distance"].as_f64().unwrap()).abs() < 1e-6, "{distance}");
+        assert!(page_text("worm_drive").contains(&format!("centre distance {} mm", num(distance))));
+        // the worm's side that faces the wheel: the other closed outline nearest it
+        let near = closed[1..3].iter().min_by(|a, b| {
+            let left = |p: &Vec<[f64; 2]>| p.iter().map(|q| q[0]).fold(f64::INFINITY, f64::min);
+            left(a).total_cmp(&left(b))
+        });
+        let all = |_: [f64; 2]| true;
+        let (gap, crossed) = polyline_gap(&outline, true, near.unwrap(), true, &all, &all);
+        assert!(!crossed && gap > 0.0, "gap {gap}, crossed {crossed}");
+        let text = page_text("worm_drive");
+        for words in [
+            format!("here {} : {}", wheel.teeth, worm.worm_starts),
+            format!("{} turns a minute", num(60.0 / reply["ratio"].as_f64().unwrap())),
+            format!("Run takes {} s here", strong_wheel_seconds(&wheel)),
+            format!("(here {}°)", num(reply["lead_angle"].as_f64().unwrap())),
+        ] {
+            assert!(text.contains(&words), "{text:?} does not say {words:?}");
+        }
+        assert_eq!(reply["ratio"], json!(40.0));
+        // the longest strong wheel: the most teeth, built on 5 planes
+        let largest = GearSpec { teeth: gear_math::limits::WORM_WHEEL_TEETH_MAX, face_width: 16.0, ..wheel.clone() };
+        assert_eq!(gear_math::worm::plane_count(largest.face_width), 5);
+        assert_eq!((strong_wheel_seconds(&largest) as f64 / 60.0).round(), mate::strong_wheel_minutes());
+        // the turntable is likely to hold, as the page says of it
+        assert!(w.pair.lead_angle.to_degrees() < SELF_HOLDING_LEAD_ANGLE);
+    }
+
+    /// Editing linked gears says a new worm thread rebuilds its wheel: Edit of the worm's pitch
+    /// diameter on a pair Mate made recalculates the wheel in the same run.
+    #[test]
+    fn editing_a_worm_thread_rebuilds_its_wheel() {
+        use crate::entries::execute;
+        assert!(page_text("editing_linked").contains("a new worm thread rebuilds its wheel"));
+        let mut host = crate::host::FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "worm"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive"})).unwrap();
+        let reply = execute(&mut host, "create", &json!({"gear_id": "g1", "type": "worm", "worm_diameter": 24})).unwrap();
+        assert_eq!(reply["rebuilt"], json!(["g2"]), "{reply}");
     }
 }

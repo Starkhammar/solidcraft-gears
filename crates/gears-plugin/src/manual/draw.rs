@@ -8,6 +8,8 @@ use gear_math::dims::{cyl_dims, ring_outer_radius};
 use gear_math::mesh_check::gear_outline;
 use gear_math::rack::rack_points;
 use gear_math::spec::{GearSpec, GearType};
+use gear_math::wheel_sections::{space_zero_angle, wheel_sections};
+use gear_math::worm::{thread, thread_section};
 use serde_json::json;
 
 use super::page::{Align, Item, Rect, LABEL_HEIGHT, P};
@@ -534,6 +536,102 @@ pub fn leader(spot: P, at: P, text: &str, align: Align) -> Vec<Item> {
         Item::Line { points: vec![spot, at], construction: false },
         label(text, [at[0] + shift, at[1] + LABEL_HEIGHT / 2.0], align),
     ]
+}
+
+/// The part of a polyline whose points run on (never back) along coordinate `i` that lies from
+/// `lo` to `hi` along it, with the points where it crosses `lo` and `hi`.
+pub fn clip_along(points: &[P], i: usize, lo: f64, hi: f64) -> Vec<P> {
+    let at = |a: P, b: P, x: f64| {
+        let f = (x - a[i]) / (b[i] - a[i]);
+        [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])]
+    };
+    let mut out = Vec::new();
+    for (k, p) in points.iter().enumerate() {
+        if k > 0 {
+            let a = points[k - 1];
+            if a[i] < lo && p[i] > lo {
+                out.push(at(a, *p, lo));
+            }
+            if a[i] < hi && p[i] > hi {
+                out.push(at(a, *p, hi));
+            }
+        }
+        if (lo..=hi).contains(&p[i]) {
+            out.push(*p);
+        }
+    }
+    out
+}
+
+/// One side of a worm's axial section from `from` to `to` along its axis, as (axial, radial)
+/// points: the root line at r_f1 between the threads, and each thread's flanks and tip as
+/// `thread_section` gives them (cut where they leave the root), a thread centred at `centre` and
+/// one every axial pitch from it.
+pub fn worm_profile(spec: &GearSpec, centre: f64, from: f64, to: f64) -> Vec<P> {
+    let t = thread(spec);
+    let s = thread_section(spec, 0);
+    // the section's points (radial, axial): inner left, tip left, tip right, inner right
+    let middle = (s[0][1] + s[3][1]) / 2.0;
+    let at_root = |a: [f64; 2], b: [f64; 2]| a[1] + (t.rf1 - a[0]) / (b[0] - a[0]) * (b[1] - a[1]) - middle;
+    let (root_l, root_r) = (at_root(s[0], s[1]), at_root(s[3], s[2]));
+    let (tip_l, tip_r) = (s[1][1] - middle, s[2][1] - middle);
+    let pitch = std::f64::consts::PI * t.m_x;
+    let first = ((from - centre) / pitch).floor() as i64 - 1;
+    let last = ((to - centre) / pitch).ceil() as i64 + 1;
+    let mut points = Vec::new();
+    for k in first..=last {
+        let c = centre + k as f64 * pitch;
+        points.extend([[c + root_l, t.rf1], [c + tip_l, s[1][0]], [c + tip_r, s[2][0]], [c + root_r, t.rf1]]);
+    }
+    clip_along(&points, 0, from, to)
+}
+
+/// The strong worm wheel's outline in its mid-plane (`wheel_sections`' plane at h = 0) as one
+/// closed polyline in its frame, turned so that tooth space 0 is centred on +x: per tooth space its
+/// sides from `wheel_sections` (every other point) up to the plane's tip radius, the root arc
+/// between them and the tip arc to the next space.
+pub fn wheel_mid_plane(wheel: &GearSpec) -> Result<Vec<P>, String> {
+    let sections = wheel_sections(wheel);
+    let s = sections.iter().find(|s| s.h.abs() < 1e-9).ok_or("the wheel has no mid-plane section")?;
+    let back = -space_zero_angle(wheel);
+    // (radius, angle) of a section point, space 0 turned onto +x
+    let polar_of = |p: &[f64; 2]| {
+        let a = p[1].atan2(p[0]) + back;
+        (p[0].hypot(p[1]), a.sin().atan2(a.cos()))
+    };
+    let flank = |side: &[[f64; 2]]| -> Vec<(f64, f64)> {
+        let pts: Vec<(f64, f64)> = side.iter().map(polar_of).collect();
+        let mut out = vec![pts[0]];
+        for (k, w) in pts.windows(2).enumerate() {
+            let (a, b) = (w[0], w[1]);
+            if b.0 >= s.r_tip {
+                let f = (s.r_tip - a.0) / (b.0 - a.0);
+                out.push((s.r_tip, a.1 + f * (b.1 - a.1)));
+                break;
+            }
+            if k % 2 == 1 {
+                out.push(b);
+            }
+        }
+        out
+    };
+    let (left, right) = (flank(&s.left), flank(&s.right));
+    let (root_from, root_to) = (left[0].1, right[0].1);
+    let (tip_left, tip_right) = (left[left.len() - 1].1, right[right.len() - 1].1);
+    let pitch = TAU / wheel.teeth as f64;
+    let at = |r: f64, a: f64| [r * a.cos(), r * a.sin()];
+    let mut points = Vec::new();
+    for k in 0..wheel.teeth {
+        let c = k as f64 * pitch;
+        points.extend(left.iter().rev().map(|(r, a)| at(*r, a + c)));
+        if root_to - root_from > 1e-9 {
+            points.extend((1..3).map(|i| at(s.r_root, c + root_from + (root_to - root_from) * i as f64 / 3.0)));
+        }
+        points.extend(right.iter().map(|(r, a)| at(*r, a + c)));
+        points.extend((1..4).map(|i| at(s.r_tip, c + tip_right + (tip_left + pitch - tip_right) * i as f64 / 4.0)));
+    }
+    points.push(points[0]);
+    Ok(points)
 }
 
 #[cfg(test)]

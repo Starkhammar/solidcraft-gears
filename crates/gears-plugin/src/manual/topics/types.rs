@@ -4,16 +4,20 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+use gear_math::centre::bore_cut_diameter;
 use gear_math::dims::{cyl_dims, ring_outer_radius};
 use gear_math::internal::{internal_geometry, internal_phase};
 use gear_math::limits::{GROOVE_WIDTH_MIN, HELIX_ANGLE_MAX, RACK_TEETH_MAX, RACK_TEETH_MIN, RING_TEETH_MAX, RING_TEETH_MIN, ROW_WIDTH_MIN};
+use gear_math::limits::{THIN_THREAD_TIP, THREAD_SHARE_MAX, THREAD_SHARE_MIN, WORM_DIAMETER_MODULES_MAX, WORM_DIAMETER_MODULES_MIN};
+use gear_math::limits::{WORM_STARTS_MAX, WORM_STARTS_MIN, WORM_TURNS_MAX};
+use gear_math::worm::thread;
 use gear_math::rack::{rack_length, rack_pitch};
 use gear_math::rack_pair::{pinion_on_rack_phase, rack_geometry};
 use gear_math::spec::{GearSpec, Hand, MAX_TIP_DIAMETER};
 use serde_json::json;
 
 use crate::manual::draw::{angle_dimension, arc, centred, circle, dimension, gear, label, rack, radial_dimension, read_gear, relabelled};
-use crate::manual::draw::{ring, side_view, teeth_row};
+use crate::manual::draw::{clip_along, hatch, ring, side_view, teeth_row, worm_profile};
 use crate::manual::page::{item_extent, num, Align, Item, Page, P, LABEL_HEIGHT, PICTURE};
 
 /// The wheels are drawn this many times their size.
@@ -106,6 +110,7 @@ pub(super) fn drawn_gears() -> Vec<(&'static str, GearSpec)> {
         ("ring", ring.pinion),
         ("rack", rack.rack),
         ("rack", rack.pinion),
+        ("worm", worm_gear().unwrap()),
     ]
 }
 
@@ -329,4 +334,127 @@ pub fn rack_gear() -> Result<Page, String> {
         ],
         see_also: vec!["rack_size", "pinion_on_rack"],
     })
+}
+
+/// The worm as the Create dialog makes it with type Worm: the turntable's, m2, 1 start, pitch
+/// diameter 20, 40 long, 25°, thread share 0.45.
+pub(super) fn worm_gear() -> Result<GearSpec, String> {
+    read_gear(json!({"type": "worm"}))
+}
+
+/// The Worm page's section is drawn this many times its size, its side view `WORM_SIDE_SCALE`.
+pub(super) const WORM_SECTION_SCALE: f64 = 6.5;
+const WORM_SIDE_SCALE: f64 = 2.5;
+
+/// Worm: the dialog's worm, on the left cut through its axis over three leads (its upper half,
+/// from the bore up: `worm_profile` from `thread_section`), hatched, the tip land dimensioned on
+/// the third thread and the pitch line drawn; on the right seen from the side, its outline the axial
+/// section above and below the axis (half a lead apart), the thread at the pitch diameter on its
+/// front, the lead between two turns of one thread below it and the lead angle at the middle.
+pub fn worm() -> Result<Page, String> {
+    let spec = worm_gear()?;
+    let t = thread(&spec);
+    let (s, k) = (WORM_SECTION_SCALE, WORM_SIDE_SCALE);
+    let pitch = std::f64::consts::PI * t.m_x;
+    let bore = bore_cut_diameter(&spec.centre.bore, spec.print.bore_oversize) / 2.0;
+    // the section: three leads, the first thread half a pitch in
+    let span = 3.0 * t.lead;
+    let mut outline = vec![[0.0, bore * s]];
+    outline.extend(worm_profile(&spec, pitch / 2.0, 0.0, span).iter().map(|p| [p[0] * s, p[1] * s]));
+    outline.extend([[span * s, bore * s], [0.0, bore * s]]);
+    let mut picture = hatch(&outline, 5.0);
+    picture.push(line(outline, false));
+    picture.push(line(vec![[-4.0, t.r1 * s], [span * s + 4.0, t.r1 * s]], true));
+    picture.push(label(&format!("pitch diameter {} mm", num(2.0 * t.r1)), [-6.0, t.r1 * s + LABEL_HEIGHT / 2.0], Align::Right));
+    let third = pitch / 2.0 + 2.0 * pitch;
+    let corner = |side: f64| [(third + side * t.tip_land / 2.0) * s, t.ra1 * s];
+    let tip = dimension(corner(-1.0), corner(1.0), 6.0, &format!("tip {} mm", num(t.tip_land)));
+    picture.extend(relabelled(tip, [corner(1.0)[0] + 4.0, t.ra1 * s + 6.0 + LABEL_HEIGHT / 2.0], Align::Left));
+    picture.push(label(&format!("Section, {} times its size", num(s)), [span * s / 2.0, bore * s - CAPTION], Align::Centre));
+    // seen from the side: the axis at y0, the worm from x0; a thread at the front centred at
+    // axial u sits at u - hand lead / 4 on top and u + hand lead / 4 below
+    let length = spec.face_width;
+    let (x0, y0) = (span * s + GAP, t.ra1 * s / 2.0);
+    let middle = length / 2.0;
+    let quarter = t.hand * t.lead / 4.0;
+    let top = worm_profile(&spec, middle - quarter, 0.0, length);
+    let below = worm_profile(&spec, middle + quarter, 0.0, length);
+    let mut side: Vec<P> = top.iter().map(|p| [x0 + p[0] * k, y0 + p[1] * k]).collect();
+    side.extend(below.iter().rev().map(|p| [x0 + p[0] * k, y0 - p[1] * k]));
+    side.push(side[0]);
+    picture.push(line(side, false));
+    picture.push(line(vec![[x0 - 4.0, y0], [x0 + length * k + 4.0, y0]], true));
+    // the thread at the pitch diameter on the front, from the top (phi = -90°) to the bottom
+    let trace = |u: f64| -> Vec<P> {
+        let mut points: Vec<P> = (0..=16)
+            .map(|i| {
+                let phi = -FRAC_PI_2 + std::f64::consts::PI * i as f64 / 16.0;
+                [u + t.hand * t.lead / TAU * phi, -t.r1 * phi.sin()]
+            })
+            .collect();
+        if t.hand < 0.0 {
+            points.reverse();
+        }
+        clip_along(&points, 0, 0.0, length).into_iter().map(|p| [x0 + p[0] * k, y0 + p[1] * k]).collect()
+    };
+    let turns = (length / pitch).ceil() as i64 + 1;
+    for n in -turns..=turns {
+        let points = trace(middle + n as f64 * pitch);
+        if points.len() > 1 {
+            picture.push(line(points, false));
+        }
+    }
+    // the lead: from one turn of the middle thread to its next, where they leave the bottom
+    let low = y0 - t.r1 * k;
+    let foot = |u: f64| [x0 + (u + quarter) * k, low];
+    let drop = (t.ra1 - t.r1) * k + 6.0;
+    let lead = dimension(foot(middle), foot(middle + t.lead), -drop, &format!("lead {} mm", num(t.lead)));
+    picture.extend(relabelled(lead, [foot(middle + t.lead)[0] + 4.0, low - drop + LABEL_HEIGHT / 2.0], Align::Left));
+    // the lead angle at the middle: between the square to the axis and the thread
+    let vertex = [x0 + middle * k, y0];
+    let gamma = t.lead_angle.to_degrees();
+    let reach = t.ra1 * k + 22.0;
+    let up = 90.0 + t.hand * gamma;
+    // both drawn from above the worm, towards the vertex
+    let from_top = t.ra1 * k + 2.0;
+    let ray = |deg: f64, r: f64| [vertex[0] + r * deg.to_radians().cos(), vertex[1] + r * deg.to_radians().sin()];
+    picture.push(line(vec![ray(90.0, from_top), ray(90.0, reach)], true));
+    picture.push(line(vec![ray(up, from_top), ray(up, reach)], false));
+    let (from, to) = if t.hand > 0.0 { (90.0, up) } else { (up, 90.0) };
+    let angle = angle_dimension(vertex, from, to, reach - 5.0, &format!("lead angle {}°", num(gamma)));
+    picture.extend(relabelled(angle, [vertex[0] + 3.0, vertex[1] + reach - 3.0], Align::Left));
+    let bottom = extent_of(&picture).min[1];
+    picture.push(label(&format!("Side view, {} times its size", num(k)), [x0 + middle * k, bottom - CAPTION - 2.0], Align::Centre));
+    Ok(Page {
+        picture: centred(picture, PICTURE),
+        explanation: vec![
+            format!(
+                "A screw of {} to {} threads (starts); each turn moves a thread one lead: starts × axial pitch.",
+                WORM_STARTS_MIN, WORM_STARTS_MAX
+            ),
+            format!(
+                "More starts, or a smaller pitch diameter ({} to {} modules), make the lead angle steeper.",
+                num(WORM_DIAMETER_MODULES_MIN),
+                num(WORM_DIAMETER_MODULES_MAX)
+            ),
+            format!(
+                "Thread share ({} to {}): its part of the pitch. Hand: as a screw's. Up to {} leads long.",
+                num(THREAD_SHARE_MIN),
+                num(THREAD_SHARE_MAX),
+                num(WORM_TURNS_MAX)
+            ),
+            format!(
+                "For a {} mm nozzle keep the tip {} mm or more (two passes): m2 at 25° gives {} mm.",
+                num(THIN_THREAD_TIP / 2.0),
+                num(THIN_THREAD_TIP),
+                num(t.tip_land)
+            ),
+        ],
+        see_also: vec!["worm_drive", "helix"],
+    })
+}
+
+/// The rectangle the items take.
+fn extent_of(items: &[Item]) -> crate::manual::page::Rect {
+    items.iter().map(item_extent).reduce(|a, b| a.union(&b)).unwrap_or(crate::manual::page::Rect { min: [0.0; 2], max: [0.0; 2] })
 }

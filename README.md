@@ -11,7 +11,7 @@ A plugin for the SolidCraft CAD app that makes spur, helical, herringbone, doubl
 - **Mate:** pick a gear and get a partner that meshes with it beside it, on a crossed axis, as a ring around it or a pinion inside a ring, as a rack or a pinion on a rack, or stacked on the same shaft. Each partner is placed in mesh, its teeth between the picked gear's, linked by SolidCraft's joints so that driving one gear turns the whole train, and every parallel pair is checked for colliding teeth before it is built.
 - **Edit and List:** change a gear later without breaking its meshes: give a meshing gear other teeth and the gears it meshes with move to fit, still in mesh (what would break a mesh is refused); and list the gears, their settings, links and the ratio of each gear train.
 - **The ratio as you type:** while you change the teeth (or the ratio) in Mate Gear or Edit Gear, the field shows the ratio of the pair and of the whole train, for example `This pair: 38 : 20 = 1.9 : 1 · Whole train g1 → g3: 1.9 : 1, g3 turns the same way as g1 · g1 turns 1.9 times for each turn of g3`.
-- **A manual inside the app:** 31 illustrated pages, each drawn in the 3D view from the plugin's own geometry when you run the Manual, and removed again when you close it or build a gear; every dialog field names the page that explains it.
+- **A manual inside the app:** 33 illustrated pages, each drawn in the 3D view from the plugin's own geometry when you run the Manual, and removed again when you close it or build a gear; every dialog field names the page that explains it.
 - **Made for 3D printing:** backlash between the teeth, an oversize for printed bores, root fillets, a tooth chamfer on spur gears, and a warning for teeth too fine to print.
 
 ## Gallery
@@ -61,11 +61,11 @@ The full reference, with every field, reply, refusal and warning, and the tables
 Open it with **Gears › manual**; its dialog has one field, the Topic (the manifest titles the entry "Manual" and tells you to choose a topic and press Run; whether SolidCraft 0.52.0 shows that title and line in the dialog has not been seen yet). Choose a topic and press **Run**: the page is drawn in the 3D view, in the design's root component, beside your bodies (at the origin in an empty design, otherwise just clear of the bodies on the nearest side, never over or under them), and the camera turns square on to it, placed clear of the ribbon, the Browser and the History bar. A page is a title, a picture drawn from the plugin's own geometry (the gears on a page are ones Create Gear and Mate Gear would make, by the plugin's own rules), a short explanation and the related topics. The topics, grouped as in the list:
 
 - **Start:** Start here.
-- **Gear types:** Spur gear, Helical gear, Herringbone gear, Double helical gear, Ring gear, Rack.
+- **Gear types:** Spur gear, Helical gear, Herringbone gear, Double helical gear, Ring gear, Rack, Worm.
 - **Teeth:** Module, Teeth, Pressure angle, Addendum and dedendum, Profile shift, Backlash, Root fillet, Tooth chamfer.
 - **Size and shape:** Face width, Helix angle and hand, Groove width, Ring rim, Rack height and length, Position and axis.
 - **Centre:** Bore; Keyway; Hub, set screw and nut trap; Body: solid, spokes, holes.
-- **Working together:** Meshing side by side, Same shaft, Crossed helical gears, Pinion in a ring gear, Pinion on a rack, Editing linked gears.
+- **Working together:** Meshing side by side, Same shaft, Crossed helical gears, Pinion in a ring gear, Pinion on a rack, Worm drive, Editing linked gears.
 
 The first choice of the list, **Close the manual**, removes the page and returns the view to Home (the list opens on Start here).
 

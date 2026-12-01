@@ -64,6 +64,6 @@ pub fn start_here() -> Result<Page, String> {
             "Every field in Create, Mate and Edit names its page after \"Manual:\".".into(),
             "\"Close the manual\" or building a gear removes this page, unless you built something on it.".into(),
         ],
-        see_also: vec!["module", "teeth", "spur", "face_width", "bore"],
+        see_also: vec!["module", "teeth", "spur", "face_width", "bore", "worm"],
     })
 }
