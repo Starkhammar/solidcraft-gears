@@ -13,6 +13,7 @@ just test          # gear-math's tests (release) and gears-plugin's, the plugin 
 just fuel-check    # the heaviest pinned cases with two thirds of the manifest's fuel (the margin a run keeps)
 just hook-check    # the dialog hook through SolidCraft: its hints on the owner's train, and the largest design it reads with half its fuel
 just mesh-check    # turn a sample of mated pairs through a pitch on real solids (run it alone: about 40 minutes, timed studies)
+just wheel-check   # build the strong worm wheels at the corners of the region where they are offered, on real solids (run it alone: about ten minutes)
 just test-designs  # remake the .sc designs the test cases start from
 just manual-check  # every manual page as a kept run replacing a page, under 200 host calls and 3 s each; Close and Create remove the page
 just manual-pages  # draw the manual's pages headless to target/manual/<topic>.png (all, or the topics named), at the app window's aspect
@@ -42,6 +43,8 @@ The native tests take time in a debug build: on the development machine (8 cores
 
 No check sees the app's dialogs. Owner checks (reference/commands.md, "The dialog hook"): whether the app draws the ratio hint under Teeth (and Ratio) in Mate Gear and Edit Gear and clears it when there is nothing to say; whether the dialog's `values` carry the picked gear (`gear`, which Mate's hint needs) and the `gear_id` the Edit form is opened with (which Edit's hint and position need), as `plugin.run` does; and that the position the Edit form shows is unchanged by the hook. How long `component.list` takes in a design with hundreds of real components (bodies, features, sketches) is not measured against the hook's 250 ms: the checks use empty filler components, and 2,000 of them answered within a 101 ms run. A hook that ran over its 250 ms would fail a scripted create or mate as a whole (as an error or a lack of fuel does, both seen headless); `just hook-check` keeps a run of the largest design the hook reads at about 90 to 140 ms, entry included. The app's live preview of an edit that moves gears to fit new teeth has not been seen yet either (an owner check): headless, a preview run (`plugin.run` with `preview: true`) moves the gears as Run does, and the native test `the_preview_moves_as_the_run_does` holds the two to the same placements.
 
+`just wheel-check` builds the strong worm wheels of `gears/tests/wheels/` (the corners of the region where the strong wheel is offered: smallest and largest module, fewest and most teeth, 25° and 20°, 3 and 5 planes, and the turntable wheel; 1 start) through `plugin.run`, with a copy of the plugin built with the `wheel-check` feature, which lets Create make a worm wheel of its own (in the plugin only Mate makes one, from its worm, so no plugin case can build one alone). Each must build as one closed body of the volume and face count the case states. SolidCraft's kernel refuses some strong wheels for no reason the plugin can see beforehand, and a refused command ends the run (reference/commands.md, "The strong wheel's build table"), so the region is the build table's, and this check keeps its corners building. A change to the strong wheel's sections or its route needs it, run alone.
+
 Run `just mesh-check` on its own, not alongside `just test` or another SolidCraft run: each study has a time budget (`budget_s`), and a study that runs out of it before its last sample is reported UNFINISHED and fails the check (it is neither a pass nor a collision).
 
 ## The README's pictures
@@ -56,7 +59,7 @@ The pictures in `docs/images/` are made with what the repository already has; no
 
 - Every fact about SolidCraft that the code relies on is verified with `solidcraft-cli` first and recorded in [reference/commands.md](reference/commands.md), with the version it was verified on.
 - A limit lives once, in `crates/gear-math/src/limits.rs`; `validate`, the partner rules and the manual's pages use the constants, and tests hold each to the rule.
-- A geometry change needs `just mesh-check` as well as `just test`; run it alone.
+- A geometry change needs `just mesh-check` as well as `just test`, and a change to the worm wheel's `just wheel-check`; run each alone.
 - A change to a manual page: keep it within its text budget (520 characters, at most four explanation lines of 95), run `just manual-check` and look at the page from `just manual-pages`.
 - Every field of Create, Mate and Edit names the manual page that explains it (`Manual: <title>` at the end of its description), pinned in `FIELD_TOPICS` in `crates/gears-plugin/src/manifest.rs`.
 - British spelling (centre, colour, anticlockwise): the tests refuse the American forms in the descriptions and on the pages.

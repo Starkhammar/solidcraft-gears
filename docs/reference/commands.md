@@ -2005,3 +2005,104 @@ normal modules, `STRONG_WHEEL_BACKLASH_MIN` 0.1 mm (every pair built at 0.1 stay
 more apart), `SELF_HOLDING_LEAD_ANGLE` 6° (a literature figure, not measured). Not settled: why
 the 3- and 4-start strong wheels fail; the plain wheel with a 3- or 4-start worm (not built yet);
 `WORM_DIAMETER_MODULES_MAX` rests on the worm alone.
+
+### The strong wheel's build table
+
+Verified 2026-12-01 with `solidcraft-cli` 0.52.0, headless, by Gears' own build (`build_strong_wheel`)
+through `plugin.run create` of a copy built with the `wheel-check` feature (`just wheel-check`);
+scratch scripts outside the repository. Times are the whole `plugin.run` and indicative (another
+agent's checks ran on the machine part of the time).
+
+The route as the plugin runs it, in the wheel's frame: the radial profile `<id> Blank Profile`
+(`sketch.line` from (r_in, W) down, out along the lower face, up to where the throat begins, the
+throat `sketch.arc.center_point`, `sketch.line` back; drawn with `x_dir` towards space 0's centre
+and `y_dir` −z), `solid.revolve {sketch, axis: {origin, dir: z}, angle: 360/z, operation: new}`;
+per plane a sketch (root arc, right flank, outer arc, left flank), `solid.loft` as a body,
+`solid.pattern.circular {bodies, axis: {origin, dir}, count: 2, angle: 360/z}` (the copy is named
+`<body> (2)`), `solid.combine {operation: cut, tools: both}`, `solid.pattern.circular {bodies,
+axis, count: z, join: true}`, and a core cylinder 6 mm across joined when the bore does not take
+the sectors' inner circle (r 2.5) away. With the flanks fitted as the spike drew them (below) the
+turntable wheel (bore none) measured 62287.47 mm³, the spike's sector body (62051.85) plus the
+2.5 mm core, and 62032.62 mm³ with the 5 mm bore (cut 5.2); with the flanks the plugin draws,
+62290.17 mm³ (1623 faces, the same in repeated runs). A probe
+of the mid-plane at r2 (64 points across a pitch) finds space 0 centred where the plain wheel of
+the preview has it. Host calls of the wheel's teeth: 6 for the blank, 6 a plane, 4 (5 with the
+core), whatever the tooth count; the heaviest Edit run of a stored 80-tooth wheel of 5 planes
+with keyway, hub, set screw and nut trap is 63 calls (native test). The preview (the plain wheel)
+of the turntable wheel: 2.9 s.
+
+**Flanks through every point.** With the flanks drawn by `sketch.spline.fit_tolerance` (tolerance
+0.0005, which picks its own subset of the 61 points in each plane) SolidCraft refused 6 of the
+first 23 wheels: the loft ("SmBSplineSurface Control Net doubles back on itself", 5 planes:
+module 3 z24, module 5 z60 and z80), the cut ("Bad CurveCusp: extremely small radius of
+curvature", module 3 z80; 2 starts module 1.25 z40) and the join (module 3 z12). Drawn by
+`sketch.spline.fit_point` through every point, the same number in every plane, all seven of those
+built. The sections are 31 points a side, at radii i² / 30² of the way from the root to the outer
+radius (`RADII`); a natural cubic through them strays from the calculated side by at most 0.0025
+mm on the working flank (0.006 mm for module 5 at 12 teeth and 2 starts, at the base circle,
+where the involute meets the root's trochoid). Through 13 points the seven built too but the
+spline strays 0.02 mm; through 21 points one of them (module 3 z24) failed at the join.
+
+The table (d1 = 10 modules, backlash 0.1, bore none; the default width 0.5 d_a1 to 0.5 mm, and
+a second width; 3 planes up to 12 mm wide, 5 above; whole-run seconds, or where SolidCraft
+refused):
+
+| | z12 (z17 at 20°) | z24 | z40 | z60 | z80 |
+|---|---|---|---|---|---|
+| 25°/0.45, 1 start, m1.25 W7.5 | 10 | 40 | 46 | 53 | 58 |
+| m2 W12 | 17 | 35 | 62 | 67 | 73 |
+| m2 W15.5 (5 planes) | **cut** | 56 | 79 | 87 | 118 |
+| m3 W12 | 10 | 18 | 36 | 46 | 64 |
+| m3 W18 (5 planes) | 25 | 55 | 60 | 84 | 102 |
+| m5 W12 | 14 | 23 | 40 | 39 | 47 |
+| m5 W30 (5 planes) | 27 | 62 | 69 | 102 | 120 |
+| 20°/0.5, 1 start, m1.25 W7.5 | 13 | 15 | 26 | 31 | 47 |
+| m2 W12 | 15 | 21 | 37 | 43 | 61 |
+| m2 W15.5 (5 planes) | 26 | 53 | 76 | 88 | 86 |
+| m3 W12 | 15 | 23 | 30 | 39 | 61 |
+| m3 W18 (5 planes) | 22 | 34 | 52 | 77 | 74 |
+| m5 W12 | 17 | 22 | 39 | 40 | 48 |
+| m5 W30 (5 planes) | 26 | 41 | 70 | 82 | 97 |
+| 25°/0.45, 2 starts, m1.25 W7.5 | 12 | 19 | 38 | 48 | 63 |
+| m2 W12 | 16 | 38 | 57 | 73 | 96 |
+| m2 W15.5 (5 planes) | **cut** | **join** | 73 | 92 | **join** |
+| m3 W12 | 12 | 21 | 37 | 52 | 73 |
+| m3 W18 (5 planes) | 28 | 68 | 105 | **join** | 130 |
+| m5 W12 | 11 | 24 | 41 | 46 | 63 |
+| m5 W30 (5 planes) | 25 | 65 | **join** | 95 | 115 |
+| 20°/0.5, 2 starts, m1.25 W7.5 | 17 | 21 | **join** | 39 | 58 |
+| m2 W12 | 22 | 30 | **join** | 74 | 76 |
+| m2 W15.5 (5 planes) | 61 | **join** | 96 | 143 | 187 |
+| m3 W12 | 11 | 21 | 33 | 39 | 63 |
+| m3 W18 (5 planes) | 35 | **join** | 90 | 131 | 142 |
+| m5 W12 | 15 | 20 | 38 | 49 | 48 |
+| m5 W30 (5 planes) | 35 | 51 | 83 | 131 | 148 |
+
+Round the turntable wheel (module 2, d1 20, 25°, share 0.45, W 12, z40), one value changed at a
+time: z13, 20, 30, 36, 44, 50, 70; share 0.40, 0.42, 0.48, 0.50; 22°, 27°, 30°; d1 12, 16, 30,
+40; W 8; left hand. With 1 start all 20 built (16 to 68 s). With 2 starts 16 built and 4 were
+refused at the join: z36, share 0.50, d1 30 and W 8.
+
+So with 1 start SolidCraft built 89 of the 90 wheels tried (the one refused: module 2, z12, 5
+planes, at the cut), and with 2 starts 77 of 90: refusals at 3 planes as well as at 5, at every
+module, with nothing in common the plugin could test beforehand (z36 and z44 build, z40 at 20°
+does not; share 0.48 builds and 0.50 does not). Every refusal is SMLib's check of a boolean
+result (the join, or the cut), never of the space body itself.
+
+**Pairs on real solids** (the wheel by the plugin at its frame, turned on its joint so that space 0
+faces +x, the worm built and placed as the feasibility pairs were, linked worm-first; the exact
+distance by `inspect.clearance {min_volume: 0.01}` at each of the 19 samples of one pitch):
+
+- The turntable strong wheel (1 start, 3 planes, flanks through every point): no overlap, 0.025
+  to 0.038 mm apart (the feasibility pair with fitted flanks: 0.024 mm or more).
+  `motion.interference` refuses this pair ("body exceeds contact sweep tessellation budget").
+- The turntable wheel for a 2-start worm (3 planes; it builds): distance 0 at every sample, and
+  `inspect.interference` finds an overlap of 0.0027 mm³ over 2.5 mm² at the worm's root, across
+  the width: the teeth touch their worm. (The feasibility pair of 2 starts, 5 planes at 20°/0.5,
+  was 0.031 mm apart: between 3 planes the steeper thread's sides stray further than the
+  backlash leaves.)
+- The plain wheel with 1, 3 and 4 starts (module 2, d1 20, z40, 25°, share 0.45, 12 mm; the
+  plugin's plain wheel, a helical gear of helix γ): `motion.interference` clear, and 0.183 to
+  0.185, 0.148 to 0.162 and 0.125 to 0.142 mm apart (the play `plain_wheel_play` warns of: a
+  share of 0.45). Control: the 3-start pair with the wheel turned 4.5° (half a pitch) collides
+  at every sample (depth 2.04 mm). Plain wheels build in 4.3 to 4.7 s.

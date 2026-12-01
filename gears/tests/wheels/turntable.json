@@ -1,0 +1,16 @@
+{
+  "description": "Strong worm wheel, the turntable wheel (module 2, d1 20, 25°, share 0.45, 12 mm): 3 planes; built in 62 s when measured (docs/reference/commands.md, \"The strong wheel's build table\").",
+  "params": {
+    "module": 2,
+    "teeth": 40,
+    "starts": 1,
+    "worm_diameter": 20,
+    "pressure_angle": 25,
+    "thread_share": 0.45,
+    "bore_type": "none",
+    "face_width": 12.0,
+    "type": "worm_wheel"
+  },
+  "volume": 62290.1681,
+  "faces": 1623
+}

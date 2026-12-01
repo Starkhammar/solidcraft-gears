@@ -72,7 +72,7 @@ pub fn execute(host: &mut dyn Host, entry: &str, params: &Value) -> Result<Value
 fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     // parse_create, with a lone worm wheel refused before its values are checked
     let params = read_create(raw).map_err(EntryError::Invalid)?;
-    if params.spec.gear_type == GearType::WormWheel && params.gear_id.is_none() {
+    if params.spec.gear_type == GearType::WormWheel && params.gear_id.is_none() && !cfg!(feature = "wheel-check") {
         return Err(EntryError::Invalid(SpecError { field: "type", reason: LONE_WORM_WHEEL.into() }));
     }
     params.spec.validate().map_err(EntryError::Invalid)?;
@@ -729,6 +729,44 @@ pub(crate) mod tests {
             let changing: Vec<&String> = host.calls.iter().map(|(c, _)| c).filter(|c| !matches!(c.as_str(), "plugin.preview" | "storage.get")).collect();
             assert!(changing.is_empty(), "{type_before}: {changing:?}");
         }
+    }
+
+    /// A host holding gear g1 made by `create` and then stored as the worm wheel `wheel` (as Mate
+    /// will store one), for Edit's rebuild of it.
+    fn stored_wheel(wheel: &Value) -> FakeHost {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({})).unwrap();
+        let mut store = Store::load(&mut host).unwrap();
+        store.gears.get_mut("g1").unwrap().spec = read_create(wheel).unwrap().spec;
+        store.save(&mut host).unwrap();
+        host.calls.clear();
+        host
+    }
+
+    /// The heaviest strong wheel run: Edit of a stored wheel of 5 planes with every centre
+    /// feature a wheel takes (round bore with keyway, hub, set screw, nut trap), or with no bore
+    /// (the core joined). Its host calls are pinned, far under the 200-call margin; z24 and z80
+    /// take as many. A preview builds the plain wheel in fewer.
+    #[test]
+    fn the_heaviest_strong_wheel_run_takes_few_calls() {
+        let heavy = json!({"gear_id": "g1", "type": "worm_wheel", "teeth": 80, "face_width": 16, "keyway": true, "hub": true,
+                           "hub_diameter": 30, "hub_height": 8, "set_screw": "M3", "nut_trap": true});
+        let bare = json!({"gear_id": "g1", "type": "worm_wheel", "teeth": 80, "face_width": 16, "bore_type": "none"});
+        let count = |params: &Value, preview: bool| {
+            let mut host = stored_wheel(params);
+            host.preview = preview;
+            let reply = execute(&mut host, "create", params).unwrap();
+            assert_eq!(reply["body"], "g1 Gear");
+            let lofts = find(&host, "solid.loft").len();
+            assert_eq!(lofts, usize::from(!preview));
+            host.calls.len()
+        };
+        assert_eq!(count(&heavy, false), 63);
+        assert_eq!(count(&bare, false), 53);
+        let mut z24 = heavy.clone();
+        z24["teeth"] = json!(24);
+        assert_eq!(count(&z24, false), 63);
+        assert!(count(&heavy, true) < 63);
     }
 
     #[test]

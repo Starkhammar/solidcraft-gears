@@ -3,4 +3,5 @@
 pub mod assembly;
 pub mod centre;
 pub mod teeth;
+pub mod wheel;
 pub mod worm;

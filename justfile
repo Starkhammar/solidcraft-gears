@@ -494,3 +494,44 @@ mesh-check: build
         fi
     done
     if [ -n "$failed" ]; then echo "mesh check failed:$failed"; exit 1; fi
+
+# Strong worm wheels on real solids. Only Mate makes a worm wheel (from its worm), so no plugin
+# case builds one alone: a copy built with the `wheel-check` feature lets `create` make a lone
+# wheel. Each case in gears/tests/wheels/ is one wheel at the corners of the region where the
+# strong wheel is offered (docs/reference/commands.md, "The strong wheel's build table"), built
+# through `plugin.run`; it passes when SolidCraft builds it as one closed body of the volume and
+# face count it states (to 0.01 mm³). A strong wheel takes 10 s to a minute and a half; the
+# check takes about ten minutes. Run it alone, as mesh-check.
+wheel-check:
+    #!/bin/sh
+    set -e
+    cargo build --release --target wasm32-unknown-unknown -p gears-plugin --features wheel-check --target-dir target/wheel-check-build
+    pkg="$PWD/target/wheel-check/gears"
+    rm -rf target/wheel-check
+    mkdir -p "$pkg" target/wheel-check/runs
+    wasm-tools component new target/wheel-check-build/wasm32-unknown-unknown/release/gears_plugin.wasm -o "$pkg/gears.wasm"
+    cp -R gears/icons gears/plugin.json "$pkg/"
+    approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$pkg\"}" | jq -r .approval)
+    failed=""
+    for case in gears/tests/wheels/*.json; do
+        name=$(basename "$case" .json)
+        jq --arg path "$pkg" --arg approval "$approval" \
+            '[{command: "plugin.run", params: {path: $path, approval: $approval, entry: "create", preview: false, params: .params}},
+              {command: "inspect.measure", params: {bodies: ["g1 Gear"]}}]' "$case" > "target/wheel-check/runs/$name.json"
+        start=$(date +%s)
+        if ! solidcraft-cli run "target/wheel-check/runs/$name.json" --results --json-out "target/wheel-check/runs/$name.out" --quiet; then
+            echo "$name: BUILD FAILED (target/wheel-check/runs/$name.out)"
+            failed="$failed $name"
+            continue
+        fi
+        took=$(( $(date +%s) - start ))
+        if jq -e --slurpfile c "$case" '.[1].bodies as $b | ($b | length) == 1 and $b[0].closed
+                and (($b[0].volume_mm3 - $c[0].volume) | fabs) < 0.01 and $b[0].faces == $c[0].faces' \
+                "target/wheel-check/runs/$name.out" > /dev/null; then
+            echo "$name: built, $(jq '.[1].bodies[0].volume_mm3' "target/wheel-check/runs/$name.out") mm³ (${took} s)"
+        else
+            echo "$name: WRONG BODY $(jq -c '[.[1].bodies[] | {name, volume_mm3, faces, closed}]' "target/wheel-check/runs/$name.out")"
+            failed="$failed $name"
+        fi
+    done
+    if [ -n "$failed" ]; then echo "wheel-check failed:$failed"; exit 1; fi

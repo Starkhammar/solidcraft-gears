@@ -67,6 +67,9 @@ pub struct FakeHost {
     /// The user's own bodies in the root, with their plan boxes [min x, min y, max x, max y]
     /// (`component.list` lists them on the root; `inspect.measure {within}` finds them).
     pub root_bodies: Vec<(String, [f64; 4])>,
+    /// A command that fails as SolidCraft's kernel refuses a result: its name and which of its
+    /// calls (1 for the first) fails, with SMLib's message.
+    pub fail: Option<(String, usize)>,
     components: u64,
     sketches: u64,
     features: u64,
@@ -190,6 +193,11 @@ impl FakeHost {
 #[cfg(test)]
 impl Host for FakeHost {
     fn run(&mut self, command: &str, params: Value) -> Result<Value, HostError> {
+        if let Some((failing, nth)) = &self.fail {
+            if failing == command && self.calls.iter().filter(|(c, _)| c == command).count() + 1 == *nth {
+                return self.refuse(command, params, "SMLib's check refuses the result: 80 failed tests: Bad CurveCusp".into());
+            }
+        }
         let reply = match command {
             "sketch.create" => {
                 // A sketch's name is unique in the whole design (2026-11-30, commands.md).
@@ -207,7 +215,7 @@ impl Host for FakeHost {
                 self.curves.clear();
                 json!({"sketch": self.sketches, "name": params["name"]})
             }
-            "sketch.spline.fit_tolerance" => self.new_curves("s", 1),
+            "sketch.spline.fit_tolerance" | "sketch.spline.fit_point" => self.new_curves("s", 1),
             "sketch.arc.center_point" => self.new_curves("a", 1),
             "sketch.circle.center" => self.new_curves("c", 1),
             "sketch.polygon.circumscribed" => self.new_curves("l", 6),

@@ -27,6 +27,18 @@ pub fn bore_cut_diameter(bore: &Bore, oversize: f64) -> f64 {
     }
 }
 
+/// The radius of the largest circle about the axis inside the bore as it is cut, with the
+/// oversize: a round bore's radius, the flat of a D bore, half a hex's size across the flats; 0
+/// without a bore.
+pub fn bore_inner_radius(bore: &Bore, oversize: f64) -> f64 {
+    match *bore {
+        Bore::None => 0.0,
+        Bore::Round { d } => (d + oversize) / 2.0,
+        Bore::D { d, flat_depth } => (d + oversize) / 2.0 - flat_depth,
+        Bore::Hex { across_flats } => (across_flats + oversize) / 2.0,
+    }
+}
+
 /// Distance from the axis to the bore's wall on the set screw's side, as the nut trap's slot is
 /// centred from it: the radius of a round bore, the flat of a D bore (which faces the screw), and
 /// for a hex the corner radius, although a flat of the hex faces the screw (its wall there is at

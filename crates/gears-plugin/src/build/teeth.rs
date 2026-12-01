@@ -8,7 +8,9 @@ use crate::host::{Host, HostError, HostErrorKind};
 use gear_math::dims::{cyl_dims, ring_outer_radius, ring_virtual};
 use gear_math::outline::{tooth_segments, Seg};
 use gear_math::rack::{rack_length, rack_points, rack_shear};
-use gear_math::spec::{Form, GearSpec, GearType};
+use gear_math::spec::{Form, GearSpec, GearType, WheelKind};
+use gear_math::wheel_sections::strong_wheel_seconds;
+use gear_math::worm::plain_wheel;
 use serde_json::{json, Value};
 
 /// How closely a fitted spline follows its points, in mm.
@@ -62,12 +64,17 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
     match spec.gear_type {
         GearType::Rack => return build_rack(host, id, spec, frame),
         GearType::Worm => return super::worm::build_worm(host, id, spec, frame),
-        // Made by Mate from its worm, in a later version: `create` refuses a lone wheel.
+        // The strong wheel takes SolidCraft 20 s to a minute and a half: a preview shows the plain
+        // wheel (seconds), the Run builds the strong one.
         GearType::WormWheel => {
-            return Err(HostError {
-                kind: HostErrorKind::CommandFailed,
-                message: format!("gear {id}: this version of Gears cannot build a worm wheel"),
-            })
+            if spec.wheel_kind == WheelKind::Strong && !preview {
+                return super::wheel::build_strong_wheel(host, id, spec, frame);
+            }
+            let mut built = build_teeth(host, id, &plain_wheel(spec), frame, preview)?;
+            if spec.wheel_kind == WheelKind::Strong {
+                built.notes.push(json!({"code": "strong_wheel_on_run", "message": strong_wheel_on_run(spec)}));
+            }
+            return Ok(built);
         }
         _ => {}
     }
@@ -164,6 +171,14 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
         chamfer(host, id, frame, &mut built, d.tip_r, width, shape.print.tooth_chamfer)?;
     }
     Ok(built)
+}
+
+/// The note of a preview of a strong wheel: the plain wheel stands in, and how long the Run takes.
+pub(crate) fn strong_wheel_on_run(spec: &GearSpec) -> String {
+    format!(
+        "the preview shows the plain wheel; Run calculates the strong wheel (about {} s)",
+        strong_wheel_seconds(spec)
+    )
 }
 
 /// A rack: its whole outline ([`rack_points`]: along +x from the frame's origin, teeth towards

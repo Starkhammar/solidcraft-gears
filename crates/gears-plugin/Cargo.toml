@@ -11,6 +11,9 @@ crate-type = ["cdylib", "rlib"]
 # `just hook-check` only: the entries echo what the dialog hook answered instead of building, and
 # can seed a large design's gears data (crate::dialog::sample_store).
 hook-echo = []
+# `just wheel-check` only: `create` makes a worm wheel of its own (in the plugin only Mate makes
+# one), so that strong wheels can be built on real solids without their worm.
+wheel-check = []
 
 [dependencies]
 gear-math = { path = "../gear-math" }

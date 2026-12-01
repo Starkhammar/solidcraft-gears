@@ -36,8 +36,11 @@ use std::f64::consts::PI;
 const SAMPLES: usize = 400;
 /// Ternary steps that refine the best sample, within one sample step of it.
 const REFINE_STEPS: usize = 80;
-/// A section's radii are i² / RADII² of the way from the root to the outer radius, i = 0..=RADII.
-const RADII: usize = 60;
+/// A section's radii are i² / RADII² of the way from the root to the outer radius, i = 0..=RADII:
+/// 31 points a side, which the builder draws as a spline through every one of them (the same
+/// number in every plane, so that SolidCraft's loft gets sections of one structure; commands.md,
+/// "The strong wheel's build table").
+pub const RADII: usize = 30;
 
 #[cfg(test)]
 thread_local! {
@@ -184,9 +187,9 @@ pub struct Section {
     /// The radius the space is drawn out to: the outer radius r2 + `WHEEL_OUTER_ADDENDUM` m_n,
     /// plus 1 mm, so that the cutter passes the blank.
     pub r_out: f64,
-    /// The side at the larger angle (counter-clockwise), from r_root to r_out: 61 points (x, y).
+    /// The side at the larger angle (counter-clockwise), from r_root to r_out: 31 points (x, y).
     pub right: Vec<[f64; 2]>,
-    /// The side at the smaller angle, from r_root to r_out: 61 points (x, y).
+    /// The side at the smaller angle, from r_root to r_out: 31 points (x, y).
     pub left: Vec<[f64; 2]>,
 }
 
@@ -221,10 +224,9 @@ pub fn widest_strong_wheel(wheel: &GearSpec) -> f64 {
 /// circle of radius R_t = r_f1 + c (the worm's root and the root clearance) about the worm's axis,
 /// where it lies inside the outer radius r_e; r_e elsewhere.
 pub fn wheel_tip_radius(wheel: &GearSpec, h: f64) -> f64 {
-    let t = thread(wheel);
     let g = generating(wheel);
     let r_e = outer_radius(wheel);
-    let r_t = t.rf1 + (wheel.dedendum - wheel.addendum) * t.m_n;
+    let r_t = throat_radius(wheel);
     if h.abs() < r_t {
         (g.a - (r_t * r_t - h * h).sqrt()).min(r_e)
     } else {
@@ -232,10 +234,75 @@ pub fn wheel_tip_radius(wheel: &GearSpec, h: f64) -> f64 {
     }
 }
 
+/// The throat's radius R_t = r_f1 + c about the worm's axis: the worm's root and the root clearance.
+fn throat_radius(wheel: &GearSpec) -> f64 {
+    let t = thread(wheel);
+    t.rf1 + (wheel.dedendum - wheel.addendum) * t.m_n
+}
+
+/// The hollow of the strong wheel's blank in its radial profile, in (r, z), z from the wheel's
+/// lower face: the throat circle (centre (a, width / 2), radius R_t) from `from` (the lower end)
+/// to `to` (the upper end), through its innermost point (a − R_t, width / 2).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThroatArc {
+    pub centre: [f64; 2],
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+}
+
+/// The radial profile of the strong wheel's blank, in the plane through its axis, as (r, z) with z
+/// from the lower face (0 .. width): from (r_in, width) down the inner side, out along the lower
+/// face, up the outer side, which is r_e (`outer_radius`) hollowed by the throat where the throat
+/// lies inside it (`wheel_tip_radius`), and back along the upper face to (r_in, width). Revolved
+/// one tooth pitch about the axis it makes one sector of the wheel with its hollowed tops.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlankProfile {
+    /// The polyline before the throat (or the whole closed outline when there is none).
+    pub before: Vec<[f64; 2]>,
+    pub throat: Option<ThroatArc>,
+    /// The polyline after the throat, back to the first point (empty when there is none).
+    pub after: Vec<[f64; 2]>,
+}
+
+/// The blank's profile of `wheel` from radius `r_in` (see [`BlankProfile`]).
+pub fn blank_profile(wheel: &GearSpec, r_in: f64) -> BlankProfile {
+    let g = generating(wheel);
+    let (r_e, r_t, w) = (outer_radius(wheel), throat_radius(wheel), wheel.face_width);
+    let mid = w / 2.0;
+    let gap = g.a - r_e;
+    if r_t <= gap {
+        let before = vec![[r_in, w], [r_in, 0.0], [r_e, 0.0], [r_e, w], [r_in, w]];
+        return BlankProfile { before, throat: None, after: Vec::new() };
+    }
+    // where the throat meets r_e, above and below the mid-plane
+    let half = (r_t * r_t - gap * gap).sqrt();
+    let centre = [g.a, mid];
+    if half < mid {
+        let (from, to) = ([r_e, mid - half], [r_e, mid + half]);
+        BlankProfile {
+            before: vec![[r_in, w], [r_in, 0.0], [r_e, 0.0], from],
+            throat: Some(ThroatArc { centre, from, to }),
+            after: vec![to, [r_e, w], [r_in, w]],
+        }
+    } else {
+        // the throat reaches both faces
+        let x = g.a - (r_t * r_t - mid * mid).sqrt();
+        let (from, to) = ([x, 0.0], [x, w]);
+        BlankProfile { before: vec![[r_in, w], [r_in, 0.0], from], throat: Some(ThroatArc { centre, from, to }), after: vec![to, [r_in, w]] }
+    }
+}
+
 /// The angle of the centre of tooth space 0 at the mid-plane, in the wheel's frame: where the
 /// plain wheel has it, π / z2 + `mid_twist` of the plain wheel.
 pub fn space_zero_angle(wheel: &GearSpec) -> f64 {
     PI / wheel.teeth as f64 + mid_twist(&plain_wheel(wheel))
+}
+
+/// About how long SolidCraft takes to build the strong `wheel`, seconds, rounded up to 5 s:
+/// `STRONG_WHEEL_SECONDS_PER_TOOTH` for its planes, times its teeth.
+pub fn strong_wheel_seconds(wheel: &GearSpec) -> u32 {
+    let per_tooth = STRONG_WHEEL_SECONDS_PER_TOOTH[usize::from(plane_count(wheel.face_width) > 3)];
+    ((per_tooth * wheel.teeth as f64 / 5.0).ceil() * 5.0) as u32
 }
 
 /// The tooth space 0 of `wheel` in each of its planes (`station_heights`), from the lowest up, as
@@ -327,10 +394,9 @@ fn tooth_at(wheel: &GearSpec, g: &Generating, h: f64, r: f64) -> f64 {
 /// again on the outer cylinder, so it is thinnest where the hollow meets the cylinder; taken there
 /// and at 25 heights evenly from one face to the other.
 pub fn wheel_tip_land(wheel: &GearSpec) -> f64 {
-    let t = thread(wheel);
     let g = generating(wheel);
     let half = wheel.face_width / 2.0;
-    let r_t = t.rf1 + (wheel.dedendum - wheel.addendum) * t.m_n;
+    let r_t = throat_radius(wheel);
     let corner = (r_t * r_t - (g.a - outer_radius(wheel)).powi(2)).max(0.0).sqrt();
     (0..=TIP_HEIGHTS)
         .map(|i| -half + wheel.face_width * i as f64 / TIP_HEIGHTS as f64)
@@ -709,13 +775,13 @@ mod tests {
             let sections = wheel_sections(&wheel);
             assert_eq!(sections.len(), plane_count(wheel.face_width));
             for s in &sections {
-                assert_eq!((s.right.len(), s.left.len()), (61, 61));
+                assert_eq!((s.right.len(), s.left.len()), (RADII + 1, RADII + 1));
                 assert!(s.r_root < s.r_tip && s.r_tip < s.r_out, "{} {} {}", s.r_root, s.r_tip, s.r_out);
                 // both sides start on the root circle and end on the outer one
                 for side in [&s.right, &s.left] {
                     let r = |p: &[f64; 2]| p[0].hypot(p[1]);
                     assert!((r(&side[0]) - s.r_root).abs() < 1e-9);
-                    assert!((r(&side[60]) - s.r_out).abs() < 1e-9);
+                    assert!((r(&side[RADII]) - s.r_out).abs() < 1e-9);
                 }
             }
         }
@@ -729,6 +795,38 @@ mod tests {
         assert!((wheel_tip_radius(&wheel, 8.1) - 42.985112).abs() < 1e-6);
     }
 
+    /// The blank's outer side is `wheel_tip_radius` across the face: r_e, hollowed by the throat
+    /// (centre (a, W/2), radius R_t 8.009926) between W/2 ∓ 3.8666; a narrow wheel is hollowed from
+    /// face to face; a closed outline either way.
+    #[test]
+    fn the_blank_profile_follows_the_tip_radius() {
+        // to the 6 decimals the figures are given to (the corner's height to 1e-5)
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-5, "{a} != {b}");
+        let wheel = turntable_wheel(40, None);
+        let p = blank_profile(&wheel, 2.5);
+        let arc = p.throat.clone().unwrap();
+        let half = (8.009926_f64.powi(2) - (50.0 - 42.985112_f64).powi(2)).sqrt();
+        assert_eq!(&p.before[..3], &[[2.5, 12.0], [2.5, 0.0], [outer_radius(&wheel), 0.0]]);
+        close(arc.centre[0], 50.0);
+        close(arc.centre[1], 6.0);
+        for (end, z) in [(arc.from, 6.0 - half), (arc.to, 6.0 + half)] {
+            close(end[0], 42.985112);
+            close(end[1], z);
+            close(wheel_tip_radius(&wheel, end[1] - 6.0), end[0]);
+            close((end[0] - 50.0).hypot(end[1] - 6.0), 8.009926);
+        }
+        assert_eq!((p.before.last(), p.after.first()), (Some(&arc.from), Some(&arc.to)));
+        assert_eq!(&p.after[1..], &[[outer_radius(&wheel), 12.0], [2.5, 12.0]]);
+        // 6 mm wide: the throat reaches both faces, at the tip radius there
+        let narrow = turntable_wheel(40, Some(6.0));
+        let p = blank_profile(&narrow, 2.5);
+        let arc = p.throat.unwrap();
+        close(arc.from[0], wheel_tip_radius(&narrow, -3.0));
+        assert_eq!((arc.from[1], arc.to[1], arc.from[0]), (0.0, 6.0, arc.to[0]));
+        assert!(arc.from[0] < outer_radius(&narrow));
+        assert_eq!((p.before, p.after), (vec![[2.5, 6.0], [2.5, 0.0], arc.from], vec![arc.to, [2.5, 6.0]]));
+    }
+
     #[test]
     fn sections_take_milliseconds() {
         for (wheel, planes) in [(turntable_wheel(40, None), 3), (turntable_wheel(80, Some(16.0)), 5)] {
@@ -739,9 +837,9 @@ mod tests {
             let calls = flank_calls() - calls;
             assert_eq!(sections.len(), planes);
             // The work is fixed: per radius 401 samples and two refinements of 2 × 80 + 1
-            // evaluations, 61 radii a plane.
+            // evaluations, 31 radii a plane.
             let per_plane = (RADII as u64 + 1) * ((SAMPLES as u64 + 1) + 2 * (2 * REFINE_STEPS as u64 + 1));
-            assert_eq!(per_plane, 44_103);
+            assert_eq!(per_plane, 22_413);
             assert!(calls <= planes as u64 * per_plane, "{calls}");
             assert!(took.as_millis() < 50, "{planes} planes took {took:?}");
             println!("{planes} planes: {took:?}, {calls} flank evaluations");

@@ -111,6 +111,9 @@ pub const WHEEL_PLANE_OVERREACH: f64 = 0.3;
 pub const WHEEL_OUTER_ADDENDUM: f64 = 1.5;
 /// The least backlash of a strong wheel, mm: every pair built at 0.1 stayed 0.024 mm apart or more.
 pub const STRONG_WHEEL_BACKLASH_MIN: f64 = 0.1;
+/// About how long SolidCraft takes to build a strong wheel, seconds a tooth, with 3 planes and with
+/// 5 (most of it the union of the sectors; quoted by the preview's note, rounded up to 5 s).
+pub const STRONG_WHEEL_SECONDS_PER_TOOTH: [f64; 2] = [1.2, 1.6];
 /// The lead angle under which a worm is likely to hold its wheel, degrees (a literature figure,
 /// not measured; quoted by the manual's caution).
 pub const SELF_HOLDING_LEAD_ANGLE: f64 = 6.0;
