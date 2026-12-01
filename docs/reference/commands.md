@@ -1941,11 +1941,12 @@ package; the manual plan's Appendix V0 to V8, and what its tasks measured). The 
   makes `plugin.inspect` fail with "plugin: invalid manifest field description: requires at most
   240 printable characters", and `plugin check` reports it as an error ("description: requires
   at most 240 printable characters", fix: "longer help goes in a README in the package").
-- `just zip` makes `gearwright.zip` (`gears.zip` up to 0.3.0) with `plugin.json`, `gears.wasm` and
-  `icons/`; `plugin check gearwright.zip` accepts it. The zip's name is free: the folder installed
-  is named by the manifest's id, `gears` (verified 2026-12-01, solidcraft-cli 0.53.0).
+- `just zip` makes `gears.zip` with `plugin.json`, `gears.wasm` and `icons/`; `plugin check
+  gears.zip` accepts it. The folder installed is named by the manifest's id, `gears`, whatever the
+  zip is called (verified 2026-12-01, solidcraft-cli 0.53.0, with a copy named `gearwright.zip`);
+  the zip keeps the id's name, not the shown name Gearwright, for updates (see "Install from URL").
 - Install into a scratch folder: `solidcraft-cli --plugins-dir DIR exec plugin.install
-  '{"path": "<abs>/gearwright.zip", "dry_run": true}'` (writes nothing, returns `approval` and `archive`), then
+  '{"path": "<abs>/gears.zip", "dry_run": true}'` (writes nothing, returns `approval` and `archive`), then
   the same without `dry_run` and with both hashes: `"installed": true`, `DIR/gears/` holds the files.
 
 ## The name and the id
@@ -2010,7 +2011,13 @@ Verified 2026-12-01 with `solidcraft-cli` 0.53.0, headless, dry runs into a scra
   refused ("the package names a different GitHub repository for updates").
 - Installing a local `.zip` over a URL install records no repository unless `repository` is given
   (`plugin.install`'s "Preserve the reviewed GitHub owner/repo when installing an update from a
-  local archive"): the dry run of `gearwright.zip` over the installed 0.3.0 gave `"repository": null`.
+  local archive"): the dry run of the 0.4.0 package over the installed 0.3.0 gave `"repository": null`.
+- **The rule this plugin follows**, as found: a release for Install from URL and for updates is a
+  stable release with a version tag (`v0.4.0`), holding exactly one plugin `.zip`, with a sha256
+  digest, named `<id>.zip` or `<id>-<version>.zip`: here `gears.zip`, as 0.3.0's was, so that a
+  0.3.0 installed from its repository is offered 0.4.0. Verified: the latest release, the single
+  zip and the install of a `gears.zip` by URL. Not verified: the update offer itself (it runs in
+  the app only, documented for 0.49), and whether a single zip named otherwise installs by URL.
 
 ## Worm gears (0.4.0 feasibility)
 

@@ -329,11 +329,12 @@ hook-check: build
 icons:
     python3 tools/icons/icons.py gears/icons
 
-# The package for Install plugin…: gearwright.zip, named for the plugin as it shows; inside it the
-# folder's files as they are (the id, and so the folder SolidCraft installs it to, stays gears).
+# The package for Install plugin… and the release: gears.zip, named for the plugin's id, not its
+# shown name (Gearwright): SolidCraft offers a release as an update only when its asset is named
+# <id>.zip or <id>-<version>.zip (docs/reference/commands.md, "Install from URL").
 zip: build
-    rm -f gearwright.zip
-    cd gears && zip -r ../gearwright.zip plugin.json gears.wasm icons
+    rm -f gears.zip
+    cd gears && zip -r ../gears.zip plugin.json gears.wasm icons
 
 # Scripts that run the manual entry as a preview, target/manual/<topic>.json, for the topics given
 # or for every page of the manifest's manual entry (a preview draws the page as Run does; the

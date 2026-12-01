@@ -18,7 +18,7 @@ just test-designs  # remake the .sc designs the test cases start from
 just manual-check  # every manual page as a kept run replacing a page, under 200 host calls and 3 s each; Close and Create remove the page
 just manual-pages  # draw the manual's pages headless to target/manual/<topic>.png (all, or the topics named), at the app window's aspect
 just icons         # draw every icon in gears/icons/ with tools/icons/icons.py (isometric, the app's palette)
-just zip           # build, then make gearwright.zip for Install plugin...
+just zip           # build, then make gears.zip for Install plugin...
 ```
 
 ## Checks
@@ -66,7 +66,7 @@ The pictures in `docs/images/` are made with what the repository already has; no
 
 ## Working on Gearwright
 
-- The plugin is named Gearwright (it was called Gears up to 0.3.0), and only what a person reads says so: the manifest's `name` and ribbon label, the messages, the documents and the package `gearwright.zip`. Its id `gears` stays, with all that designs and scripts know it by: the entry ids (`gears.create` and so on), the folder a design keeps the plugin's data in (`plugins/gears/`), the storage keys, the names it writes into designs (`g1 Gear`, `g1 Axis`, `Manual Picture` ...), and the folder and crate names. Changing any of them would leave the designs made so far behind. `manifest::the_plugin_shows_as_gearwright_and_keeps_the_id_gears` pins the manifest, and `manifest::the_plugins_messages_name_it_gearwright` keeps the old name out of the messages.
+- The plugin is named Gearwright (it was called Gears up to 0.3.0), and only what a person reads says so: the manifest's `name` and ribbon label, the messages and the documents. Its id `gears` stays, with all that designs and scripts know it by: the entry ids (`gears.create` and so on), the folder a design keeps the plugin's data in (`plugins/gears/`), the storage keys, the names it writes into designs (`g1 Gear`, `g1 Axis`, `Manual Picture` ...), the folder and crate names, and the package `gears.zip` (SolidCraft offers a release as an update only when its asset is named `<id>.zip` or `<id>-<version>.zip`). Changing any of them would leave the designs made so far behind. `manifest::the_plugin_shows_as_gearwright_and_keeps_the_id_gears` pins the manifest, and `manifest::the_plugins_messages_name_it_gearwright` keeps the old name out of the messages.
 
 - Every fact about SolidCraft that the code relies on is verified with `solidcraft-cli` first and recorded in [reference/commands.md](reference/commands.md), with the version it was verified on.
 - A limit lives once, in `crates/gear-math/src/limits.rs`; `validate`, the partner rules and the manual's pages use the constants, and tests hold each to the rule.

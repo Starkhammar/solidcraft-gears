@@ -48,8 +48,8 @@ This route was checked headless only: `solidcraft-cli` 0.53.0 installs from a re
 
 **From a .zip:**
 
-1. Download the `.zip` from the [latest release](https://github.com/Starkhammar/solidcraft-gearwright/releases/latest), or build `gearwright.zip` with `just zip` (see [Build and test](#build-and-test)).
-2. In SolidCraft open **Preferences › Plugins**, choose **Install plugin…** and pick the `.zip`.
+1. Download `gears.zip` from the [latest release](https://github.com/Starkhammar/solidcraft-gearwright/releases/latest), or build it with `just zip` (see [Build and test](#build-and-test)); the file keeps the plugin's internal name, `gears`.
+2. In SolidCraft open **Preferences › Plugins**, choose **Install plugin…** and pick `gears.zip`.
 3. Read the confirmation screen and click **Install**. No restart is needed.
 
 Installed over Gears 0.3.0, the confirmation says that it replaces the installed Gears 0.3.0 (seen in a dry run with `solidcraft-cli` 0.53.0): it is the same plugin, its id still `gears`, so the designs made with Gears keep working. It asks for approval again, since it uses more of SolidCraft than 0.3.0 did (see [versions](docs/versions.md)).
@@ -125,7 +125,7 @@ just wheel-check   # build strong worm wheels at the corners of their tested siz
 just manual-check  # every manual page through the plugin, kept, replacing a page: under 200 host calls and 3 s each; Close and Create remove it
 just manual-pages  # draw the manual's pages to target/manual/<topic>.png
 just icons         # draw the icons in gears/icons/
-just zip           # build, then make gearwright.zip for Install plugin…
+just zip           # build, then make gears.zip for Install plugin…
 ```
 
 What each check proves, the test sample, timings and the rules for working on the code: [docs/development.md](docs/development.md). Verified SolidCraft command behaviour: [docs/reference/commands.md](docs/reference/commands.md).
