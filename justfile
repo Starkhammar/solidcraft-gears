@@ -129,7 +129,7 @@ ring-hand-check: build
 
 # The dialog hook through SolidCraft (commands.md, "The dialog hook"). A script's plugin.run calls
 # an entry's hook once before the entry, with the params given and the schema defaults; its hints
-# reach no reply, so this check builds a copy of Gears with the `hook-echo` feature, whose create
+# reach no reply, so this check builds a copy of the plugin with the `hook-echo` feature, whose create
 # and mate declare one more field, `probe`: the hook also sets its default to the hint it gives
 # (`teeth: ...` or `ratio: ...`, `none` with no hint, then ` | at x, y, z, axis` when it gives
 # Edit's position), and the entries reply with it instead of building. On owner-train.sc: Mate on
@@ -194,7 +194,7 @@ hook-check: build
     # the hook offers a worm, as its default, and the wheel's 40 teeth by the schema's conditional
     # default that follows it (the entry's params; the hook ran once, before, on the schema's
     # default Meshes with, so its hint is for that); asked to mesh, SolidCraft refuses the run
-    # before Gears runs, naming the field
+    # before the plugin runs, naming the field
     run "$half" "$ah" mate '{"gear_id": "g1"}' | jq -s '{commands: .}' > worm-default.json
     solidcraft-cli run worm-default.json --in ../../gears/tests/worm-drive.sc --results --json-out worm-default.out --quiet
     if jq -e '.[0].result.relation == "worm_drive" and .[0].result.teeth == 40' worm-default.out > /dev/null; then
@@ -212,7 +212,7 @@ hook-check: build
     else
         echo "hook: FAILED, a worm asked to mesh: $(cat worm-meshes.err)"; exit 1
     fi
-    # a 2-start worm (its wheel deleted, then given 2 starts by Gears itself) with no relation:
+    # a 2-start worm (its wheel deleted, then given 2 starts by the plugin itself) with no relation:
     # Worm drive and the plain wheel, worked out in the same reply, not the schema's strong one
     gears="$(cd ../../gears && pwd)"; ag=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
     { echo '{"command": "component.delete", "params": {"component": "Worm wheel m2 z40 (g2)"}}'
@@ -329,9 +329,11 @@ hook-check: build
 icons:
     python3 tools/icons/icons.py gears/icons
 
+# The package for Install plugin…: gearwright.zip, named for the plugin as it shows; inside it the
+# folder's files as they are (the id, and so the folder SolidCraft installs it to, stays gears).
 zip: build
-    rm -f gears.zip
-    cd gears && zip -r ../gears.zip plugin.json gears.wasm icons
+    rm -f gearwright.zip
+    cd gears && zip -r ../gearwright.zip plugin.json gears.wasm icons
 
 # Scripts that run the manual entry as a preview, target/manual/<topic>.json, for the topics given
 # or for every page of the manifest's manual entry (a preview draws the page as Run does; the
