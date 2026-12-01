@@ -153,8 +153,8 @@ mod tests {
         spec
     }
 
-    /// The spike's pair: module 2, 1 start, pitch diameter 18, 20°, share 0.5, 15 mm wide.
-    fn spike_wheel() -> GearSpec {
+    /// The feasibility build's pair: module 2, 1 start, pitch diameter 18, 20°, share 0.5, 15 mm wide.
+    fn feasibility_wheel() -> GearSpec {
         wheel(json!({"worm_diameter": 18, "pressure_angle": 20, "thread_share": 0.5, "face_width": 15}))
     }
 
@@ -220,8 +220,8 @@ mod tests {
         assert!(built.notes.is_empty() && built.extra_bodies.is_empty());
         // the 5 mm bore (cut 5.2) takes the sectors' inner circle away: no core
         assert!(calls(&host, "solid.cylinder").is_empty());
-        // the spike's 15 mm wheel: 5 planes
-        let (built, _) = build(&spike_wheel());
+        // the feasibility build's 15 mm wheel: 5 planes
+        let (built, _) = build(&feasibility_wheel());
         assert_eq!(built.sketches.iter().filter(|s| s.starts_with("g2 Space ")).count(), 5);
     }
 
@@ -370,7 +370,7 @@ mod tests {
             assert_eq!((spec.wheel_kind.clone(), spec.validate()), (gear_math::spec::WheelKind::Strong, Ok(())), "{case}");
             count += 1;
         }
-        assert_eq!(count, 6);
+        assert_eq!(count, 7);
         let field = |more: Value| {
             let mut params = json!({"type": "worm_wheel", "teeth": 40, "face_width": 12, "pressure_angle": 25});
             params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());

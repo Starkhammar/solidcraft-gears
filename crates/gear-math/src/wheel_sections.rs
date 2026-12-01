@@ -299,10 +299,11 @@ pub fn space_zero_angle(wheel: &GearSpec) -> f64 {
 }
 
 /// About how long SolidCraft takes to build the strong `wheel`, seconds, rounded up to 5 s:
-/// `STRONG_WHEEL_SECONDS_PER_TOOTH` for its planes, times its teeth.
+/// `STRONG_WHEEL_SECONDS_BASE` plus `STRONG_WHEEL_SECONDS_PER_TOOTH` times its teeth, for its planes.
 pub fn strong_wheel_seconds(wheel: &GearSpec) -> u32 {
-    let per_tooth = STRONG_WHEEL_SECONDS_PER_TOOTH[usize::from(plane_count(wheel.face_width) > 3)];
-    ((per_tooth * wheel.teeth as f64 / 5.0).ceil() * 5.0) as u32
+    let five = usize::from(plane_count(wheel.face_width) > 3);
+    let seconds = STRONG_WHEEL_SECONDS_BASE[five] + STRONG_WHEEL_SECONDS_PER_TOOTH[five] * wheel.teeth as f64;
+    ((seconds / 5.0).ceil() * 5.0) as u32
 }
 
 /// The tooth space 0 of `wheel` in each of its planes (`station_heights`), from the lowest up, as
@@ -825,6 +826,43 @@ mod tests {
         assert_eq!((arc.from[1], arc.to[1], arc.from[0]), (0.0, 6.0, arc.to[0]));
         assert!(arc.from[0] < outer_radius(&narrow));
         assert_eq!((p.before, p.after), (vec![[2.5, 6.0], [2.5, 0.0], arc.from], vec![arc.to, [2.5, 6.0]]));
+    }
+
+    #[test]
+    fn the_quoted_time_is_never_far_under_the_build_table() {
+        // The build table of commands.md, 1 start: (teeth, planes, seconds measured), 25°/0.45
+        // and 20°/0.5 (its first column is z17 at 20°), modules 1.25 to 5; and the review's m2
+        // z17 at 25°, 15.5 mm wide.
+        let three = [
+            [(12, 10), (24, 40), (40, 46), (60, 53), (80, 58)],
+            [(12, 17), (24, 35), (40, 62), (60, 67), (80, 73)],
+            [(12, 10), (24, 18), (40, 36), (60, 46), (80, 64)],
+            [(12, 14), (24, 23), (40, 40), (60, 39), (80, 47)],
+            [(17, 13), (24, 15), (40, 26), (60, 31), (80, 47)],
+            [(17, 15), (24, 21), (40, 37), (60, 43), (80, 61)],
+            [(17, 15), (24, 23), (40, 30), (60, 39), (80, 61)],
+            [(17, 17), (24, 22), (40, 39), (60, 40), (80, 48)],
+        ];
+        let five = [
+            vec![(17, 100), (24, 56), (40, 79), (60, 87), (80, 118)],
+            vec![(12, 25), (24, 55), (40, 60), (60, 84), (80, 102)],
+            vec![(12, 27), (24, 62), (40, 69), (60, 102), (80, 120)],
+            vec![(17, 26), (24, 53), (40, 76), (60, 88), (80, 86)],
+            vec![(17, 22), (24, 34), (40, 52), (60, 77), (80, 74)],
+            vec![(17, 26), (24, 41), (40, 70), (60, 82), (80, 97)],
+        ];
+        let rows = three.iter().map(|r| (12.0, r.to_vec())).chain(five.iter().map(|r| (15.5, r.clone())));
+        for (width, row) in rows {
+            for (teeth, measured) in row {
+                let wheel = GearSpec { teeth, face_width: width, ..GearSpec::default() };
+                let quoted = strong_wheel_seconds(&wheel) as f64;
+                assert!(quoted >= measured as f64 * 2.0 / 3.0, "z{teeth} {width} mm: {quoted} s for {measured} s");
+                assert!(quoted <= measured as f64 * 3.0 + 20.0, "z{teeth} {width} mm: {quoted} s for {measured} s");
+            }
+        }
+        // the turntable wheel, and module 5 at 80 teeth, 30 mm wide
+        assert_eq!(strong_wheel_seconds(&GearSpec { teeth: 40, face_width: 12.0, ..GearSpec::default() }), 45);
+        assert_eq!(strong_wheel_seconds(&GearSpec { teeth: 80, face_width: 30.0, ..GearSpec::default() }), 130);
     }
 
     #[test]

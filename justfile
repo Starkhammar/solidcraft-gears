@@ -507,8 +507,8 @@ mesh-check: build
 # wheel. Each case in gears/tests/wheels/ is one wheel at the corners of the region where the
 # strong wheel is offered (docs/reference/commands.md, "The strong wheel's build table"), built
 # through `plugin.run`; it passes when SolidCraft builds it as one closed body of the volume and
-# face count it states (to 0.01 mm³). A strong wheel takes 10 s to a minute and a half; the
-# check takes about ten minutes. Run it alone, as mesh-check.
+# face count it states (to 0.01 mm³), and no other body. A strong wheel takes about 10 s to about 2
+# minutes; the check takes about six minutes. Run it alone, as mesh-check.
 wheel-check:
     #!/bin/sh
     set -e
@@ -524,7 +524,7 @@ wheel-check:
         name=$(basename "$case" .json)
         jq --arg path "$pkg" --arg approval "$approval" \
             '[{command: "plugin.run", params: {path: $path, approval: $approval, entry: "create", preview: false, params: .params}},
-              {command: "inspect.measure", params: {bodies: ["g1 Gear"]}}]' "$case" > "target/wheel-check/runs/$name.json"
+              {command: "inspect.measure", params: {}}]' "$case" > "target/wheel-check/runs/$name.json"
         start=$(date +%s)
         if ! solidcraft-cli run "target/wheel-check/runs/$name.json" --results --json-out "target/wheel-check/runs/$name.out" --quiet; then
             echo "$name: BUILD FAILED (target/wheel-check/runs/$name.out)"
@@ -532,7 +532,7 @@ wheel-check:
             continue
         fi
         took=$(( $(date +%s) - start ))
-        if jq -e --slurpfile c "$case" '.[1].bodies as $b | ($b | length) == 1 and $b[0].closed
+        if jq -e --slurpfile c "$case" '.[1].bodies as $b | ($b | length) == 1 and $b[0].name == "g1 Gear" and $b[0].closed
                 and (($b[0].volume_mm3 - $c[0].volume) | fabs) < 0.01 and $b[0].faces == $c[0].faces' \
                 "target/wheel-check/runs/$name.out" > /dev/null; then
             echo "$name: built, $(jq '.[1].bodies[0].volume_mm3' "target/wheel-check/runs/$name.out") mm³ (${took} s)"

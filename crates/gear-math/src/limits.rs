@@ -108,7 +108,9 @@ pub const WHEEL_WIDTH_PER_TIP_DIAMETER: f64 = 0.7;
 /// A strong wheel wider than this (mm) is built from 5 planes instead of 3.
 pub const WHEEL_FIVE_PLANES_WIDTH: f64 = 12.0;
 /// The fewest teeth of a strong wheel of 5 planes (wider than `WHEEL_FIVE_PLANES_WIDTH`): the one
-/// 1-start wheel SolidCraft refused had 12 teeth and 5 planes; from 17 teeth up every one built.
+/// 1-start wheel SolidCraft refused had 12 teeth and 5 planes (module 2 at 25°); every 5-plane
+/// wheel tried from 17 teeth up built (z17 at 20° for modules 1.25 to 5, z17 at 25° for module 2,
+/// z24 and more at both).
 pub const WHEEL_FIVE_PLANES_TEETH_MIN: u32 = 17;
 /// The strong wheel's outer planes lie this far past each face, mm.
 pub const WHEEL_PLANE_OVERREACH: f64 = 0.3;
@@ -116,11 +118,16 @@ pub const WHEEL_PLANE_OVERREACH: f64 = 0.3;
 pub const WHEEL_OUTER_ADDENDUM: f64 = 1.5;
 /// The least backlash of a strong wheel, mm: every pair built at 0.1 stayed 0.024 mm apart or more.
 pub const STRONG_WHEEL_BACKLASH_MIN: f64 = 0.1;
-/// About how long SolidCraft takes to build a strong wheel, seconds a tooth, with 3 planes and with
-/// 5 (most of it the union of the sectors; quoted by the preview's note, rounded up to 5 s): at or
-/// above the measured times of the large wheels (m2 z80 3 planes 73 s; m5 z80 30 mm 97 to 120 s,
-/// m2 z80 15.5 mm 86 to 118 s, against 130 s), at most a third under the small ones.
-pub const STRONG_WHEEL_SECONDS_PER_TOOTH: [f64; 2] = [1.2, 1.6];
+/// About how long SolidCraft takes to build a strong wheel, with 3 planes and with 5: a fixed
+/// time in seconds (`STRONG_WHEEL_SECONDS_BASE`) plus this many seconds a tooth (most of it the
+/// union of the sectors; quoted by the preview's note, rounded up to 5 s). Fitted to the build
+/// table of commands.md (1 start) so that it is never more than a third under any measured wheel
+/// (the small 5-plane wheels take far longer a tooth than the large ones: m2 z17 at 25° 15.5 mm
+/// wide about 100 s, m2 z80 86 to 118 s), and no more than about half over the largest.
+pub const STRONG_WHEEL_SECONDS_PER_TOOTH: [f64; 2] = [0.7, 1.0];
+/// The fixed part of a strong wheel's time, seconds, with 3 planes and with 5
+/// (`STRONG_WHEEL_SECONDS_PER_TOOTH`).
+pub const STRONG_WHEEL_SECONDS_BASE: [f64; 2] = [15.0, 50.0];
 /// The lead angle under which a worm is likely to hold its wheel, degrees (a literature figure,
 /// not measured; quoted by the manual's caution).
 pub const SELF_HOLDING_LEAD_ANGLE: f64 = 6.0;
@@ -400,6 +407,9 @@ mod tests {
             format!("`LEAD_ANGLE_MAX` {LEAD_ANGLE_MAX}"),
             format!("`STRONG_WHEEL_STARTS_MAX` {STRONG_WHEEL_STARTS_MAX}"),
             format!("`WHEEL_FIVE_PLANES_TEETH_MIN` {WHEEL_FIVE_PLANES_TEETH_MIN}"),
+            format!("`STRONG_WHEEL_SECONDS_BASE` [{}, {}] s", STRONG_WHEEL_SECONDS_BASE[0], STRONG_WHEEL_SECONDS_BASE[1]),
+            format!("`STRONG_WHEEL_SECONDS_PER_TOOTH` [{}, {}] s a tooth", STRONG_WHEEL_SECONDS_PER_TOOTH[0], STRONG_WHEEL_SECONDS_PER_TOOTH[1]),
+            format!("{} points a side, at radii i² / {}²", crate::wheel_sections::RADII + 1, crate::wheel_sections::RADII),
         ] {
             assert!(text.contains(&quoted), "commands.md does not say {quoted:?}");
         }

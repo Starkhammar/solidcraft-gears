@@ -75,17 +75,26 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     if params.spec.gear_type == GearType::WormWheel && params.gear_id.is_none() && !cfg!(feature = "wheel-check") {
         return Err(EntryError::Invalid(SpecError { field: "type", reason: LONE_WORM_WHEEL.into() }));
     }
+    // A gear is a worm wheel only by being made as one (by Mate): an edit does not make one of
+    // another gear. Refused before anything is changed, and before the wheel's own values are
+    // judged (they would name another field first); any other invalid value before a host call.
+    let early = match (&params.gear_id, &params.spec.gear_type) {
+        (Some(id), GearType::WormWheel) => {
+            let store = Store::load(host)?;
+            if store.gears.get(id).is_some_and(|old| old.spec.gear_type != GearType::WormWheel) {
+                return Err(EntryError::Invalid(SpecError { field: "type", reason: NOT_INTO_WORM_WHEEL.into() }));
+            }
+            Some(store)
+        }
+        _ => None,
+    };
     params.spec.validate().map_err(EntryError::Invalid)?;
     let spec = &params.spec;
     let preview = host.is_preview()?;
-    let mut store = Store::load(host)?;
-    // A gear is a worm wheel only by being made as one (by Mate): an edit does not make one of
-    // another gear. Refused before anything is changed.
-    if let Some(old) = params.gear_id.as_ref().and_then(|id| store.gears.get(id)) {
-        if spec.gear_type == GearType::WormWheel && old.spec.gear_type != GearType::WormWheel {
-            return Err(EntryError::Invalid(SpecError { field: "type", reason: NOT_INTO_WORM_WHEEL.into() }));
-        }
-    }
+    let mut store = match early {
+        Some(store) => store,
+        None => Store::load(host)?,
+    };
     // Gears whose component or body is gone are dropped, and renamed bodies refreshed, before
     // any lookup, and links SolidCraft no longer holds dropped; the save below keeps that.
     store.reconcile(host)?;
@@ -730,7 +739,9 @@ pub(crate) mod tests {
             execute(&mut host, "create", &json!({"type": type_before})).unwrap();
             host.calls.clear();
             for params in [json!({"gear_id": "g1", "type": "worm_wheel", "teeth": 40, "face_width": 12, "pressure_angle": 25}),
-                           json!({"gear_id": "g1", "type": "worm_wheel", "wheel_kind": "plain"})] {
+                           json!({"gear_id": "g1", "type": "worm_wheel", "wheel_kind": "plain"}),
+                           // a strong wheel for 2 starts, which validate refuses on wheel_kind
+                           json!({"gear_id": "g1", "type": "worm_wheel", "starts": 2})] {
                 let e = execute(&mut host, "create", &params).unwrap_err();
                 let EntryError::Invalid(e) = e else { panic!("{e:?}") };
                 assert_eq!(e.field, "type");

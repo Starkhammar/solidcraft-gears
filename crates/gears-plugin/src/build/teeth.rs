@@ -64,7 +64,7 @@ pub fn build_teeth(host: &mut dyn Host, id: &str, spec: &GearSpec, frame: &Frame
     match spec.gear_type {
         GearType::Rack => return build_rack(host, id, spec, frame),
         GearType::Worm => return super::worm::build_worm(host, id, spec, frame),
-        // The strong wheel takes SolidCraft 20 s to a minute and a half: a preview shows the plain
+        // The strong wheel takes SolidCraft about 10 s to about 2 minutes: a preview shows the plain
         // wheel (seconds), the Run builds the strong one.
         GearType::WormWheel => {
             if spec.wheel_kind == WheelKind::Strong && !preview {

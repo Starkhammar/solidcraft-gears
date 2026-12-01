@@ -20,6 +20,7 @@ UNFINISHED.
 |---|---|---|
 | `sketch.create` | `plane: {origin, x_dir, y_dir}`, `name` | `{"sketch": 1, "name": "...", "frame": "world", "created": {...}, ...}` |
 | `sketch.spline.fit_tolerance` | `points: [[x,y],...]`, `tolerance: 0.001` | `{"curve": "s1", "created": {"curves": ["s1"], ...}, "deviation": ..., "sketch": {"dof", "solved"}}` |
+| `sketch.spline.fit_point` | `points: [[x,y],...]` (a natural cubic through every point; the strong worm wheel's flanks) | `{"created": {"curves": ["s1"], "points": ["p1", ...], ...}, "curves": [...], "sketch": {...}}` (0.53.0; no `curve` key) |
 | `sketch.arc.center_point` | `center`, `start`, `end` (counter-clockwise from start to end) | `{"created": {"curves": ["a1"], ...}, "sketch": {...}}` |
 | `sketch.line` | `points: [[x,y],...]` (a polyline: n points make n-1 lines) | `{"created": {"curves": ["l1", ...], ...}, "curves": [...], "sketch": {...}}` |
 | `sketch.circle.center` | `center: [x,y]`, `diameter` | `{"created": {"curves": ["c1"], "points": ["c1.center"], ...}, "curves": ["c1"], ...}` |
@@ -1893,7 +1894,8 @@ overlap (the smallest distance is given).
   revolute joint to 90° turns it about that axis (`moved: true`).
 - `solid.loft {sections: [{sketch}], operation: "new", name, body_name}` of 3 or 5 closed
   sections of a wheel's tooth space (root arc, `sketch.spline.fit_tolerance` flank, outer arc,
-  flank; fit tolerance 0.0005): 0.1 to 0.4 s.
+  flank; fit tolerance 0.0005; the feasibility route: the plugin draws its flanks with
+  `sketch.spline.fit_point`, "Flanks through every point" below): 0.1 to 0.4 s.
 - `solid.pattern.circular {bodies, axis: "Z", count, angle?, join?}`: with `count: 2, angle` it
   copies the space to the sector's other edge (bodies `X` and `X (2)`); with `count: z, join:
   true` it joins the z sectors into the wheel, 88 to 95 % of the wheel's time.
@@ -2021,8 +2023,8 @@ per plane a sketch (root arc, right flank, outer arc, left flank), `solid.loft` 
 `solid.pattern.circular {bodies, axis: {origin, dir}, count: 2, angle: 360/z}` (the copy is named
 `<body> (2)`), `solid.combine {operation: cut, tools: both}`, `solid.pattern.circular {bodies,
 axis, count: z, join: true}`, and a core cylinder 6 mm across joined when the bore does not take
-the sectors' inner circle (r 2.5) away. With the flanks fitted as the spike drew them (below) the
-turntable wheel (bore none) measured 62287.47 mm³, the spike's sector body (62051.85) plus the
+the sectors' inner circle (r 2.5) away. With the flanks fitted as the feasibility build drew them
+(below) the turntable wheel (bore none) measured 62287.47 mm³, the feasibility build's sector body (62051.85) plus the
 2.5 mm core, and 62032.62 mm³ with the 5 mm bore (cut 5.2); with the flanks the plugin draws,
 62290.17 mm³ (1623 faces, the same in repeated runs). A probe
 of the mid-plane at r2 (64 points across a pitch) finds space 0 centred where the plain wheel of
@@ -2035,12 +2037,12 @@ of the turntable wheel: 2.9 s.
 0.0005, which picks its own subset of the 61 points in each plane) SolidCraft refused 6 of the
 first 23 wheels: the loft ("SmBSplineSurface Control Net doubles back on itself", 5 planes:
 module 3 z24, module 5 z60 and z80), the cut ("Bad CurveCusp: extremely small radius of
-curvature", module 3 z80; 2 starts module 1.25 z40) and the join (module 3 z12). Drawn by
-`sketch.spline.fit_point` through every point, the same number in every plane, all seven of those
-built. The sections are 31 points a side, at radii i² / 30² of the way from the root to the outer
+curvature", module 3 z80, and the 2-start wheel of module 1.25 with 40 teeth) and the join
+(module 3 z12). Drawn by `sketch.spline.fit_point` through every point, the same number in every
+plane, all six of those built. The sections are 31 points a side, at radii i² / 30² of the way from the root to the outer
 radius (`RADII`); a natural cubic through them strays from the calculated side by at most 0.0025
 mm on the working flank (0.006 mm for module 5 at 12 teeth and 2 starts, at the base circle,
-where the involute meets the root's trochoid). Through 13 points the seven built too but the
+where the involute meets the root's trochoid). Through 13 points the six built too but the
 spline strays 0.02 mm; through 21 points one of them (module 3 z24) failed at the join.
 
 The table (d1 = 10 modules, backlash 0.1, bore none; the default width 0.5 d_a1 to 0.5 mm, and
@@ -2051,7 +2053,7 @@ refused):
 |---|---|---|---|---|---|
 | 25°/0.45, 1 start, m1.25 W7.5 | 10 | 40 | 46 | 53 | 58 |
 | m2 W12 | 17 | 35 | 62 | 67 | 73 |
-| m2 W15.5 (5 planes) | **cut** | 56 | 79 | 87 | 118 |
+| m2 W15.5 (5 planes) | **cut** (z17: 96 to 100, 0.53.0) | 56 | 79 | 87 | 118 |
 | m3 W12 | 10 | 18 | 36 | 46 | 64 |
 | m3 W18 (5 planes) | 25 | 55 | 60 | 84 | 102 |
 | m5 W12 | 14 | 23 | 40 | 39 | 47 |
@@ -2084,7 +2086,8 @@ time: z13, 20, 30, 36, 44, 50, 70; share 0.40, 0.42, 0.48, 0.50; 22°, 27°, 30�
 refused at the join: z36, share 0.50, d1 30 and W 8.
 
 So with 1 start SolidCraft built 89 of the 90 wheels tried (the one refused: module 2, z12, 5
-planes, at the cut), and with 2 starts 77 of 90: refusals at 3 planes as well as at 5, at every
+planes, at the cut; module 2, z17 at 25° with 5 planes, built later on 0.53.0 in 96 s, 15598.8019
+mm³, 980 faces, is a corner of `just wheel-check`), and with 2 starts 77 of 90: refusals at 3 planes as well as at 5, at every
 module, with nothing in common the plugin could test beforehand (z36 and z44 build, z40 at 20°
 does not; share 0.48 builds and 0.50 does not). Every refusal is SMLib's check of a boolean
 result (the join, or the cut), never of the space body itself.
@@ -2100,9 +2103,11 @@ turntable wheel. A wheel between or beyond those points has not been built, and 
 still refuse it: the run then fails with SolidCraft's message and the design is as it was (a
 failed command cannot be caught, above); the plain wheel builds for every worm. A strong wheel
 takes from about 10 s to about 2 minutes (the largest, module 5 with 80 teeth and 30 mm wide, 97
-to 120 s); the preview's note quotes `strong_wheel_seconds`, 1.2 s a tooth with 3 planes and 1.6
-with 5 (`STRONG_WHEEL_SECONDS_PER_TOOTH`), rounded up to 5 s: 50 s for the turntable wheel, 130 s
-for module 5 at 80 teeth.
+to 120 s; the slowest a tooth, module 2 with 17 teeth at 25° and 15.5 mm wide, about 100 s); the
+preview's note quotes `strong_wheel_seconds`, `STRONG_WHEEL_SECONDS_BASE` [15, 50] s plus
+`STRONG_WHEEL_SECONDS_PER_TOOTH` [0.7, 1] s a tooth with 3 and 5 planes, rounded up to 5 s: 45 s
+for the turntable wheel, 130 s for module 5 at 80 teeth, 70 s for module 2 at 17 teeth with 5
+planes (a native test holds it to never more than a third under any wheel of the table).
 
 **Pairs on real solids** (the wheel by the plugin at its frame, turned on its joint so that space 0
 faces +x, the worm built and placed as the feasibility pairs were, linked worm-first; the exact

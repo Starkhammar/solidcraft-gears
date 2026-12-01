@@ -719,12 +719,15 @@ impl GearSpec {
         }
         if let (Some((_, depth)), Bore::Round { d }) = (c.keyway, &c.bore) {
             let reach = (d + self.print.bore_oversize) / 2.0 + depth;
-            match c.hub {
-                Some((hub_d, _)) if reach > hub_d / 2.0 - KEYWAY_HUB_MARGIN => {
+            if let Some((hub_d, _)) = c.hub {
+                if reach > hub_d / 2.0 - KEYWAY_HUB_MARGIN {
                     return err("keyway_depth", format!("the keyway must end at least {KEYWAY_HUB_MARGIN} mm inside the hub"));
                 }
-                // a worm's keyway is judged as its bore is: by the core wall it leaves
-                None if self.gear_type == GearType::Worm => {
+            }
+            match c.hub {
+                // a worm's keyway runs its whole length, under the thread too: it is judged as its
+                // bore is, by the core wall it leaves, with a hub or without
+                _ if self.gear_type == GearType::Worm => {
                     let rf1 = crate::worm::thread(self).rf1;
                     if reach > rf1 - WORM_CORE_WALL_MIN + ROUNDING {
                         let deepest = ((rf1 - WORM_CORE_WALL_MIN - (d + self.print.bore_oversize) / 2.0) * 100.0).floor() / 100.0;
@@ -1792,6 +1795,16 @@ mod tests {
         assert_eq!(e.field, "keyway_depth");
         assert_eq!(e.reason, "the keyway leaves a core wall of 1.339 mm under the thread: make it at most 6.33 mm deep");
         assert_eq!(field(&keyed(6.35)), "keyway_depth");
+        // with a hub as well: the keyway still runs under the thread (the turntable worm, round 5
+        // bore, hub 15 x 5, keyway 2 x 3.9 leaves 1.012 mm; root radius 7.512407 − 2 − 2.6 = 2.912)
+        let hubbed = |depth: f64| {
+            let w = worm();
+            GearSpec { centre: Centre { bore: Bore::Round { d: 5.0 }, keyway: Some((2.0, depth)), hub: Some((15.0, 5.0)), ..w.centre.clone() }, ..w }
+        };
+        let e = hubbed(3.9).validate().unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("keyway_depth", "the keyway leaves a core wall of 1.012 mm under the thread: make it at most 2.91 mm deep"));
+        accepted(&hubbed(2.91));
+        assert_eq!(field(&hubbed(2.92)), "keyway_depth");
         // at module 5 the core wall allows a deeper keyway than the wheels' "1 module under the root"
         let big = worm_of_module(5.0);
         let deep = thread(&big).rf1 - WORM_CORE_WALL_MIN - 2.6 - 0.01;
