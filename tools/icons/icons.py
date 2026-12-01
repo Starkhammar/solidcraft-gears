@@ -211,6 +211,7 @@ class Face:
         self.d = dot(self.n, pts[0])
         self.lines = [False] * len(pts)
         self.layer = 0.0
+        self.rank = None                # a worm's face: its place in the worm's own order
 
 
 def solid(contours, frame, sections, sides=GREY, caps=(FACE, FACE), fill_of=None, edge=EDGE, bold=BOLD):
@@ -304,6 +305,7 @@ def split(face, n, d):
     for ps in (front, back):
         g = Face(ps, face.fill, face.width, face.n)
         g.lines = edge_flags(face, ps)
+        g.rank = face.rank
         parts.append(g)
     return parts[0], parts[1]
 
@@ -842,10 +844,391 @@ def icon_manual():
     return "Manual", shapes
 
 
+# The worm drive: the plugin's turntable worm (module 2, 1 start, pitch diameter 20, pressure angle
+# 25, thread share 0.45, right hand, bore 6) made 24 long, and the strong worm wheel mate makes for
+# it (13 teeth, 10 wide, bore 6), from tools/icons/meshes/worm.json, worm-wheel.json and
+# worm-drive.json (derive.py says how). The worm is a twisted extrusion like the helical gears; the
+# wheel is not (its teeth are calculated from the worm, its tops hollowed by the worm's envelope),
+# so it is kept as its outline at heights across its width and drawn as the solid through them.
+
+
+def loft(rings, frame, heights, fill_of, caps=(None, FACE)):
+    """Faces of a solid through outlines of one point count at the heights (w) along its axis:
+    rings[k] in (u, v), counter-clockwise; fill_of(k, i) the fill of the side between ring k and
+    k + 1 on edge i; caps the fills of the end faces (None: open)."""
+    faces = []
+    along = dot(frame.w, VIEW)
+    base = dot(frame.o, frame.w)
+    n = len(rings[0])
+    world = [[frame.world(a, b, h) for a, b in ring] for ring, h in zip(rings, heights)]
+    for j in range(len(rings) - 1):
+        for i in range(n):
+            k = (i + 1) % n
+            q = [world[j + 1][i], world[j + 1][k], world[j][k], world[j][i]]
+            (a1, b1), (a2, b2) = rings[j][i], rings[j][k]
+            outward = frame.vec(b2 - b1, -(a2 - a1), 0)
+            normal = newell(q)
+            if dot(normal, outward) < 0:
+                q, normal = q[::-1], tuple(-c for c in normal)
+            face = Face(q, fill_of(j, i) or shade(normal, GREY), SIDE_LINE, normal)
+            face.layer = along * (base + (heights[j] + heights[j + 1]) / 2)
+            faces.append(face)
+    for ring, h, fill, sign in ((world[0], heights[0], caps[0], -1), (world[-1], heights[-1], caps[1], 1)):
+        if fill is None:
+            continue
+        normal = unit(frame.vec(0, 0, sign))
+        poly = ring if dot(newell(ring), normal) > 0 else ring[::-1]
+        face = Face(poly, fill, TOP_LINE if fill == FACE else SIDE_LINE, normal)
+        face.layer = along * (base + h) + sign * abs(along) * 1e-3
+        faces.append(face)
+    return faces
+
+
+def kept_samples(rings, tol):
+    """The indices of the points to keep of outlines sampled at the same angles: a point is dropped
+    while every outline stays within tol without it (Douglas-Peucker on all of them at once)."""
+    n = len(rings[0])
+    def far(i, j, k):                   # how far point k of the rings lies off the chord i..j
+        worst = 0.0
+        for r in rings:
+            (x1, y1), (x2, y2), (x, y) = r[i % n], r[j % n], r[k % n]
+            dx, dy = x2 - x1, y2 - y1
+            l = math.hypot(dx, dy) or 1e-9
+            worst = max(worst, abs(dy * (x - x1) - dx * (y - y1)) / l)
+        return worst
+    def dp(i, j):
+        if j - i < 2:
+            return [i]
+        d, k = max((far(i, j, k), k) for k in range(i + 1, j))
+        return [i] if d <= tol else dp(i, k) + dp(k, j)
+    start = max(range(n), key=lambda k: math.hypot(*rings[0][k]))
+    return sorted(k % n for k in dp(start, start + n // 2) + dp(start + n // 2, start + n))
+
+
+def plugin_wheel(data, frame, tol=0.3):
+    """The faces of a plugin worm wheel (data from tools/icons/meshes/, kept by its sections) in
+    the frame (its origin the centre of the wheel's lower face, w its axis), and its bore."""
+    n = data["samples"]
+    angles = [2 * math.pi * j / n for j in range(n)]
+    heights = [h for h, _ in data["sections"]]
+    full = [[(r * math.cos(t), r * math.sin(t)) for r, t in zip(radii, angles)] for _, radii in data["sections"]]
+    keep = kept_samples(full, tol)
+    rings = [[ring[k] for k in keep] for ring in full]
+    def fill_of(j, i):
+        r = [math.hypot(*rings[j + d][(i + e) % len(keep)]) for d in (0, 1) for e in (0, 1)]
+        tip = min(max(math.hypot(*p) for p in rings[j + d]) for d in (0, 1))
+        root = max(min(math.hypot(*p) for p in rings[j + d]) for d in (0, 1))
+        m = sum(r) / 4
+        return TIP_FILL if m > tip - 0.3 else ROOT_FILL if m < root + 0.3 else FLANK_FILL
+    faces = loft(rings, frame, heights, fill_of)
+    rb, h = data["bore"], data["height"]
+    rim = [view(*frame.world(rb * math.cos(t), rb * math.sin(t), h)) for t in (2 * math.pi * k / 40 for k in range(40))]
+    return faces, [(HOLE, None, rim), ("none", TOP_LINE, rim)]
+
+
+def regrouped(shapes, room=2.0):
+    """The shapes as few paths, reordered: a shape must stay after every earlier shape it touches
+    on screen (their convex hulls lie within room pixels of the 64-pixel icon, scaled as svg()
+    scales them: room for both their outlines), and among the shapes free to come next the
+    one of the style just drawn is taken first; then each run of one style is one path. The picture
+    is the same, as only shapes that touch depend on their order. (compacted() only moves a shape
+    back to the last path of its style; this also moves shapes forward.)"""
+    flat = []
+    for fill, w, pts, kind in shapes:
+        for ring in (pts if pts and isinstance(pts[0], list) else [pts]):
+            flat.append((fill, w, ring, kind))
+    xs = [x for _, _, r, _ in flat for x, _ in r]
+    ys = [y for _, _, r, _ in flat for _, y in r]
+    margin = room * max(max(xs) - min(xs), max(ys) - min(ys)) / 57.0
+    hulls = [hull(r) for _, _, r, _ in flat]
+    boxes = [(min(x for x, _ in r) - margin, min(y for _, y in r) - margin,
+              max(x for x, _ in r) + margin, max(y for _, y in r) + margin) for _, _, r, _ in flat]
+    n = len(flat)
+    after, before = [[] for _ in range(n)], [0] * n
+    for i in range(n):
+        bi = boxes[i]
+        for j in range(i + 1, n):
+            bj = boxes[j]
+            if bi[0] > bj[2] or bj[0] > bi[2] or bi[1] > bj[3] or bj[1] > bi[3]:
+                continue
+            if not apart(hulls[i], hulls[j], margin):
+                after[i].append(j)
+                before[j] += 1
+    ready = [i for i in range(n) if before[i] == 0]
+    out, style = [], None
+    while ready:
+        same = [i for i in ready if flat[i][0:2] + flat[i][3:] == style]
+        i = min(same or ready)
+        ready.remove(i)
+        fill, w, ring, kind = flat[i]
+        if (fill, w, kind) == style:
+            out[-1][2].append(ring)
+        else:
+            out.append([fill, w, [ring], kind])
+            style = (fill, w, kind)
+        for j in after[i]:
+            before[j] -= 1
+            if before[j] == 0:
+                ready.append(j)
+    return [tuple(e) for e in out]
+
+
+def unsplit_order(faces, project):
+    """The faces back to front without cutting any: wherever two overlap on screen, the one whose
+    plane lies farther at a point of the overlap first; None if that leaves a cycle."""
+    hulls = [pieces(f, project) for f in faces]
+    boxes = [(min(x for h in hs for x, _ in h), min(y for h in hs for _, y in h),
+              max(x for h in hs for x, _ in h), max(y for h in hs for _, y in h)) for hs in hulls]
+    n = len(faces)
+    after, before = [[] for _ in range(n)], [0] * n
+    for i in range(n):
+        for j in range(i + 1, n):
+            a, b = boxes[i], boxes[j]
+            if a[0] > b[2] or b[0] > a[2] or a[1] > b[3] or b[1] > a[3]:
+                continue
+            point = overlap(hulls[i], hulls[j])
+            if point is None:
+                continue
+            first, then = (i, j) if depth_at(faces[i], point) < depth_at(faces[j], point) else (j, i)
+            after[first].append(then)
+            before[then] += 1
+    ready = [i for i in range(n) if before[i] == 0]
+    out = []
+    while ready:
+        i = ready.pop()
+        out.append(faces[i])
+        for j in after[i]:
+            before[j] -= 1
+            if before[j] == 0:
+                ready.append(j)
+    return out if len(out) == n else None
+
+
+def slab_order(faces, project):
+    """The faces back to front, slab by slab (faces of solids on one axis, or pieces cut to the
+    slabs), each slab without cutting its faces where that leaves no cycle, else by a BSP tree."""
+    layers = {}
+    for f in faces:
+        layers.setdefault(round(f.layer, 6), []).append(f)
+    out = []
+    for layer in sorted(layers):
+        out += unsplit_order(layers[layer], project) or bsp_order(layers[layer])
+    return out
+
+
+def culled(ordered, project, fine=8):
+    """The ordered faces without those that end up wholly covered: the faces are painted back to
+    front into a grid of fine cells per pixel of the 64-pixel icon (scaled as svg() scales them);
+    a face is kept if a cell inside it, or within half its outline width of its edges, shows it
+    or a face drawn before it. Nothing that shows is lost; the file is much smaller."""
+    proj = [[project(*p) for p in f.pts] for f in ordered]
+    xs = [x for ps in proj for x, _ in ps]
+    ys = [y for ps in proj for _, y in ps]
+    s = 57.0 / max(max(xs) - min(xs), max(ys) - min(ys)) * fine
+    x0, y0 = min(xs) - 4.0 * fine / s, min(ys) - 4.0 * fine / s
+    proj = [[((x - x0) * s, (y - y0) * s) for x, y in ps] for ps in proj]
+    size = int(max(max(xs) - x0, max(ys) - y0) * s) + 8 * fine
+    grid = [-1] * (size * size)
+    def spans(ps):
+        """The cells inside a polygon, row by row (cell centres; even-odd)."""
+        lo, hi = max(0, int(min(y for _, y in ps))), min(size - 1, int(max(y for _, y in ps)) + 1)
+        edges = list(zip(ps, ps[1:] + ps[:1]))
+        for row in range(lo, hi + 1):
+            yc = row + 0.5
+            cross = sorted(x1 + (yc - y1) * (x2 - x1) / (y2 - y1)
+                           for (x1, y1), (x2, y2) in edges if (y1 <= yc) != (y2 <= yc))
+            for a, b in zip(cross[::2], cross[1::2]):
+                for col in range(max(0, int(math.ceil(a - 0.5))), min(size - 1, int(math.floor(b - 0.5))) + 1):
+                    yield row * size + col
+    for k, ps in enumerate(proj):
+        for cell in spans(ps):
+            grid[cell] = k
+    keep = []
+    for k, (f, ps) in enumerate(zip(ordered, proj)):
+        if any(grid[c] <= k for c in spans(ps)):
+            keep.append(f)
+            continue
+        half = (f.width / 2 if any(f.lines) else 0.25) * fine
+        seen = False
+        for (x1, y1), (x2, y2) in zip(ps, ps[1:] + ps[:1]):
+            dx, dy = x2 - x1, y2 - y1
+            l2 = dx * dx + dy * dy or 1e-12
+            for row in range(max(0, int(min(y1, y2) - half)), min(size - 1, int(max(y1, y2) + half)) + 1):
+                for col in range(max(0, int(min(x1, x2) - half)), min(size - 1, int(max(x1, x2) + half)) + 1):
+                    px, py = col + 0.5, row + 0.5
+                    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+                    if (px - x1 - t * dx) ** 2 + (py - y1 - t * dy) ** 2 <= half * half and grid[row * size + col] <= k:
+                        seen = True
+                        break
+                if seen:
+                    break
+            if seen:
+                break
+        if seen:
+            keep.append(f)
+    return keep
+
+
+def threaded_scene(main, frame, heights, other, project):
+    """Shapes of two solids on different axes that reach into each other (a worm in its wheel's
+    tooth spaces). The faces of the other that overlap the main solid on screen are cut by the
+    planes of the main solid's sections where it overlaps a face of the main solid within their
+    reach along its axis, so that every piece lies in one slab of the main solid or beyond its
+    ends; the slabs are drawn back to front, each without cutting where that leaves no cycle, else
+    by a BSP tree. The faces of the other that need no cut are kept whole and merged in: against
+    the main solid by the planes that part them, among the other's faces by its own order (where
+    the two orders disagree on its slightly twisted faces, the slabs' order wins). Wholly covered
+    faces are left out."""
+    mark_lines(main)
+    mark_lines(other)
+    w = frame.w
+    along = dot(w, VIEW)
+    planes = [dot(frame.o, w) + h for h in heights]
+    regions = [[] for _ in range(len(planes) + 1)]       # region k: between planes k - 1 and k
+    caps = {}
+    mains = [f for f in main if dot(f.n, VIEW) > EPS]
+    for f in mains:
+        if abs(abs(dot(f.n, w)) - 1) < 1e-9:              # an end face, on plane 0 or the last
+            at = dot(f.n, f.pts[0]) * dot(f.n, w)
+            caps.setdefault(min(range(len(planes)), key=lambda k: abs(planes[k] - at)), []).append(f)
+            continue
+        mid = sum(dot(p, w) for p in f.pts) / len(f.pts)
+        regions[sum(1 for d in planes if d < mid)].append(f)
+    hulls = {}
+    def hull_of(f):
+        if id(f) not in hulls:
+            hulls[id(f)] = pieces(f, project)
+        return hulls[id(f)]
+    def box(f):
+        ps = [project(*p) for p in f.pts]
+        return (min(x for x, _ in ps), min(y for _, y in ps), max(x for x, _ in ps), max(y for _, y in ps))
+    boxes = {}
+    def touch(a, b):
+        for f in (a, b):
+            if id(f) not in boxes:
+                boxes[id(f)] = box(f)
+        p, q = boxes[id(a)], boxes[id(b)]
+        if p[0] > q[2] or q[0] > p[2] or p[1] > q[3] or q[1] > p[3]:
+            return False
+        return overlap(hull_of(a), hull_of(b)) is not None
+    span = lambda f: (min(dot(p, w) for p in f.pts), max(dot(p, w) for p in f.pts))
+    whole = []
+    for r, f in enumerate(slab_order([f for f in other if dot(f.n, VIEW) > EPS], project)):
+        f.rank = r
+        lo, hi = span(f)
+        if not any(span(g)[0] < hi - EPS and span(g)[1] > lo + EPS and touch(f, g) for g in mains):
+            whole.append(f)             # every main face it overlaps lies wholly beyond it
+            continue
+        rest = f
+        for k, d in enumerate(planes):                  # the part below plane k goes to region k
+            below, rest = split(rest, tuple(-c for c in w), -d)
+            if below is not None:
+                regions[k].append(below)
+            if rest is None:
+                break
+        if rest is not None:
+            regions[-1].append(rest)
+    ordered = []
+    order = range(len(regions)) if along > 0 else range(len(regions) - 1, -1, -1)
+    for k in order:
+        if along <= 0 and k in caps:
+            ordered += caps[k]
+        ordered += unsplit_order(regions[k], project) or bsp_order(regions[k])
+        if along > 0 and k in caps:
+            ordered += caps[k]
+    # merge the whole faces in: against the main solid by the planes that part them, among the
+    # other's faces by its own order; the main solid's faces and the pieces keep the slabs' order
+    at = {id(f): k for k, f in enumerate(ordered)}
+    after = {id(f): [] for f in ordered + whole}
+    for i, a in enumerate(ordered):
+        for b in ordered[i + 1:]:
+            if touch(a, b):
+                after[id(a)].append(b)
+    parted, own = [], []
+    for i, f in enumerate(whole):
+        hi = span(f)[1]
+        for g in ordered + whole[i + 1:]:
+            if not touch(f, g):
+                continue
+            if g.rank is None:          # a face of the main solid, wholly beyond f
+                nearer = (span(g)[0] >= hi - EPS) == (along > 0)
+                parted.append((f, g) if nearer else (g, f))
+            elif g.rank != f.rank:
+                own.append((f, g) if f.rank < g.rank else (g, f))
+    def reaches(a, b):
+        seen, todo = set(), [a]
+        while todo:
+            f = todo.pop()
+            if f is b:
+                return True
+            for g in after[id(f)]:
+                if id(g) not in seen:
+                    seen.add(id(g))
+                    todo.append(g)
+        return False
+    for a, b in parted + own:           # where the twisted faces' orders disagree, the slabs win
+        if not reaches(b, a):
+            after[id(a)].append(b)
+    items = ordered + whole
+    before = {id(f): 0 for f in items}
+    for f in items:
+        for g in after[id(f)]:
+            before[id(g)] += 1
+    key = {id(f): (f.rank if f.rank is not None else -1, at.get(id(f), -1)) for f in items}
+    ready = sorted((f for f in items if before[id(f)] == 0), key=lambda f: key[id(f)])
+    out = []
+    while ready:
+        f = ready.pop(0)
+        out.append(f)
+        for g in after[id(f)]:
+            before[id(g)] -= 1
+            if before[id(g)] == 0:
+                ready.append(g)
+        ready.sort(key=lambda f: key[id(f)])
+    return regrouped(drawn(culled(out, project), project))
+
+
+def culled_scene(faces, project):
+    """scene() without the faces that end up wholly covered."""
+    mark_lines(faces)
+    seen = [f for f in faces if dot(f.n, VIEW) > EPS]
+    return regrouped(drawn(culled(slab_order(seen, project), project), project))
+
+
+def icon_worm():
+    data = load("worm")
+    faces, bore_shapes = plugin_gear(data, standing(data["height"]), tol=0.8, most=math.radians(36))
+    return "Worm", culled_scene(faces, view) + bore_shapes, 1
+
+
+def icon_worm_wheel():
+    data = load("worm-wheel")
+    faces, bore_shapes = plugin_wheel(data, standing(data["height"]), tol=0.5)
+    return "Worm wheel", culled_scene(faces, view) + bore_shapes, 1
+
+
+def icon_worm_drive():
+    # the worm stood up like the type icons, its wheel where mate placed it (above it, on edge)
+    data = load("worm-drive")
+    worm, wheel = data["gears"]
+    place = standing(worm["height"])
+    frames = []
+    for g in data["gears"]:
+        f = g["frame"]
+        frames.append(Frame(place.world(*f["origin"]), place.vec(*f["u"]), place.vec(*f["v"]), place.vec(*f["w"])))
+    # drawn smaller than alone, so coarser: the wheel through every other section
+    worm_faces, worm_bore = plugin_gear(worm, frames[0], tol=1.0, most=math.radians(36))
+    wheel = dict(wheel, sections=wheel["sections"][::2])
+    wheel_faces, wheel_bore = plugin_wheel(wheel, frames[1], tol=1.0)
+    heights = [h for h, _ in wheel["sections"]]
+    return "Worm drive", threaded_scene(wheel_faces, frames[1], heights, worm_faces, view) + worm_bore + wheel_bore, 1
+
+
 ICONS = {"gear": icon_gear, "spur": icon_spur, "helical": icon_helical, "herringbone": icon_herringbone,
          "double-helical": icon_double_helical, "ring": icon_ring, "rack": icon_rack, "mesh": icon_mesh,
          "crossed": icon_crossed, "shaft": icon_shaft, "mate": icon_mate, "edit": icon_edit,
-         "list": icon_list, "manual": icon_manual}
+         "list": icon_list, "manual": icon_manual, "worm": icon_worm, "worm-wheel": icon_worm_wheel,
+         "worm-drive": icon_worm_drive}
 
 
 # ---------------------------------------------------------------- the SVG
