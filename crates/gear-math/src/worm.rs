@@ -286,7 +286,8 @@ pub fn check_worm(worm: &GearSpec, wheel: &GearSpec) -> Result<WormPair, SpecErr
     if (wheel.dedendum - worm.dedendum).abs() > SAME {
         return refuse("dedendum", "the wheel needs the worm's dedendum");
     }
-    // A helical gear carries no worm: its worm's bound holds.
+    // A helical gear carries no worm: its worm's bound holds (judged at the mid-plane, so the
+    // same for a worm and its wheel whatever the width).
     match wheel.gear_type {
         GearType::WormWheel => check_wheel_teeth(wheel)?,
         _ => check_teeth_from(wheel, least_wheel_teeth(worm))?,

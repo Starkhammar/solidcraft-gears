@@ -48,6 +48,8 @@ pub fn warnings(spec: &GearSpec, dims: &CylDims) -> Vec<Warning> {
             dims.tip_land
         };
         if land < THIN_TIP {
+            // never a negative width: a pointed tip is refused by `validate`
+            let land = land.max(0.0);
             warn("thin_tip", format!("the tooth tip is only {land:.2} mm wide and may print poorly"));
         }
     }

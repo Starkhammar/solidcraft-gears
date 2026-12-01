@@ -1927,8 +1927,10 @@ overlap (the smallest distance is given).
   refuses it ("body exceeds contact sweep tessellation budget"). The worm's tip land is 0.481
   m_x − 0.05 at 25°/0.45 and 0.843 m_x − 0.05 at 20°/0.5.
 - **Wheels under 30 teeth**: z24 (25°, 0.45; 15.8 s), z17 (20°; 16.8 s) and z12 (25°; 8.5 s)
-  build and are clear; the conjugate surface has no undercut on the active flank for any of them
-  (z16 at 20° and z11 at 25° have one at the mid-plane).
+  build and are clear; none of them is undercut at the mid-plane, where `least_wheel_teeth` judges
+  it (the rack's bound: z16 at 20° and z11 at 25° are undercut there). Off the mid-plane the z17
+  wheel's flank dips by about 2.5e-5 mm at the tip (up to 1.6e-3 mm for other counts and widths
+  near the bound), far below anything a printer shows: not counted.
 - **A wheel 15 mm wide with 5 planes** (module 2, worm pitch diameter 18, 20°, share 0.5, backlash
   0.1; 0.68 times the worm's tip diameter): valid, about 68 s, clear (0.034 mm at the closest);
   the gap between thread and wheel measured on 0.2 mm slabs of the thread at heights −7, −6.75,
@@ -1987,7 +1989,7 @@ overlap (the smallest distance is given).
 | Steepest thread | The coil built up to 63.4° | `LEAD_ANGLE_MAX` 45 |
 | Longest worm | 20 turns, 6.2 s, valid | `WORM_TURNS_MAX` 20 |
 | Modules ≤ 1.25, largest module | 1.0 and 1.25 build and are clear; a tip land of 0.8 mm from module 1.25 at 20°/0.5; module 5 builds with 5 planes in 59 s | `WORM_MODULE_MIN` 1.25, `WORM_MODULE_MAX` 5 |
-| Wheels under 30 teeth | z24, z17 (20°), z12 (25°) build and are clear, no undercut | `WORM_WHEEL_TEETH_FLOOR` 12, `WORM_WHEEL_TEETH_MAX` 80 |
+| Wheels under 30 teeth | z24, z17 (20°), z12 (25°) build and are clear, no undercut at the mid-plane (a dip of about 2.5e-5 mm off it for z17) | `WORM_WHEEL_TEETH_FLOOR` 12, `WORM_WHEEL_TEETH_MAX` 80 |
 | 15 mm wheel, 5 planes | Valid, clear, gaps 0.037 to 0.046 at every height | `WHEEL_WIDTH_PER_TIP_DIAMETER` 0.7 |
 | 2-start study at every step | 0.031 to 0.041 mm apart at all 19 samples | |
 | Hollowed tops at 80 teeth | The revolved sector blank: the same body, and it builds where the torus failed | route: revolve; no tooth limit for the tops |

@@ -22,12 +22,14 @@
 //! without special cases.
 //!
 //! The generating thread ("hob") is the worm's own thread (`worm::thread`: the same flanks, share,
-//! tip and hand), thickened by the whole backlash and reaching the wheel's root clearance deeper.
+//! tip and hand), thickened by the whole backlash and reaching the wheel's root clearance deeper,
+//! or to where its flanks meet when they meet before that (its tip is then a point, and the root
+//! of the space the point's trochoid).
 
 use crate::limits::*;
 use crate::phase::mid_twist;
 use crate::spec::{GearSpec, GearType};
-use crate::worm::{default_wheel_width, plain_wheel, plane_count, thread};
+use crate::worm::{plain_wheel, plane_count, thread};
 use std::f64::consts::PI;
 
 /// Samples of α in a space search, before the refinement.
@@ -60,7 +62,8 @@ pub struct Generating {
     /// share π m_x + backlash / 2 (the wheel's space).
     pub t1: f64,
     /// The generating thread's tip radius: the worm's tip plus the wheel's root clearance
-    /// (dedendum − addendum) m_n.
+    /// (dedendum − addendum) m_n, or the radius where its flanks meet, r1 + t1 / (2 tan α_x), when
+    /// that is smaller (its sides would cross past it).
     pub tip: f64,
     /// +1 for a right hand, −1 for a left hand.
     pub hand: f64,
@@ -71,14 +74,18 @@ pub fn generating(wheel: &GearSpec) -> Generating {
     let t = thread(wheel);
     let r2 = wheel.teeth as f64 * t.m_x / 2.0;
     let c = (wheel.dedendum - wheel.addendum) * t.m_n;
+    let t1 = wheel.thread_share * PI * t.m_x + wheel.print.backlash / 2.0;
+    // The worm's thread is thinner by the whole backlash and has a tip land (`validate`), so the
+    // point lies outside the worm's tip: the wheel keeps a root clearance to the real thread.
+    let point = t.r1 + t1 / (2.0 * t.tan_ax);
     Generating {
         a: t.r1 + r2,
         r2,
         p: t.lead / (2.0 * PI),
         r1: t.r1,
         tan_ax: t.tan_ax,
-        t1: wheel.thread_share * PI * t.m_x + wheel.print.backlash / 2.0,
-        tip: t.ra1 + c,
+        t1,
+        tip: (t.ra1 + c).min(point),
         hand: t.hand,
     }
 }
@@ -197,6 +204,19 @@ pub fn outer_radius(wheel: &GearSpec) -> f64 {
     wheel.teeth as f64 * t.m_x / 2.0 + WHEEL_OUTER_ADDENDUM * t.m_n
 }
 
+/// The widest strong wheel the generating thread still cuts through at its outermost plane
+/// (`station_heights`: half the width plus `WHEEL_PLANE_OVERREACH` from the mid-plane), mm: there
+/// the thread's tip line X = a − √(tip² − h²) must lie inside the outer radius r_e, so
+/// h < √(tip² − (a − r_e)²). Below that the root also lies below the hollowed tip
+/// (`wheel_tip_radius`: the throat's radius r_f1 + c is smaller than the thread's tip). 0 when
+/// no width is.
+pub fn widest_strong_wheel(wheel: &GearSpec) -> f64 {
+    let g = generating(wheel);
+    let gap = g.a - outer_radius(wheel);
+    let reach = (g.tip * g.tip - gap * gap).max(0.0).sqrt();
+    (2.0 * (reach - WHEEL_PLANE_OVERREACH)).max(0.0)
+}
+
 /// The radius of the hollowed tip of `wheel` at height `h` above its mid-plane: the throat, the
 /// circle of radius R_t = r_f1 + c (the worm's root and the root clearance) about the worm's axis,
 /// where it lies inside the outer radius r_e; r_e elsewhere.
@@ -229,8 +249,8 @@ pub fn wheel_sections(wheel: &GearSpec) -> Vec<Section> {
     station_heights(wheel.face_width)
         .into_iter()
         .map(|h| {
-            // A valid wheel is at most 0.7 of its worm's tip diameter wide, so the outermost plane
-            // (0.35 d_a1 + the overreach) lies well inside the generating thread's tip.
+            // A valid strong wheel is narrower than `widest_strong_wheel`, so the generating
+            // thread reaches every plane, inside the outer radius.
             let r_root = g.x_tip(h).expect("a plane outside the worm's thread");
             let (mut right, mut left) = (Vec::with_capacity(RADII + 1), Vec::with_capacity(RADII + 1));
             for i in 0..=RADII {
@@ -273,23 +293,21 @@ pub fn slice_undercut(g: &Generating, h: f64, ra1: f64) -> bool {
 }
 
 /// The fewest teeth a worm wheel may have: the least, from `WORM_WHEEL_TEETH_FLOOR` up, whose
-/// working sides the worm's tip does not undercut in any plane of the wheel (`station_heights`)
-/// nor at the mid-plane. A worm wheel is taken at its width, a worm at the width of the wheel
-/// `wheel_for` gives it (`default_wheel_width`); a gear of another type carries no worm, and gets
-/// the floor. More than `WORM_WHEEL_TEETH_MAX` when no count up to it is free of undercut.
+/// working sides the worm's tip does not undercut at the wheel's mid-plane (the classical rack
+/// bound, 2 / sin² α_x rounded up: 17 at 20°, 12 at 25°). It does not depend on the wheel's width,
+/// so a worm and its wheel give the same; a gear of another type carries no worm, and gets the
+/// floor. Off the mid-plane a flank's contact radius may dip by a few thousandths of a millimetre
+/// at the tip (2.5e-5 mm for z17 at 20°), far below what a printer shows: it is not counted. More
+/// than `WORM_WHEEL_TEETH_MAX` when no count up to it is free of undercut.
 pub fn least_wheel_teeth(worm_or_wheel: &GearSpec) -> u32 {
-    let width = match worm_or_wheel.gear_type {
-        GearType::WormWheel => worm_or_wheel.face_width,
-        GearType::Worm => default_wheel_width(worm_or_wheel),
-        _ => return WORM_WHEEL_TEETH_FLOOR,
-    };
+    if !matches!(worm_or_wheel.gear_type, GearType::WormWheel | GearType::Worm) {
+        return WORM_WHEEL_TEETH_FLOOR;
+    }
     let ra1 = thread(worm_or_wheel).ra1;
-    let mut heights = station_heights(width);
-    heights.push(0.0);
     (WORM_WHEEL_TEETH_FLOOR..=WORM_WHEEL_TEETH_MAX)
         .find(|&teeth| {
             let g = generating(&GearSpec { gear_type: GearType::WormWheel, teeth, ..worm_or_wheel.clone() });
-            !heights.iter().any(|&h| slice_undercut(&g, h, ra1))
+            !slice_undercut(&g, 0.0, ra1)
         })
         .unwrap_or(WORM_WHEEL_TEETH_MAX + 1)
 }
@@ -390,21 +408,24 @@ mod tests {
         FLANK_CALLS.with(|c| c.get())
     }
 
+    /// At the mid-plane the space is the plain wheel's (share 0.5: its standard teeth leave the
+    /// same space), taken from `cyl_dims` of the plain wheel, independently of the envelope.
     #[test]
     fn mid_plane_is_the_involute() {
         let wheel = pair_wheel(40, 20.0, 0.5);
         let g = generating(&wheel);
         let root = g.x_tip(0.0).unwrap();
         assert!((root - 37.515291).abs() < 1e-6, "{root}");
-        let ax = g.tan_ax.atan();
-        let rb = g.r2 * ax.cos();
+        let plain = crate::dims::cyl_dims(&plain_wheel(&wheel));
+        let (ax, rb, r2) = (plain.alpha_t, plain.base_r, plain.pitch_r);
+        let space = PI * plain.m_t - plain.tooth_thickness_t;
         let r_e = outer_radius(&wheel);
         let (mut r, mut checked, mut worst) = (rb.max(root), 0, 0.0_f64);
         while r <= r_e {
             let s = g.space(0.0, r).unwrap();
             // generated by the flank, not by the tip corner
             if r * s.alpha_max.cos() > root + 1e-9 {
-                let involute = g.t1 / (2.0 * g.r2) - inv(ax) + inv((rb / r).min(1.0).acos());
+                let involute = space / (2.0 * r2) - inv(ax) + inv((rb / r).min(1.0).acos());
                 worst = worst.max((s.beta_max - involute).abs() * r);
                 checked += 1;
             }
@@ -460,25 +481,20 @@ mod tests {
 
     #[test]
     fn undercut_bound() {
-        let at = |teeth: u32, h: f64| {
-            let wheel = pair_wheel(teeth, 20.0, 0.5);
+        let at = |teeth: u32, angle: f64, h: f64| {
+            let wheel = pair_wheel(teeth, angle, 0.5);
             slice_undercut(&generating(&wheel), h, thread(&wheel).ra1)
         };
-        assert!(at(16, 0.0));
-        // 17 teeth: clear at the wheel's planes and its mid-plane, and from |h| 1.6 out; between
-        // |h| 0.5 and 1.5 one flank's contact radius dips by about 2.5e-5 mm over the tip's last
-        // 0.01 mm (the slice's leaning rack is a hair steeper there than the rack's 16.913 allow),
-        // too little to print but undercut by the rule, which is judged at the planes.
-        for h in station_heights(11.0).into_iter().chain([0.0]) {
-            assert!(!at(17, h), "{h}");
-        }
-        for i in -60_i32..=60 {
-            let h = i as f64 * 0.1;
-            assert_eq!(at(17, h), (5..=15).contains(&i.abs()), "{h}");
-            assert!(!at(18, h), "{h}");
-        }
+        // judged at the mid-plane: undercut at 16 teeth and not at 17 at 20°, at 11 and not at
+        // 12 at 25° (off the mid-plane a z17 flank dips about 2.5e-5 mm at the tip: not counted)
+        assert!(at(16, 20.0, 0.0) && !at(17, 20.0, 0.0));
+        assert!(at(11, 25.0, 0.0) && !at(12, 25.0, 0.0));
         assert_eq!(least_wheel_teeth(&pair_wheel(40, 20.0, 0.5)), 17);
         assert_eq!(least_wheel_teeth(&pair_wheel(40, 25.0, 0.45)), 12);
+        // whatever the width
+        for width in [2.1, 10.9, 15.0] {
+            assert_eq!(least_wheel_teeth(&GearSpec { face_width: width, ..pair_wheel(40, 20.0, 0.5) }), 17, "{width}");
+        }
         // the ceilings of the rack's bounds 2 / sin² α_x
         let rack = |angle: f64| {
             let g = generating(&pair_wheel(40, angle, 0.5));
@@ -502,6 +518,147 @@ mod tests {
         assert!(crate::worm::check_worm(&worm, &helical).is_ok());
     }
 
+    /// A spec with the turntable's worm fields, as a strong wheel of `teeth` and `width`.
+    fn wheel_of(module: f64, starts: u32, d1: f64, angle: f64, share: f64, teeth: u32, width: f64) -> GearSpec {
+        GearSpec {
+            gear_type: GearType::WormWheel,
+            module,
+            teeth,
+            pressure_angle_deg: angle,
+            face_width: width,
+            helix_angle_deg: lead_angle(module, starts, d1).to_degrees(),
+            worm_diameter: d1,
+            thread_share: share,
+            worm_starts: starts,
+            ..GearSpec::default()
+        }
+    }
+
+    /// Every section of `wheel` is finite and ordered: the root below the tip below the outer
+    /// radius, each side from the root out, the space's sides apart (touching only at a pointed
+    /// generating tip's root).
+    fn sections_are_sound(wheel: &GearSpec) {
+        let g = generating(wheel);
+        for s in wheel_sections(wheel) {
+            assert!(s.r_root < s.r_tip && s.r_tip < s.r_out, "{wheel:?}: {} {} {}", s.r_root, s.r_tip, s.r_out);
+            for p in s.right.iter().chain(&s.left) {
+                assert!(p[0].is_finite() && p[1].is_finite(), "{wheel:?}");
+            }
+            for i in 0..=RADII {
+                let f = i as f64 / RADII as f64;
+                let r = s.r_root + (s.r_out - s.r_root) * f * f;
+                let at = g.space(s.h, r).unwrap();
+                let gap = at.beta_max - at.beta_min;
+                if i == 0 {
+                    assert!(gap > -1e-12, "{wheel:?}: h {} root gap {gap}", s.h);
+                } else {
+                    assert!(gap > 0.0, "{wheel:?}: h {} r {r} gap {gap}", s.h);
+                }
+            }
+        }
+    }
+
+    /// The generating thread's flanks would cross past the point where they meet: with the
+    /// turntable at 30° (share 0.45), and at share 0.40 with the tallest teeth, its tip is that
+    /// point, and the sides stay apart.
+    #[test]
+    fn a_pointed_generating_thread_keeps_its_sides_apart() {
+        let steep = wheel_of(2.0, 1, 20.0, 30.0, 0.45, 40, 12.0);
+        let g = generating(&steep);
+        let t = thread(&steep);
+        let point = t.r1 + g.t1 / (2.0 * g.tan_ax);
+        assert!(point < t.ra1 + 0.25 * t.m_n, "{point}");
+        assert_eq!(g.tip, point);
+        // the real thread's tip stays inside: the wheel keeps a root clearance to it
+        assert!(g.tip > t.ra1);
+        assert_eq!(steep.validate(), Ok(()));
+        sections_are_sound(&steep);
+        let mut found = 0;
+        for (addendum, dedendum) in [(1.5, 2.0), (1.5, 1.6), (1.0, 2.0)] {
+            for angle in [14.5, 20.0, 25.0, 30.0] {
+                let wheel = GearSpec { addendum, dedendum, ..wheel_of(2.0, 1, 20.0, angle, 0.40, 40, 12.0) };
+                if wheel.validate().is_ok() {
+                    found += 1;
+                    sections_are_sound(&wheel);
+                }
+            }
+        }
+        assert!(found >= 4, "{found}");
+    }
+
+    /// A strong wheel the thread no longer cuts through at its outermost plane is refused on its
+    /// width, naming the widest that builds: accepted at it, refused 0.01 mm past it.
+    #[test]
+    fn a_wheel_wider_than_its_thread_reaches_is_refused() {
+        let cases = [
+            // module 5, pitch diameter 19 modules, 0.7 of the tip diameter wide
+            wheel_of(5.0, 1, 95.0, 25.0, 0.45, 40, 0.7 * (95.0 + 2.0 * 5.0 * lead_angle(5.0, 1, 95.0).cos())),
+            GearSpec { addendum: 0.5, dedendum: 0.6, ..wheel_of(1.25, 1, 25.0, 25.0, 0.45, 40, 18.37) },
+            wheel_of(1.25, 1, 25.0, 14.5, 0.45, 40, 19.24),
+        ];
+        for wheel in cases {
+            let e = wheel.validate().unwrap_err();
+            assert_eq!(e.field, "face_width", "{wheel:?}: {}", e.reason);
+            let widest = widest_strong_wheel(&wheel);
+            let quoted = ((widest * 100.0).ceil() - 1.0) / 100.0;
+            assert!(e.reason.contains(&crate::worm::mm(quoted)), "{} {quoted}", e.reason);
+            let at = GearSpec { face_width: quoted, ..wheel.clone() };
+            assert_eq!(at.validate(), Ok(()), "{quoted}");
+            sections_are_sound(&at);
+            assert_eq!(GearSpec { face_width: quoted + 0.01, ..wheel }.validate().unwrap_err().field, "face_width");
+        }
+    }
+
+    /// A strong wheel whose teeth come to a point somewhere across its face is refused.
+    #[test]
+    fn a_pointed_strong_wheel_is_refused() {
+        let mut wheel = wheel_of(1.25, 1, 25.0, 25.0, 0.5, 17, 13.74);
+        wheel.print.backlash = 1.0;
+        assert!(wheel_tip_land(&wheel) <= 0.0, "{}", wheel_tip_land(&wheel));
+        let e = wheel.validate().unwrap_err();
+        assert_eq!(e.field, "teeth", "{}", e.reason);
+        assert!(e.reason.starts_with("the teeth come to a point"), "{}", e.reason);
+        // and the warning never says a negative width
+        let dims = crate::dims::cyl_dims(&plain_wheel(&wheel));
+        for w in crate::warnings::warnings(&wheel, &dims) {
+            assert!(!w.message.contains("-0") && !w.message.contains(" -"), "{}", w.message);
+        }
+    }
+
+    /// No spec `validate` accepts makes `wheel_sections` panic or give crossed or unfinished
+    /// sections: the corners of the limits.
+    #[test]
+    fn every_valid_corner_has_sound_sections() {
+        let mut built = 0;
+        for module in [WORM_MODULE_MIN, WORM_MODULE_MAX] {
+            for starts in [1, STRONG_WHEEL_STARTS_MAX] {
+                for modules in [WORM_DIAMETER_MODULES_MIN, WORM_DIAMETER_MODULES_MAX] {
+                    for angle in [PRESSURE_ANGLE_MIN, 20.0, PRESSURE_ANGLE_MAX] {
+                        for share in [THREAD_SHARE_MIN, THREAD_SHARE_MAX] {
+                            for (addendum, dedendum) in [(1.0, 1.25), (0.5, 0.6), (ADDENDUM_MAX, DEDENDUM_MAX)] {
+                                for teeth in [WORM_WHEEL_TEETH_FLOOR, 17, WORM_WHEEL_TEETH_MAX] {
+                                    for backlash in [STRONG_WHEEL_BACKLASH_MIN, BACKLASH_MAX] {
+                                        let mut wheel = GearSpec { addendum, dedendum, ..wheel_of(module, starts, modules * module, angle, share, teeth, 1.0) };
+                                        wheel.print.backlash = backlash;
+                                        let widest = WHEEL_WIDTH_PER_TIP_DIAMETER * 2.0 * thread(&wheel).ra1;
+                                        for width in [0.25 * widest, widest.min(widest_strong_wheel(&wheel) - 0.01)] {
+                                            let wheel = GearSpec { face_width: width, ..wheel.clone() };
+                                            if wheel.validate().is_ok() {
+                                                sections_are_sound(&wheel);
+                                                built += 1;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(built > 200, "{built}");
+    }
+
     #[test]
     fn strength_table() {
         let close = |a: f64, b: f64| assert!((a - b).abs() <= 0.005, "{a} != {b}");
@@ -523,6 +680,9 @@ mod tests {
         let wheel = turntable_wheel(40, None);
         let g = generating(&wheel);
         let land = |h: f64| tooth_at(&wheel, &g, h, wheel_tip_radius(&wheel, h));
+        // The three lands (1.4189 at the mid-plane, 1.1677 at the corner h = 3.866, 2.3395 at
+        // h = 6) were confirmed by an independent brute force of the swept thread (review of the
+        // wheel sections, agreeing to 1.4e-14 mm); the others here follow from these sections.
         // 1.419 at the mid-plane (as `mid_plane_strength`), thinner towards the corner at
         // |h| = √((r_f1 + c)² − (a − r_e)²) = 3.867, wider again on the cylinder
         close(land(0.0), 1.419);

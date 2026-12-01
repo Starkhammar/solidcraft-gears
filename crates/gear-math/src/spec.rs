@@ -536,6 +536,25 @@ impl GearSpec {
                     ),
                 );
             }
+            // The thread must still cut the blank at the outermost plane.
+            let widest = crate::wheel_sections::widest_strong_wheel(self);
+            if !(self.face_width < widest) {
+                // to 0.01 mm, below the limit, so that the width quoted is accepted
+                let quoted = ((widest * 100.0).ceil() - 1.0).max(0.0) / 100.0;
+                return err(
+                    "face_width",
+                    format!(
+                        "the worm's thread does not reach the edges of a strong wheel this wide: make it at most {} mm wide",
+                        crate::worm::mm(quoted)
+                    ),
+                );
+            }
+            if !(crate::wheel_sections::wheel_tip_land(self) > 0.0) {
+                return err(
+                    "teeth",
+                    "the teeth come to a point at this tooth count: use more teeth, less backlash or a smaller thread share",
+                );
+            }
         }
         Ok(())
     }
