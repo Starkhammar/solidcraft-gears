@@ -26,7 +26,8 @@ use gear_math::limits::{STRONG_WHEEL_STARTS_MAX, TEETH_MAX, TEETH_MIN, WORM_STAR
 use gear_math::mesh::teeth_for_ratio;
 use gear_math::spec::{strong_wheel_for, Form, GearSpec, GearType, SpecError, WheelKind};
 use gear_math::wheel_sections::{strong_wheel_edit_seconds, strong_wheel_seconds};
-use gear_math::worm::{default_wheel_width, thread};
+use gear_math::wheel_sections::least_wheel_teeth;
+use gear_math::worm::{covered_teeth, default_wheel_width, length_needed_for, mm, thread, worm_length_needed};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -210,6 +211,10 @@ struct Spec<'a> {
     wheel_kind: Cow<'a, str>,
     #[serde(default = "tenth")]
     backlash: f64,
+    #[serde(default = "forty")]
+    worm_length: f64,
+    #[serde(default)]
+    pressure_angle: Option<f64>,
 }
 
 fn spur() -> Cow<'static, str> {
@@ -241,6 +246,9 @@ fn strong() -> Cow<'static, str> {
 }
 fn tenth() -> f64 {
     0.1
+}
+fn forty() -> f64 {
+    40.0
 }
 
 /// A worm of `module`, `starts`, pitch diameter `diameter`, `addendum` and thread `share`, as
@@ -283,6 +291,36 @@ impl Spec<'_> {
     /// A stored worm as gear-math reads its thread (its teeth are its starts).
     fn worm(&self) -> GearSpec {
         worm_spec(self.module, self.teeth(), self.worm_diameter, self.addendum, self.thread_share)
+    }
+
+    /// The pressure angle as Create Gear reads it (25° for a worm or worm wheel left without one).
+    fn pressure_angle(&self) -> f64 {
+        let wormish = matches!(&*self.gear_type, "worm" | "worm_wheel");
+        self.pressure_angle.unwrap_or(if wormish { crate::params::WORM_PRESSURE_ANGLE } else { 20.0 })
+    }
+
+    /// A stored worm with its length (`face_width`) and pressure angle: what the wheels it covers
+    /// read.
+    fn worm_with_length(&self) -> GearSpec {
+        GearSpec { face_width: self.worm_length, pressure_angle_deg: self.pressure_angle(), ..self.worm() }
+    }
+
+    /// A stored worm wheel or helical gear as a worm made for it reads it ([`worm_length_needed`]).
+    fn wheel_for_a_worm(&self) -> Option<GearSpec> {
+        let gear_type = self.kind()?.gear_type;
+        Some(GearSpec {
+            gear_type,
+            module: self.module,
+            teeth: self.teeth(),
+            helix_angle_deg: self.helix_angle,
+            pressure_angle_deg: self.pressure_angle(),
+            addendum: self.addendum,
+            worm_diameter: self.worm_diameter,
+            worm_starts: self.starts.unwrap_or(1),
+            thread_share: self.thread_share,
+            shift: gear_math::spec::ShiftMode::None,
+            ..GearSpec::default()
+        })
     }
 
     /// As `Wheel::of` gives it: the transverse module is the module over the cosine of the helix
@@ -681,7 +719,7 @@ pub fn empty_reply(entry: &str, values: &Value) -> Value {
         "mate" => json!({"teeth": {"hint": ""}, "ratio": {"hint": ""}}),
         "create" if edit_id(values).is_some() => json!({"teeth": {"hint": ""}}),
         "create" => {
-            let mut reply = create_worm_patch(values).map_or_else(|| json!({}), |patch| json!({"worm_diameter": patch}));
+            let mut reply = create_worm_patch(values).unwrap_or_else(|| json!({}));
             // a worm wheel is made by Mate Gear from its worm (Create's own refusal says so); but
             // a dialog already on Worm wheel keeps it (the Edit form of a wheel, should the app not
             // pass its gear_id): the list never leaves out the value the dialog holds unless the
@@ -698,8 +736,10 @@ pub fn empty_reply(entry: &str, values: &Value) -> Value {
 
 /// Create Gear for a new worm (no design read): its lead and lead angle as the hint of Pitch
 /// diameter (`Lead 6.283 mm, lead angle 5.71°`), and 10 module as the field's default (the
-/// turntable's 20 at module 2; SolidCraft applies a default only to a value not given). None for
-/// another type, or a module or starts that cannot be read.
+/// turntable's 20 at module 2; SolidCraft applies a default only to a value not given); and as
+/// Length's default what Mate's default wheel of 40 teeth needs ([`covering_length`]: 40 at the
+/// turntable's values), with the wheels it covers as its hint. None for another type, or a module
+/// or starts that cannot be read.
 fn create_worm_patch(values: &Value) -> Option<Value> {
     if text(values, "type", "spur") != "worm" {
         return None;
@@ -715,7 +755,37 @@ fn create_worm_patch(values: &Value) -> Option<Value> {
         let t = thread(&worm_spec(module, starts, d, addendum, share));
         format!("Lead {} mm, lead angle {}°", crate::ratio::number(t.lead, 3), crate::ratio::number(t.lead_angle.to_degrees(), 2))
     });
-    Some(json!({"hint": hint, "default": default}))
+    let mut reply = json!({"worm_diameter": {"hint": hint, "default": default}});
+    // its length: what Mate's default wheel (40 teeth) needs, for the pitch diameter in the dialog
+    if let Some(d) = diameter {
+        let worm = GearSpec {
+            pressure_angle_deg: number("pressure_angle", 25.0).unwrap_or(25.0),
+            ..worm_spec(module, starts, d, addendum, share)
+        };
+        let length = covering_length(length_needed_for(&worm, crate::params::WORM_WHEEL_TEETH));
+        let given = GearSpec { face_width: number("worm_length", length).unwrap_or(length), ..worm };
+        reply["worm_length"] = json!({"default": length, "hint": covers_words(&given)});
+    }
+    Some(reply)
+}
+
+/// The length a worm is given by default to cover teeth that reach `needed` mm of it: with 0.5 mm
+/// to spare, rounded up to 5 mm, and never under the schema's 40 (the turntable's wheel reaches
+/// 35.69 mm), so a script that leaves the length out and was taken before gets the same worm.
+fn covering_length(needed: f64) -> f64 {
+    (((needed + 0.5) / 5.0).ceil() * 5.0).max(WORM_LENGTH)
+}
+
+/// Length's schema default (Create's and Mate's `worm_length`).
+const WORM_LENGTH: f64 = 40.0;
+
+/// What worm `worm` (its length its `face_width`) covers: the most teeth of a wheel made for it
+/// (`covered_teeth`, Mate's own rule).
+fn covers_words(worm: &GearSpec) -> String {
+    match covered_teeth(worm) {
+        Some(z) => format!("This worm covers wheels of up to {z} teeth; a longer worm takes more"),
+        None => format!("This worm covers no wheel: give it at least {} mm", mm((length_needed_for(worm, least_wheel_teeth(worm)) * 100.0).ceil() / 100.0)),
+    }
 }
 
 /// The hook's reply for `entry` with the dialog's `values`, the text of the design's
@@ -737,6 +807,7 @@ pub fn update_fields(entry: &str, values: &Value, storage: &str, components: Opt
             // A relation the picked gear does not take moves to the default the reply gives it (in
             // a script that left it out, before the entry runs): the fields of that relation are
             // worked out for it in this same reply, as the hook runs once for a script.
+            let dialog_relation = text(values, "relation", "meshes").to_string();
             let offered = reply["relation"]["choices"].as_array().is_none_or(|c| c.iter().any(|v| v == text(values, "relation", "meshes")));
             let moved = reply["relation"]["default"].as_str().filter(|_| !offered).map(String::from);
             // (The ratio's hint stays on the dialog's own relation: it says why that one is left out.)
@@ -762,6 +833,7 @@ pub fn update_fields(entry: &str, values: &Value, storage: &str, components: Opt
                 reply["wheel_kind"] = patch;
             }
             worm_drive_fields(&design, values, &mut reply);
+            worm_lengths(&design, values, &dialog_relation, &mut reply);
         }
         "create" => {
             let Some(id) = edit_id(values) else { return reply };
@@ -880,6 +952,55 @@ fn worm_drive_fields(design: &Design, values: &Value, reply: &mut Value) {
     };
     for field in fields {
         reply[*field] = json!({"enabled": false, "hint": hint});
+    }
+}
+
+/// Mate Gear's Worm drive and the worm's length. A picked worm: Teeth's hint names the most teeth
+/// its length covers ([`covered_teeth`], the rule Mate refuses by), first when the teeth in the
+/// dialog are more. A picked worm wheel or helical gear: Length's default is what its teeth need
+/// of the worm of the starts in the dialog ([`worm_length_needed`], [`covering_length`]).
+fn worm_lengths(design: &Design, values: &Value, dialog_relation: &str, reply: &mut Value) {
+    if text(values, "relation", "meshes") != "worm_drive" {
+        return;
+    }
+    let Some(picked) = picked_id(design, values).and_then(|id| design.gears.get(id.as_str())).map(|g| &g.spec) else { return };
+    match &*picked.gear_type {
+        // (on the dialog's own relation, as the pair's hint is)
+        "worm" if dialog_relation == "worm_drive" && text(values, "size_by", "teeth") == "teeth" => {
+            let worm = picked.worm_with_length();
+            let asked = match teeth(values) {
+                Teeth::Absent => crate::params::WORM_WHEEL_TEETH,
+                Teeth::Valid(z) => z,
+                Teeth::Invalid => return,
+            };
+            let mut lines: Vec<String> = reply["teeth"]["hint"]
+                .as_str()
+                .filter(|h| !h.is_empty())
+                .map(|h| h.split(crate::ratio::SEPARATOR).map(String::from).collect())
+                .unwrap_or_default();
+            match covered_teeth(&worm) {
+                Some(z) if asked <= z => lines.push(covers_words(&worm)),
+                covered => {
+                    let length = mm(worm.face_width);
+                    let first = match covered {
+                        Some(z) => format!("This worm, {length} mm long, covers wheels of up to {z} teeth: give it fewer teeth, or make the worm longer with Edit Gear"),
+                        None => covers_words(&worm),
+                    };
+                    lines.insert(0, first);
+                }
+            }
+            reply["teeth"]["hint"] = json!(join(&lines));
+        }
+        "worm_wheel" | "helical" if reply["worm_length"].get("enabled").is_none() => {
+            let starts = match values.get("starts").and_then(Value::as_u64) {
+                Some(s) => s as u32,
+                None => 1,
+            };
+            let Some(needed) = picked.wheel_for_a_worm().and_then(|wheel| worm_length_needed(&wheel, starts)) else { return };
+            let hint = format!("The wheel's teeth reach {} mm of the worm", mm(needed));
+            reply["worm_length"] = json!({"default": covering_length(needed), "hint": hint});
+        }
+        _ => {}
     }
 }
 
@@ -1821,7 +1942,7 @@ mod tests {
         let reply = worm(json!({}));
         assert_eq!(
             hint(&reply, "teeth"),
-            "This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · g1 turns 40 times for each turn of g2"
+            "This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · g1 turns 40 times for each turn of g2 · This worm covers wheels of up to 50 teeth; a longer worm takes more"
         );
         // a one-start worm keeps the strong wheel: its time on Run (the default width, 12 mm, 3 planes)
         assert_eq!(
@@ -1891,7 +2012,7 @@ mod tests {
         let reply = mate(json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40}), &s);
         assert_eq!(
             hint(&reply, "teeth"),
-            "This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · g1 turns 40 times for each turn of g2"
+            "This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · g1 turns 40 times for each turn of g2 · This worm covers wheels of up to 50 teeth; a longer worm takes more"
         );
         assert_eq!(reply["starts"], json!({"enabled": false, "hint": SET_BY_THE_PICKED_WORM}));
         assert!(hint(&reply, "wheel_kind").starts_with("Run calculates the strong wheel, about "), "{reply}");
@@ -2153,6 +2274,37 @@ mod tests {
         let reply = update_fields("mate", &json!({"gear_id": "g2", "relation": "worm_drive"}), &s, None, &mut || None);
         assert_eq!(reply["starts"]["hint"], "Gear g2 already has its worm g1", "{reply}");
         assert!(reply["relation"]["choices"].as_array().unwrap().contains(&json!("worm_drive")), "{reply}");
+    }
+
+    /// A worm's length covers the default wheel: Create gives Length what Mate's 40-tooth wheel
+    /// needs for the module and pitch diameter (40 at the turntable's, 55 at module 3), Mate's
+    /// Teeth says how many teeth a picked worm covers, first when the dialog asks more, and a
+    /// picked wheel's worm gets the length its teeth reach.
+    /// Length's default is never under the schema's 40, which `covering_length` keeps.
+    #[test]
+    fn the_length_default_is_the_schemas_at_least() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
+        for entry in manifest["runtime"]["entries"].as_array().unwrap().iter().filter(|e| e["name"] == "create" || e["name"] == "mate") {
+            assert_eq!(entry["input_schema"]["properties"]["worm_length"]["default"], WORM_LENGTH);
+        }
+        assert_eq!(covering_length(10.0), 40.0);
+        assert_eq!(empty_reply("create", &json!({"type": "worm", "module": 1.25}))["worm_length"]["default"], 40.0);
+    }
+
+    #[test]
+    fn a_worm_is_long_enough_for_its_wheel() {
+        let create = |values: Value| empty_reply("create", &values);
+        assert_eq!(create(json!({"type": "worm"}))["worm_length"]["default"], 40.0);
+        assert_eq!(create(json!({"type": "worm", "module": 2, "pressure_angle": 25}))["worm_length"]["default"], 40.0);
+        let m3 = create(json!({"type": "worm", "module": 3, "pressure_angle": 25}));
+        assert_eq!((&m3["worm_diameter"]["default"], &m3["worm_length"]["default"]), (&json!(30.0), &json!(55.0)));
+        assert_eq!(m3["worm_length"]["hint"], "This worm covers wheels of up to 42 teeth; a longer worm takes more");
+        let s = storage(&[("g1", json!({"type": "worm"})), ("g2", json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "bore_type": "none", "pos_x": 100}))], &[]);
+        let worm = |teeth: u32| hint(&mate(json!({"gear_id": "g1", "relation": "worm_drive", "teeth": teeth}), &s), "teeth");
+        assert!(worm(50).ends_with("This worm covers wheels of up to 50 teeth; a longer worm takes more"), "{}", worm(50));
+        assert!(worm(51).starts_with("This worm, 40 mm long, covers wheels of up to 50 teeth: give it fewer teeth, or make the worm longer with Edit Gear · This pair: 51 : 1"), "{}", worm(51));
+        let reply = mate(json!({"gear_id": "g2", "relation": "worm_drive"}), &s);
+        assert_eq!(reply["worm_length"], json!({"default": 40.0, "hint": "The wheel's teeth reach 35.69 mm of the worm"}));
     }
 
     #[test]

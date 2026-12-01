@@ -184,7 +184,7 @@ hook-check: build
     run "$half" "$ah" mate '{"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40}' | jq -s '{commands: .}' > worm.json
     solidcraft-cli run worm.json --in ../../gears/tests/worm-drive.sc --results --json-out worm.out --quiet
     worm=$(jq -r '.[0].result.probe' worm.out)
-    if [ "$worm" = 'teeth: This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · Whole train g1 → g3: 40 : 1' ]; then
+    if [ "$worm" = 'teeth: This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · Whole train g1 → g3: 40 : 1 · This worm covers wheels of up to 50 teeth; a longer worm takes more' ]; then
         echo "hook: Mate's worm drive on worm-drive.sc gives the expected hint"
     else
         echo "hook: FAILED, Mate's worm drive on worm-drive.sc says $worm (target/hook-check/worm.out)"
@@ -224,6 +224,17 @@ hook-check: build
     else
         echo "hook: FAILED, a 2-start worm's Mate with no relation was given $(jq -c '.[2].result' worm-two.out) (target/hook-check/worm-two.out)"
         exit 1
+    fi
+    # a module-3 worm made with the dialog's defaults (the hook gives its pitch diameter, 30, and
+    # its length, 55 mm, which covers Mate's default wheel of 40 teeth) takes that wheel (plain,
+    # for speed)
+    { run "$gears" "$ag" create '{"type": "worm", "module": 3}'
+      run "$gears" "$ag" mate '{"gear_id": "g1", "relation": "worm_drive", "wheel_kind": "plain"}'; } | jq -s '{commands: .}' > worm-m3.json
+    if solidcraft-cli run worm-m3.json --results --json-out worm-m3.out --quiet 2> worm-m3.err \
+        && jq -e '.[0].result.dims.length == 55 and .[1].result.relation == "worm_drive" and .[1].result.partner.teeth == 40' worm-m3.out > /dev/null; then
+        echo "hook: a module-3 worm made with the dialog's defaults is 55 mm long and takes the default wheel"
+    else
+        echo "hook: FAILED, a module-3 worm with the defaults: $(cat worm-m3.err) (target/hook-check/worm-m3.out)"; exit 1
     fi
     # a link SolidCraft no longer holds (deleted there, both gears kept): Mate on helical-for-worm-base.sc
     # makes g2 for g1, the link is deleted, and g2 takes a worm (it is no longer driven)

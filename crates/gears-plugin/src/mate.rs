@@ -2833,6 +2833,28 @@ mod tests {
         assert!(!matches!(&result, Err(EntryError::Invalid(e)) if e.field == "type"), "{result:?}");
     }
 
+    /// A module-3 worm made with Create's dialog defaults (the hook's pitch diameter and length)
+    /// takes Mate's default wheel of 40 teeth: its length covers it.
+    #[test]
+    fn a_default_module_3_worm_takes_the_default_wheel() {
+        let values = json!({"type": "worm", "module": 3, "pressure_angle": 25});
+        let patch = crate::dialog::empty_reply("create", &values);
+        let mut params = values.clone();
+        params["worm_diameter"] = patch["worm_diameter"]["default"].clone();
+        params["worm_length"] = patch["worm_length"]["default"].clone();
+        params["bore_type"] = json!("none");
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &params).unwrap();
+        let reply = execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive"})).unwrap();
+        assert_eq!((&reply["relation"], &reply["partner"]["teeth"]), (&json!("worm_drive"), &json!(40)));
+        // with the schema's 40 mm it would not
+        params["worm_length"] = json!(40);
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &params).unwrap();
+        let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive"})));
+        assert!(e.reason.contains("does not cover the wheel"), "{}", e.reason);
+    }
+
     /// The single source of the choices: for every kind of picked gear (each type and form, a
     /// worm of 1 and 2 starts and one without backlash, a worm wheel with its worm, a helical gear
     /// another gear drives, a gear on a picked wheel's shaft), every relation, partner type and

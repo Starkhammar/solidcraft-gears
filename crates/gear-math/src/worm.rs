@@ -309,6 +309,14 @@ pub fn wheel_for(worm: &GearSpec, req: &PartnerRequest, kind: WheelKind) -> Resu
     if worm.gear_type != GearType::Worm || req.gear_type.as_ref().is_some_and(|t| *t != GearType::WormWheel) {
         return refuse("type", "a worm drives a worm wheel");
     }
+    let wheel = wheel_shape(worm, req, kind);
+    wheel.validate()?;
+    check_worm(worm, &wheel)?;
+    Ok(wheel)
+}
+
+/// The wheel [`wheel_for`] makes for `worm`, before it is judged.
+fn wheel_shape(worm: &GearSpec, req: &PartnerRequest, kind: WheelKind) -> GearSpec {
     let mut wheel = GearSpec {
         gear_type: GearType::WormWheel,
         teeth: req.teeth,
@@ -323,9 +331,40 @@ pub fn wheel_for(worm: &GearSpec, req: &PartnerRequest, kind: WheelKind) -> Resu
     wheel.print.bore_oversize = req.bore_oversize;
     wheel.print.tooth_chamfer = 0.0;
     wheel.print.root_fillet = req.root_fillet;
-    wheel.validate()?;
-    check_worm(worm, &wheel)?;
-    Ok(wheel)
+    wheel
+}
+
+/// A request of a partner of `teeth` teeth with the dialogs' defaults (no centre features).
+fn default_request(teeth: u32) -> PartnerRequest {
+    PartnerRequest {
+        gear_type: None,
+        teeth,
+        face_width: None,
+        centre: GearSpec::default().centre,
+        bore_oversize: 0.2,
+        tooth_chamfer: 0.0,
+        root_fillet: true,
+    }
+}
+
+/// The length of `worm` that the teeth of a wheel of `teeth` teeth made for it ([`wheel_for`])
+/// reach (`WormPair::length_needed`; it does not depend on the wheel's width or kind).
+pub fn length_needed_for(worm: &GearSpec, teeth: u32) -> f64 {
+    worm_geometry(worm, &wheel_shape(worm, &default_request(teeth), WheelKind::Plain)).length_needed
+}
+
+/// The most teeth of a wheel made for `worm` whose teeth its length (`face_width`) covers, from
+/// the fewest a wheel may have (`least_wheel_teeth`) to `WORM_WHEEL_TEETH_MAX`; None when it
+/// covers not even the fewest. Mate refuses a wheel of more ("does not cover the wheel").
+pub fn covered_teeth(worm: &GearSpec) -> Option<u32> {
+    (least_wheel_teeth(worm)..=WORM_WHEEL_TEETH_MAX).take_while(|&z| length_needed_for(worm, z) <= worm.face_width).last()
+}
+
+/// The length a worm of `starts` starts made for `wheel` ([`worm_for`]) needs to cover it; None
+/// when no worm of those starts fits the wheel, whatever its length.
+pub fn worm_length_needed(wheel: &GearSpec, starts: u32) -> Option<f64> {
+    let worm = worm_shape(wheel, starts, 0.0, &default_request(wheel.teeth)).ok()?;
+    Some(worm_geometry(&worm, wheel).length_needed)
 }
 
 /// The worm of `starts` and `length` that drives `wheel` (a worm wheel, or a helical gear made
@@ -334,6 +373,15 @@ pub fn wheel_for(worm: &GearSpec, req: &PartnerRequest, kind: WheelKind) -> Resu
 /// pitch (share 0.5, as the wheel's standard teeth leave), a worm wheel's worm its own share. The
 /// wheel's pressure angle, hand, addendum, dedendum and backlash.
 pub fn worm_for(wheel: &GearSpec, starts: u32, length: f64, req: &PartnerRequest) -> Result<GearSpec, SpecError> {
+    let worm = worm_shape(wheel, starts, length, req)?;
+    worm.validate()?;
+    check_worm(&worm, wheel)?;
+    Ok(worm)
+}
+
+/// The worm [`worm_for`] makes for `wheel`, its refusals of the starts and the wheel's helix
+/// made, before the worm itself is judged.
+fn worm_shape(wheel: &GearSpec, starts: u32, length: f64, req: &PartnerRequest) -> Result<GearSpec, SpecError> {
     if !matches!(wheel.gear_type, GearType::WormWheel | GearType::Helical) {
         return refuse("type", "a worm drives a worm wheel or a helical gear");
     }
@@ -404,8 +452,6 @@ pub fn worm_for(wheel: &GearSpec, starts: u32, length: f64, req: &PartnerRequest
     worm.print.bore_oversize = req.bore_oversize;
     worm.print.tooth_chamfer = 0.0;
     worm.print.root_fillet = req.root_fillet;
-    worm.validate()?;
-    check_worm(&worm, wheel)?;
     Ok(worm)
 }
 
@@ -649,5 +695,31 @@ mod tests {
         assert_eq!(check_worm(&worm, &helical).unwrap_err().field, "helix_angle");
         let centre = Centre { ..wheel.centre.clone() };
         assert_eq!(check_worm(&worm, &GearSpec { centre, ..wheel }).map(|p| p.ratio), Ok(40.0));
+    }
+}
+#[cfg(test)]
+mod length_tests {
+    use super::*;
+
+    /// The length a wheel's teeth reach is Mate's own rule (`worm_geometry`): the turntable worm,
+    /// 40 long, covers its 40-tooth wheel (35.69 mm) and wheels up to 50 teeth; a module-3 worm of
+    /// the same proportions does not cover 40 teeth at 40 mm.
+    #[test]
+    fn the_length_a_wheel_needs() {
+        let worm = turntable_worm(1);
+        let teeth = 40;
+        let pair = worm_geometry(&worm, &wheel_for(&worm, &default_request(teeth), WheelKind::Strong).unwrap());
+        assert!((length_needed_for(&worm, teeth) - pair.length_needed).abs() < 1e-12);
+        assert!((length_needed_for(&worm, 40) - 35.688200).abs() < 1e-6);
+        assert_eq!(covered_teeth(&worm), Some(50));
+        assert!(length_needed_for(&worm, 51) > 40.0);
+        let m3 = GearSpec { module: 3.0, worm_diameter: 30.0, helix_angle_deg: lead_angle(3.0, 1, 30.0).to_degrees(), ..turntable_worm(1) };
+        assert!(length_needed_for(&m3, 40) > 40.0);
+        assert_eq!(covered_teeth(&m3), Some(22));
+        assert_eq!(covered_teeth(&GearSpec { face_width: 10.0, ..m3 }), None);
+        // a picked wheel's worm: the length its teeth reach
+        let wheel = wheel_for(&worm, &default_request(40), WheelKind::Strong).unwrap();
+        assert!((worm_length_needed(&wheel, 1).unwrap() - 35.688200).abs() < 1e-6);
+        assert_eq!(worm_length_needed(&wheel, 2), None);
     }
 }
