@@ -2227,6 +2227,10 @@ distance by `inspect.clearance {min_volume: 0.01}` at each of the 19 samples of 
 - The turntable strong wheel (1 start, 3 planes, flanks through every point): no overlap, 0.025
   to 0.038 mm apart (the feasibility pair with fitted flanks: 0.024 mm or more).
   `motion.interference` refuses this pair ("body exceeds contact sweep tessellation budget").
+- A 5-plane strong wheel (the turntable worm with a wheel of 40 teeth 15 mm wide; mesh script
+  `worm-drive-strong-5-planes`, solidcraft-cli 0.53.0): no overlap and nothing left unchecked
+  at any of the 19 samples, 0.039 to 0.044 mm apart; the whole script (worm, wheel and the 19
+  samples) took 246 s, run alone.
 - The turntable wheel for a 2-start worm (3 planes; it builds): distance 0 at every sample, and
   `inspect.interference` finds an overlap of 0.0027 mm³ over 2.5 mm² at the worm's root, across
   the width: the teeth touch their worm. (The feasibility pair of 2 starts, 5 planes at 20°/0.5,
