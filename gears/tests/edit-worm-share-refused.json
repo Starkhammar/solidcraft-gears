@@ -1,0 +1,16 @@
+{
+  "description": "worm-drive.sc: the worm g1's thread share 0.45 -> 0.5 under its strong wheel is refused before anything is built: the strong wheel's teeth are calculated from the worm's thread, so a thicker thread would cut into them (an overlap of 8.46 mm3 on solids when it was accepted). The thread share is locked on both gears of a worm pair.",
+  "entry": "create",
+  "params": {
+    "gear_id": "g1",
+    "type": "worm",
+    "bore_type": "round",
+    "bore_diameter": 5,
+    "thread_share": 0.5
+  },
+  "design": "worm-drive.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "thread_share: gear g1 is the worm of wheel g2, which is made for it, so its thread share cannot change; its starts, pitch diameter, length and centre features can"
+  }
+}

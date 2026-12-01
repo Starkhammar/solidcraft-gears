@@ -19,6 +19,16 @@
 //! a built gear"). The links of X are then made again at the new ratio, at the pose the gears are
 //! in (`joint.gear` / `joint.rack_pinion` with `link`). One host call per node moved, one to read
 //! the joints, one per link of X.
+//!
+//! A worm and its wheel (a `worm` link) mesh on crossed axes, the worm's middle on the wheel's
+//! mid-plane. When either changes what sets where the pair stands (the wheel's teeth or width,
+//! the worm's starts, pitch diameter or length), the child of the link moves along the common
+//! perpendicular of the two axes ([`axes_apart`]) so that the pair stands as Mate places it (the
+//! centre distance between the worm's middle and the wheel's mid-plane centre) and is turned to
+//! mesh, the phase worked out as Mate works it out from the two helical stand-ins. A new thread
+//! (the worm's starts or pitch diameter) gives its wheel another helix: the wheel is rebuilt for
+//! it in the same run ([`Follow::rebuilt`]). Below the edited gear a worm link is carried and
+//! driven like any other.
 
 use crate::bounds::shapes_overlap;
 use crate::frame::{cross, dot, reference_frame, rotation_in, Frame};
@@ -30,8 +40,10 @@ use gear_math::internal::{internal_geometry, internal_phase, pinion_phase_in_rin
 use gear_math::mesh::parallel_geometry;
 use gear_math::phase::{external_phase, mid_twist};
 use gear_math::rack::{rack_pitch, rack_shear};
+use gear_math::crossed::crossed_geometry;
 use gear_math::rack_pair::{pinion_on_rack_phase, rack_geometry, rack_shift, wrap_half};
 use gear_math::spec::{GearSpec, GearType, SpecError};
+use gear_math::worm::{plain_wheel, worm_as_helical, worm_geometry};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
@@ -44,6 +56,10 @@ use std::f64::consts::PI;
 /// the project keeps as its margin below the 256 a plugin run may make
 /// (`the_worst_shapes_stay_within_the_host_call_margin`).
 pub const MAX_FOLLOW_CALLS: usize = 130;
+
+/// What the rebuild of a wheel under a new thread counts against [`MAX_FOLLOW_CALLS`]: at least
+/// the host calls of the rebuild of the busiest wheel (`a_wheel_rebuild_takes_at_most_its_share`).
+pub const WHEEL_REBUILD_CALLS: usize = 60;
 
 /// The host calls the project allows one run, below the manifest's 256.
 #[cfg(test)]
@@ -70,8 +86,12 @@ pub struct Follow {
     pub links: Vec<Link>,
     /// Every gear of `frames` where it stands after the edit (the moved ones changed).
     pub after: BTreeMap<String, Frame>,
-    /// The field a refusal of the follow names (`teeth`, `profile_shift` or `profile_shift_mode`).
+    /// The field a refusal of the follow names (`teeth`, `profile_shift` or `profile_shift_mode`;
+    /// a worm pair's `starts`, `worm_diameter`, `worm_length` or `face_width`).
     pub field: &'static str,
+    /// The partners rebuilt in the same run, with their new specs: each wheel of an edited worm
+    /// whose thread changes (`crate::edit_rules::rethreaded_wheels`).
+    pub rebuilt: Vec<(String, GearSpec)>,
 }
 
 fn refuse(field: &'static str, reason: String) -> SpecError {
@@ -87,6 +107,99 @@ fn shift(s: &GearSpec) -> f64 {
 /// tooth count or its effective profile shift (a rack's tooth count is its length, which does not).
 pub fn moves_partners(old: &GearSpec, new: &GearSpec) -> bool {
     old.gear_type != GearType::Rack && (old.teeth != new.teeth || (shift(old) - shift(new)).abs() > 1e-9)
+}
+
+/// Whether an edit from `old` to `new` of a gear with a worm link changes where the pair must
+/// stand: its teeth (a worm's starts), a worm's pitch diameter, its width (a worm's length) or
+/// its effective profile shift.
+pub fn moves_worm_pair(old: &GearSpec, new: &GearSpec) -> bool {
+    old.teeth != new.teeth || old.worm_diameter != new.worm_diameter || old.face_width != new.face_width || moves_partners(old, new)
+}
+
+/// The field the follow's refusals name for an edit from `old` to `new`: the first change that
+/// moves partners, as the dialog shows it.
+fn moving_field(old: &GearSpec, new: &GearSpec) -> &'static str {
+    let worm = old.gear_type == GearType::Worm;
+    let shift_changed = (shift(old) - shift(new)).abs() > 1e-9;
+    match () {
+        _ if old.teeth != new.teeth && worm => "starts",
+        _ if old.teeth != new.teeth => "teeth",
+        _ if worm && old.worm_diameter != new.worm_diameter => "worm_diameter",
+        _ if !shift_changed && old.face_width != new.face_width && worm => "worm_length",
+        _ if !shift_changed && old.face_width != new.face_width => "face_width",
+        _ => match new.shift {
+            gear_math::spec::ShiftMode::Manual(_) => "profile_shift",
+            _ => "profile_shift_mode",
+        },
+    }
+}
+
+/// The words a refusal uses for what changed (the field named by [`moving_field`]).
+fn changed_words(field: &str) -> &'static str {
+    match field {
+        "starts" => "starts",
+        "worm_diameter" => "pitch diameter",
+        "worm_length" => "length",
+        "face_width" => "width",
+        _ => "teeth",
+    }
+}
+
+/// The common perpendicular from a's axis to b's: (unit direction from a towards b, length).
+/// For parallel axes, the part of b's origin square to a's axis.
+fn axes_apart(a: &Frame, b: &Frame) -> ([f64; 3], f64) {
+    let d = sub(b.origin, a.origin);
+    let c = cross(a.z, b.z);
+    let n = length(c);
+    if n < 1e-9 {
+        let apart = square(d, a.z);
+        let l = length(apart);
+        return (scaled(apart, 1.0 / l), l);
+    }
+    let u = scaled(c, 1.0 / n);
+    let l = dot(d, u);
+    if l < 0.0 {
+        (scaled(u, -1.0), -l)
+    } else {
+        (u, l)
+    }
+}
+
+/// A worm pair's helical stand-in of `spec`: a worm's `worm_as_helical`, a wheel's `plain_wheel`
+/// (a helical gear made with Create as it is).
+fn stand_in(spec: &GearSpec) -> GearSpec {
+    if spec.gear_type == GearType::Worm {
+        worm_as_helical(spec)
+    } else {
+        plain_wheel(spec)
+    }
+}
+
+/// Where child `b` of a worm link must stand to mesh with parent `a` where `a` now stands, as
+/// Mate places it (`crate::mate`'s crossed placement): its mid-plane centre (a worm's middle) the
+/// centre distance from the parent's along the common perpendicular of the two axes, its axis
+/// kept; turned by `external_phase` of the two stand-ins in the parent's reference, its frame
+/// tilted by the pair's shaft angle about the common perpendicular. Returns b's translation from
+/// `b.frame` and its turn (radians about its axis, within half a pitch either way: a worm's pitch
+/// is a turn over its starts). None when b's axis no longer lies as Mate placed it.
+fn worm_place(a: &End, b: &End) -> Option<([f64; 3], f64)> {
+    let (n, _) = axes_apart(&a.frame, &b.frame);
+    let (worm, wheel) = if a.spec.gear_type == GearType::Worm { (a.spec, b.spec) } else { (b.spec, a.spec) };
+    let distance = worm_geometry(worm, wheel).centre_distance;
+    let centre = add(add(a.frame.origin, scaled(a.frame.z, a.spec.face_width / 2.0)), scaled(n, distance));
+    let t = sub(sub(centre, scaled(b.frame.z, b.spec.face_width / 2.0)), b.frame.origin);
+    let (p, q) = (stand_in(a.spec), stand_in(b.spec));
+    let reference = reference_frame(&a.built, &a.frame);
+    let theta = dot(n, reference.y).atan2(dot(n, reference.x));
+    let phase = external_phase(&p, &q, rotation_in(&reference, &a.frame), theta);
+    let x = add(scaled(reference.x, phase.cos()), scaled(reference.y, phase.sin()));
+    let flat = Frame { origin: centre, x, y: cross(a.frame.z, x), z: a.frame.z };
+    let wanted = flat.rotated_about(centre, n, crossed_geometry(&p, &q).shaft_angle);
+    if dot(wanted.z, b.frame.z) < 1.0 - 1e-6 {
+        return None;
+    }
+    let turn = dot(cross(b.frame.x, wanted.x), b.frame.z).atan2(dot(b.frame.x, wanted.x));
+    Some((t, wrap_half(turn, 2.0 * PI / q.teeth as f64)))
 }
 
 /// The node gear `g` turns on: its axis joint (shared by the gears of a shaft), or, for a gear
@@ -239,18 +352,28 @@ fn driven(kind: &str, a: &GearSpec, b: &GearSpec, turn: f64) -> f64 {
 }
 
 /// What gear `id`'s edit to `new` moves, or None when nothing moves (its teeth and shift stay, it
-/// is a rack, or it meshes with nothing). `frames` are where the gears now stand. Refused: a
-/// loop (a node reachable from the edited gear's by two paths, or one meshed from two parents), a
-/// gear that must move but cannot (its lock is lost, its saved data cannot be read, its placement
-/// cannot be found, or its link is of a kind this version does not know), and more joints to move
-/// than [`MAX_FOLLOW_CALLS`] joints to move and links to make again.
+/// is a rack, or it meshes with nothing; for a gear with a worm link, nothing of what
+/// [`moves_worm_pair`] reads changes). `frames` are where the gears now stand. Refused: a loop (a
+/// node reachable from the edited gear's by two paths, or one meshed from two parents), a gear
+/// that must move but cannot (its lock is lost, its saved data cannot be read, its placement cannot
+/// be found, its link is of a kind this version does not know, or a worm pair's axes no longer lie
+/// as Mate placed them), a wheel that cannot take an edited worm's new thread
+/// (`crate::edit_rules::rethreaded_wheels`), and more joints to move, links to make again and
+/// wheels to rebuild than [`MAX_FOLLOW_CALLS`] allows (a wheel rebuilt counting
+/// [`WHEEL_REBUILD_CALLS`]).
 pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, Frame>) -> Result<Option<Follow>, SpecError> {
     let Some(old) = store.gears.get(id).map(|r| &r.spec) else { return Ok(None) };
     let meshing = |l: &&Link| l.kind != kinds::SHAFT;
     let own: Vec<Link> = store.links.iter().filter(meshing).filter(|l| l.a == id || l.b == id).cloned().collect();
-    if !moves_partners(old, new) || own.is_empty() {
+    // a change of teeth or shift moves the partners on parallel axes; a worm pair moves for more
+    let teeth_move = moves_partners(old, new);
+    let worm_move = own.iter().any(|l| l.kind == kinds::WORM) && moves_worm_pair(old, new);
+    if !(teeth_move || worm_move) || own.is_empty() {
         return Ok(None);
     }
+    // the wheels an edited worm's new thread rebuilds, with their new specs
+    let rebuilt: BTreeMap<String, GearSpec> =
+        crate::edit_rules::rethreaded_wheels(store, id, new)?.into_iter().map(|r| (r.gear, r.spec)).collect();
     let node = |g: &str| node_of(store, g);
     let parents = |n: &str| -> Vec<&Link> { store.links.iter().filter(meshing).filter(|l| node(&l.b) == n).collect() };
     let children = |n: &str| -> Vec<&Link> { store.links.iter().filter(meshing).filter(|l| node(&l.a) == n).collect() };
@@ -261,16 +384,13 @@ pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, F
         gears
     };
     // a refusal names the field that changed
-    let field = match (old.teeth != new.teeth, &new.shift) {
-        (true, _) => "teeth",
-        (false, gear_math::spec::ShiftMode::Manual(_)) => "profile_shift",
-        (false, _) => "profile_shift_mode",
-    };
+    let field = moving_field(old, new);
+    let what = changed_words(field);
     let looped = |g: &str| {
         refuse(
             field,
             format!(
-                "the gears meshing on from gear {id} lead back to gear {g} (a loop of meshing gears), so they cannot move to fit a change of gear {id}'s teeth: \
+                "the gears meshing on from gear {id} lead back to gear {g} (a loop of meshing gears), so they cannot move to fit a change of gear {id}'s {what}: \
                  delete one gear of the loop first"
             ),
         )
@@ -283,7 +403,7 @@ pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, F
             field,
             format!(
                 "gear {} is driven from two gears, {} and {}, so two chains of meshing gears reach it (a loop) and it cannot move to fit a change \
-                 of gear {id}'s teeth: delete one of them first",
+                 of gear {id}'s {what}: delete one of them first",
                 gears.join(" and "),
                 links[0].a,
                 links[1].a
@@ -323,7 +443,13 @@ pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, F
         let Some(frame) = frames.get(g) else { return Err(cannot(g, "its placement cannot be found".into())) };
         Ok((&record.spec, *frame))
     };
-    let spec_of = |g: &str| -> &GearSpec { if g == id { new } else { &store.gears[g].spec } };
+    let spec_of = |g: &str| -> &GearSpec {
+        if g == id {
+            new
+        } else {
+            rebuilt.get(g).unwrap_or(&store.gears[g].spec)
+        }
+    };
     let built = |g: &str| {
         let p = &store.gears[g].placement;
         Frame::new(p.origin, p.axis)
@@ -345,29 +471,37 @@ pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, F
         let entry = match link {
             None => ([0.0; 3], 0.0),
             Some(link) => {
-                if ![kinds::GEAR, kinds::INTERNAL, kinds::RACK, kinds::CROSSED].contains(&link.kind.as_str()) {
+                if ![kinds::GEAR, kinds::INTERNAL, kinds::RACK, kinds::CROSSED, kinds::WORM].contains(&link.kind.as_str()) {
                     return Err(cannot(&link.b, format!("its link to gear {} is of a kind this version does not know", link.a)));
                 }
-                let (a_spec, a_frame) = end(&link.a)?;
-                let (b_spec, b_frame) = end(&link.b)?;
-                let (a_spec, b_spec) = (if link.a == id { new } else { a_spec }, if link.b == id { new } else { b_spec });
+                let (_, a_frame) = end(&link.a)?;
+                let (_, b_frame) = end(&link.b)?;
+                let (a_spec, b_spec) = (spec_of(&link.a), spec_of(&link.b));
                 let parent_node = node(&link.a);
                 let (t_parent, turn_parent) = state.get(&parent_node).copied().unwrap_or(([0.0; 3], 0.0));
-                if link.a == id || link.b == id {
+                let own_link = link.a == id || link.b == id;
+                let a = End { spec: a_spec, frame: if link.a == id { frame_after(&state, &link.a) } else { a_frame }, built: built(&link.a) };
+                // the child as its parent's move carries it
+                let carried = End { spec: b_spec, frame: b_frame.moved(t_parent), built: built(&link.b) };
+                if own_link && link.kind == kinds::WORM {
+                    // a worm pair of the edited gear: the child stands as Mate would place it
+                    let Some((t, turn)) = worm_place(&a, &carried) else {
+                        return Err(cannot(&link.b, format!("its axis no longer lies square to gear {}'s as Mate placed it", link.a)));
+                    };
+                    (add(t_parent, t), turn)
+                } else if own_link && teeth_move {
                     // a link of the edited gear: the child moves to the new distance and is turned to mesh
                     if link.kind == kinds::CROSSED {
                         return Err(cannot(&link.b, format!("it meshes with gear {} on a crossed axis", link.a)));
                     }
-                    let a = End { spec: a_spec, frame: if link.a == id { frame_after(&state, &link.a) } else { a_frame }, built: built(&link.a) };
-                    // the child as its parent's move carries it, then on to the new distance
-                    let carried = End { spec: b_spec, frame: b_frame.moved(t_parent), built: built(&link.b) };
                     let (away, now) = now_apart(&link.kind, &a, &carried);
                     let wanted = distance(&link.kind, a_spec, b_spec);
                     let t = add(t_parent, scaled(away, wanted - now));
                     let moved = End { spec: b_spec, frame: b_frame.moved(t), built: built(&link.b) };
                     (t, rephase(&link.kind, &a, &moved))
                 } else {
-                    // below: moved with its parent, driven by its link as it would turn it
+                    // below (or a mesh the edit leaves as it is): moved with its parent, driven by
+                    // its link as it would turn it
                     (t_parent, driven(&link.kind, a_spec, b_spec, turn_parent))
                 }
             }
@@ -394,12 +528,28 @@ pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, F
         };
         moves.push(JointMove { joint: n.clone(), translation, turn, slider, gears });
     }
-    if moves.len() + own.len() > MAX_FOLLOW_CALLS {
+    // the links made again: on parallel axes every one of the gear's, for new teeth or shift; a
+    // worm pair's when its ratio changes or its wheel is rebuilt
+    let links: Vec<Link> = own
+        .into_iter()
+        .filter(|l| match l.kind.as_str() {
+            kinds::WORM => old.teeth != new.teeth || rebuilt.contains_key(&l.a) || rebuilt.contains_key(&l.b),
+            _ => teeth_move,
+        })
+        .collect();
+    let calls = moves.len() + links.len() + rebuilt.len() * WHEEL_REBUILD_CALLS;
+    if calls > MAX_FOLLOW_CALLS {
         let axes = if moves.len() == 1 { "1 gear's axis".to_string() } else { format!("{} gears' axes", moves.len()) };
-        let links = if own.len() == 1 { "1 link".to_string() } else { format!("{} links", own.len()) };
+        let links = if links.len() == 1 { "1 link".to_string() } else { format!("{} links", links.len()) };
+        let wheels = match rebuilt.len() {
+            0 => String::new(),
+            1 => format!(", rebuild 1 wheel ({WHEEL_REBUILD_CALLS} calls)"),
+            k => format!(", rebuild {k} wheels ({WHEEL_REBUILD_CALLS} calls each)"),
+        };
         let reason = format!(
-            "this change of gear {id} would move or turn {axes} and make its {links} again, more than the {MAX_FOLLOW_CALLS} \
-             one edit may (each is a SolidCraft call): delete some of the gears beyond it (they can be mated again), or leave its teeth as they were"
+            "this change of gear {id} would move or turn {axes} and make its {links} again{wheels}, more than the {MAX_FOLLOW_CALLS} \
+             one edit may (each is a SolidCraft call): delete some of the gears beyond it (they can be mated again), or leave its {what} as {}",
+            if what == "teeth" || what == "starts" { "they were" } else { "it was" }
         );
         return Err(refuse(field, reason));
     }
@@ -411,7 +561,7 @@ pub fn plan(store: &Store, id: &str, new: &GearSpec, frames: &BTreeMap<String, F
             }
         }
     }
-    Ok(Some(Follow { moves, links: own, after, field }))
+    Ok(Some(Follow { moves, links, after, field, rebuilt: rebuilt.into_iter().collect() }))
 }
 
 impl Follow {
@@ -1006,5 +1156,443 @@ mod tests {
         let mut p = a.clone();
         p.as_object_mut().unwrap().extend(b.as_object().unwrap().clone());
         p
+    }
+
+    /// The turntable worm as Create makes it (`worm`: more of its params), and Mate's Worm drive
+    /// on it (`mate`: more params; the wheel of 40 teeth, strong unless it says).
+    fn worm_pair(worm: Value, mate: Value) -> FakeHost {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &with(&json!({"type": "worm", "bore_type": "none"}), worm)).unwrap();
+        let params = with(&json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40}), mate);
+        execute(&mut host, "mate", &params).unwrap();
+        host.calls.clear();
+        host
+    }
+
+    /// The turntable wheel's edit params (`more` added).
+    fn wheel(more: Value) -> Value {
+        with(&json!({"type": "worm_wheel", "teeth": 40, "face_width": 12, "bore_type": "none"}), more)
+    }
+
+    /// The turntable worm's edit params (`more` added).
+    fn worm(more: Value) -> Value {
+        with(&json!({"type": "worm", "bore_type": "none"}), more)
+    }
+
+    /// Edit Gear's form of gear `id` (its saved values) with `more`.
+    fn form(host: &mut FakeHost, id: &str, more: Value) -> Value {
+        let reply = execute(host, "edit", &json!({"gear_id": id})).unwrap();
+        with(&reply["params"], more)
+    }
+
+    /// The parent's and the child's ends of the stored link between `a` and `b`, where they stand.
+    fn ends<'a>(store: &'a Store, frames: &BTreeMap<String, Frame>, a: &str, b: &str) -> (End<'a>, End<'a>) {
+        let end = |g: &str| {
+            let r = &store.gears[g];
+            End { spec: &r.spec, frame: frames[g], built: Frame::new(r.placement.origin, r.placement.axis) }
+        };
+        (end(a), end(b))
+    }
+
+    /// Every worm pair of the design stands as Mate would place its child where its parent now
+    /// stands: no move and no turn left (within a pitch), read from the placements alone.
+    fn worm_pairs_mesh(host: &mut FakeHost) {
+        let (store, frames) = read(host);
+        for link in store.links.iter().filter(|l| l.kind == kinds::WORM) {
+            let (a, b) = ends(&store, &frames, &link.a, &link.b);
+            let (t, turn) = worm_place(&a, &b).unwrap();
+            assert!(length(t) < 1e-9 && turn.abs() < 1e-9, "{link:?}: {t:?} {turn}");
+        }
+    }
+
+    /// Whether gear `g` stands in `a` as in `b`: the same origin and axis, its x the same within
+    /// a whole number of `pitch` (radians) about its axis.
+    fn same_place(a: &Frame, b: &Frame, pitch: f64) -> bool {
+        let turn = dot(cross(a.x, b.x), a.z).atan2(dot(a.x, b.x));
+        near(a.origin, b.origin) && near(a.z, b.z) && wrap_half(turn, pitch).abs() < 1e-9
+    }
+
+    #[test]
+    fn axes_apart_of_crossed_axes() {
+        let worm = Frame::new([0.0; 3], crate::frame::Axis::Z);
+        let wheel = Frame::new([0.0, 50.0, 20.0], crate::frame::Axis::X);
+        let (n, l) = axes_apart(&worm, &wheel);
+        assert!(near(n, [0.0, 1.0, 0.0]) && (l - 50.0).abs() < 1e-12, "{n:?} {l}");
+        // from the wheel's axis back to the worm's
+        let (n, l) = axes_apart(&wheel, &worm);
+        assert!(near(n, [0.0, -1.0, 0.0]) && (l - 50.0).abs() < 1e-12, "{n:?} {l}");
+        // parallel axes: the part of the offset square to them
+        let (n, l) = axes_apart(&worm, &Frame::new([30.0, 40.0, 7.0], crate::frame::Axis::Z));
+        assert!(near(n, [0.6, 0.8, 0.0]) && (l - 50.0).abs() < 1e-12, "{n:?} {l}");
+    }
+
+    /// A worm pair as Mate makes it is where the follow would put it, whichever gear was picked,
+    /// for both hands, and for a worm turned on its joint before Mate (37 degrees): the follow's
+    /// placement of a worm pair is Mate's.
+    #[test]
+    fn a_mated_worm_pair_stands_where_the_follow_puts_it() {
+        for hand in ["right", "left"] {
+            for kind in ["plain", "strong"] {
+                let mut host = worm_pair(json!({"hand": hand}), json!({"wheel_kind": kind, "angle": 30}));
+                worm_pairs_mesh(&mut host);
+            }
+            let mut host = FakeHost::default();
+            execute(&mut host, "create", &json!({"type": "worm", "hand": hand, "bore_type": "none"})).unwrap();
+            let (s, c) = 37f64.to_radians().sin_cos();
+            host.parts[0].transform = Some([[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+            execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40, "wheel_kind": "plain"})).unwrap();
+            worm_pairs_mesh(&mut host);
+            // a picked helical gear, its worm the child
+            let mut host = FakeHost::default();
+            let helical = json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "hand": hand, "face_width": 12, "bore_type": "none"});
+            execute(&mut host, "create", &helical).unwrap();
+            execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "angle": 30})).unwrap();
+            worm_pairs_mesh(&mut host);
+        }
+    }
+
+    /// The wheel of 40 teeth takes 50: it moves 10 further along the line of centres (its axis
+    /// stays), r1 + r2 = 10 + 50 = 60 from the worm's, is turned to mesh, and the link is made
+    /// again worm first at 1 : 50; it stands exactly where Mate puts a wheel of 50 teeth.
+    #[test]
+    fn a_wheel_of_other_teeth_moves_along_the_common_perpendicular() {
+        let mut host = worm_pair(json!({}), json!({"wheel_kind": "plain"}));
+        let (_, before) = read(&mut host);
+        let reply = edit(&mut host, "g2", wheel(json!({"teeth": 50, "wheel_kind": "plain"}))).unwrap();
+        let edits: Vec<&Value> = host.calls.iter().filter(|(c, _)| c == "joint.edit").map(|(_, p)| p).collect();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0]["joint"], "g2 Axis");
+        let (_, after) = read(&mut host);
+        assert!(near(sub(after["g2"].origin, before["g2"].origin), [10.0, 0.0, 0.0]), "{:?}", after["g2"].origin);
+        assert!(near(after["g2"].z, before["g2"].z));
+        let links: Vec<&Value> = host.calls.iter().filter(|(c, _)| c == "joint.gear").map(|(_, p)| p).collect();
+        assert_eq!(links, [&json!({"a": "g1 Axis", "b": "g2 Axis", "ra": 1, "rb": 50, "link": 0})]);
+        assert_eq!(reply["moved"], json!([{"gear": "g2", "origin_now": after["g2"].origin}]), "{reply}");
+        assert_eq!((reply["links"][0]["ratio"].clone(), reply["links"][0]["centre_distance"].clone()), (json!(50.0), json!(60.0)));
+        worm_pairs_mesh(&mut host);
+        let mut fresh = worm_pair(json!({}), json!({"wheel_kind": "plain", "teeth": 50}));
+        let (_, mated) = read(&mut fresh);
+        assert!(same_place(&after["g2"], &mated["g2"], 2.0 * PI / 50.0), "{:?} {:?}", after["g2"], mated["g2"]);
+        assert!((link_ratio(&mut host, "g1", "g2") + 1.0 / 50.0).abs() < 1e-12);
+    }
+
+    /// The worm's pitch diameter 20 -> 24 gives the wheel another helix, atan(2 /
+    /// 24): the strong wheel moves 2 further (r1 12 + r2 40 = 52), its features are removed and it
+    /// is calculated again where it now stands, on its own joint, and the link is made again at
+    /// 1 : 40. It stands where Mate puts the wheel of the new worm; the run stays well under the
+    /// project's 200 host calls.
+    #[test]
+    fn a_new_worm_diameter_recalculates_the_wheel() {
+        let mut host = worm_pair(json!({}), json!({}));
+        let (_, before) = read(&mut host);
+        let reply = edit(&mut host, "g1", worm(json!({"worm_diameter": 24}))).unwrap();
+        let (store, after) = read(&mut host);
+        assert!(near(sub(after["g2"].origin, before["g2"].origin), [2.0, 0.0, 0.0]), "{:?}", after["g2"].origin);
+        let g2 = &store.gears["g2"];
+        assert!((g2.spec.helix_angle_deg - (2.0f64 / 24.0).atan().to_degrees()).abs() < 1e-12, "{}", g2.spec.helix_angle_deg);
+        assert_eq!((g2.spec.worm_diameter, g2.spec.wheel_kind.clone(), g2.joint.as_str()), (24.0, gear_math::spec::WheelKind::Strong, "g2 Axis"));
+        let deleted: Vec<&Value> = host.calls.iter().filter(|(c, _)| c == "timeline.delete").map(|(_, p)| p).collect();
+        assert!(deleted.iter().any(|p| p["features"].as_array().unwrap().iter().any(|f| f == "g2 Blank")), "{deleted:?}");
+        assert!(host.calls.iter().any(|(c, p)| c == "solid.loft" && p.to_string().contains("g2")));
+        let links: Vec<&Value> = host.calls.iter().filter(|(c, _)| c == "joint.gear").map(|(_, p)| p).collect();
+        assert_eq!(links, [&json!({"a": "g1 Axis", "b": "g2 Axis", "ra": 1, "rb": 40, "link": 0})]);
+        assert_eq!(reply["rebuilt"], json!(["g2"]), "{reply}");
+        assert_eq!(reply["links"][0]["centre_distance"], json!(52.0));
+        assert!(reply["warnings"].as_array().unwrap().iter().any(|w| w["code"] == "wheel_rebuilt"), "{reply}");
+        assert!(host.calls.len() < HOST_CALL_MARGIN, "{} host calls", host.calls.len());
+        worm_pairs_mesh(&mut host);
+        let mut fresh = worm_pair(json!({"worm_diameter": 24}), json!({"own_face_width": true, "face_width": 12}));
+        let (mated_store, mated) = read(&mut fresh);
+        assert!(same_place(&after["g2"], &mated["g2"], 2.0 * PI / 40.0), "{:?} {:?}", after["g2"], mated["g2"]);
+        assert_eq!(g2.spec, mated_store.gears["g2"].spec);
+    }
+
+    /// A helical gear that a worm meshes with and that also meshes with another
+    /// gear (g3) cannot take a new thread (g3's helix would no longer match): refused on the
+    /// field that changed, before anything is built or moved.
+    #[test]
+    fn a_thread_change_under_a_wheel_that_meshes_on_is_refused() {
+        let mut host = FakeHost::default();
+        let helical = json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "face_width": 12, "bore_type": "none"});
+        execute(&mut host, "create", &helical).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 20, "angle": 180})).unwrap();
+        let worm = form(&mut host, "g2", json!({}));
+        host.calls.clear();
+        let e = refusal(edit(&mut host, "g2", with(&worm, json!({"worm_diameter": 24}))));
+        assert_eq!(e.field, "worm_diameter");
+        assert_eq!(
+            e.reason,
+            "wheel g1 also meshes with g3, whose helix angle must match the wheel's: a new pitch diameter gives the wheel another helix angle, \
+             so it cannot change while wheel g1 meshes with another gear; delete gear g3's component first, or leave the pitch diameter as it was"
+        );
+        assert!(built_or_moved_nothing(&host), "{:?}", host.calls);
+        let e = refusal(edit(&mut host, "g2", with(&worm, json!({"starts": 2}))));
+        assert_eq!(e.field, "starts", "{}", e.reason);
+        // its length may change: the worm moves along its axis to keep its middle on the wheel's mid-plane
+        edit(&mut host, "g2", with(&worm, json!({"worm_length": 50}))).unwrap();
+        worm_pairs_mesh(&mut host);
+        meshes(&mut host);
+    }
+
+    /// What a worm and its wheel share cannot change on either: refused naming the field, before
+    /// anything is built; a wheel's starts are its worm's.
+    #[test]
+    fn worm_locked_fields() {
+        let mut host = worm_pair(json!({}), json!({"wheel_kind": "plain"}));
+        let cases = [
+            ("g1", worm(json!({"module": 2.5})), "module"),
+            ("g1", worm(json!({"pressure_angle": 20})), "pressure_angle"),
+            ("g1", worm(json!({"hand": "left"})), "hand"),
+            ("g1", worm(json!({"thread_share": 0.5})), "thread_share"),
+            ("g1", worm(json!({"backlash": 0.2})), "backlash"),
+            ("g2", wheel(json!({"wheel_kind": "plain", "module": 2.5})), "module"),
+            ("g2", wheel(json!({"wheel_kind": "plain", "pressure_angle": 20})), "pressure_angle"),
+            ("g2", wheel(json!({"wheel_kind": "plain", "hand": "left"})), "hand"),
+            ("g2", wheel(json!({"wheel_kind": "plain", "thread_share": 0.5})), "thread_share"),
+            ("g2", wheel(json!({"wheel_kind": "plain", "backlash": 0.2})), "backlash"),
+            ("g2", wheel(json!({"wheel_kind": "plain", "starts": 2})), "starts"),
+            ("g2", wheel(json!({"wheel_kind": "plain", "worm_diameter": 24})), "worm_diameter"),
+        ];
+        for (id, params, field) in cases {
+            let e = refusal(edit(&mut host, id, params.clone()));
+            assert_eq!(e.field, field, "{id} {params}: {}", e.reason);
+            assert!(built_or_moved_nothing(&host), "{id} {params}");
+        }
+        let e = refusal(edit(&mut host, "g1", worm(json!({"backlash": 0.2}))));
+        assert_eq!(
+            e.reason,
+            "gear g1 is the worm of wheel g2, which is made for it, so its backlash cannot change; its starts, pitch diameter, length and centre features can"
+        );
+        let e = refusal(edit(&mut host, "g2", wheel(json!({"wheel_kind": "plain", "hand": "left"}))));
+        assert_eq!(e.reason, "gear g2 is the wheel of worm g1, made for it, so its hand cannot change; its teeth, width, kind and centre features can");
+        let e = refusal(edit(&mut host, "g2", wheel(json!({"wheel_kind": "plain", "starts": 2}))));
+        assert_eq!(e.reason, "the starts and pitch diameter of wheel g2 are its worm's: edit worm g1 and the wheel is made for it again");
+    }
+
+    /// The worm must still cover its wheel: 30 mm is shorter than the 35.6882 mm its teeth reach
+    /// (refused on the length, quoting what it needs); so is a wheel grown past what the worm
+    /// covers (on the wheel's teeth).
+    #[test]
+    fn a_worm_too_short_is_refused() {
+        let mut host = worm_pair(json!({}), json!({"wheel_kind": "plain"}));
+        let e = refusal(edit(&mut host, "g1", worm(json!({"worm_length": 30}))));
+        assert_eq!(e.field, "worm_length");
+        assert_eq!(e.reason, "a worm 30 mm long does not cover wheel g2, whose teeth reach 35.69 mm of it: make it at least 35.69 mm long");
+        assert!(built_or_moved_nothing(&host));
+        // a shorter worm that still covers it: the wheel moves along the worm's axis with its middle
+        let (_, before) = read(&mut host);
+        edit(&mut host, "g1", worm(json!({"worm_length": 36}))).unwrap();
+        let (_, after) = read(&mut host);
+        assert!(near(sub(after["g2"].origin, before["g2"].origin), [0.0, 0.0, -2.0]), "{:?}", after["g2"].origin);
+        worm_pairs_mesh(&mut host);
+        let e = refusal(edit(&mut host, "g2", wheel(json!({"wheel_kind": "plain", "teeth": 60}))));
+        assert_eq!(e.field, "teeth");
+        assert!(e.reason.starts_with("worm g1, 36 mm long, would not cover a wheel of 60 teeth"), "{}", e.reason);
+    }
+
+    /// The worm's starts 1 -> 2 under the strong wheel: the strong wheel is made for 1-start
+    /// worms, so the wheel is rebuilt as the plain wheel for the new thread, saying so; the ratio
+    /// is 40 : 2 and the centre distance stays 50 (the wheel's pitch radius is z m_x / 2).
+    #[test]
+    fn new_starts_make_the_strong_wheel_plain() {
+        let mut host = worm_pair(json!({}), json!({}));
+        let (_, before) = read(&mut host);
+        let reply = edit(&mut host, "g1", worm(json!({"starts": 2}))).unwrap();
+        let (store, after) = read(&mut host);
+        assert_eq!((store.gears["g2"].spec.wheel_kind.clone(), store.gears["g2"].spec.worm_starts), (gear_math::spec::WheelKind::Plain, 2));
+        assert!(near(after["g2"].origin, before["g2"].origin));
+        let codes: Vec<&Value> = reply["warnings"].as_array().unwrap().iter().map(|w| &w["code"]).collect();
+        assert!(codes.contains(&&json!("wheel_made_plain")) && codes.contains(&&json!("wheel_rebuilt")), "{reply}");
+        assert_eq!((reply["links"][0]["ratio"].clone(), reply["links"][0]["centre_distance"].clone()), (json!(20.0), json!(50.0)), "{reply}");
+        assert!((link_ratio(&mut host, "g1", "g2") + 2.0 / 40.0).abs() < 1e-12);
+        worm_pairs_mesh(&mut host);
+        let mut fresh = worm_pair(json!({"starts": 2}), json!({"own_face_width": true, "face_width": 12, "wheel_kind": "plain"}));
+        let (_, mated) = read(&mut fresh);
+        assert!(same_place(&after["g2"], &mated["g2"], 2.0 * PI / 40.0));
+    }
+
+    /// The strong wheel 12 -> 15 wide: its mid-plane would rise 1.5 above the worm's middle, so it
+    /// moves 1.5 back along its own axis and is turned to mesh: where Mate puts a wheel 15 wide.
+    #[test]
+    fn a_wider_wheel_keeps_its_mid_plane_on_the_worm() {
+        let mut host = worm_pair(json!({}), json!({}));
+        let (_, before) = read(&mut host);
+        edit(&mut host, "g2", wheel(json!({"face_width": 15}))).unwrap();
+        let (_, after) = read(&mut host);
+        let along = scaled(before["g2"].z, -1.5);
+        assert!(near(sub(after["g2"].origin, before["g2"].origin), along), "{:?}", after["g2"].origin);
+        worm_pairs_mesh(&mut host);
+        let mut fresh = worm_pair(json!({}), json!({"own_face_width": true, "face_width": 15}));
+        let (_, mated) = read(&mut fresh);
+        assert!(same_place(&after["g2"], &mated["g2"], 2.0 * PI / 40.0));
+        // its kind may change in place: the plain wheel stands where the strong one did
+        host.calls.clear();
+        let reply = edit(&mut host, "g2", wheel(json!({"face_width": 15, "wheel_kind": "plain"}))).unwrap();
+        assert!(reply.get("moved").is_none() && host.calls.iter().all(|(c, _)| c != "joint.edit"), "{reply}");
+        assert_eq!(reply["warnings"][0]["code"], "plain_wheel_play", "{reply}");
+    }
+
+    /// A train beyond a worm pair: worm g1 drives the plain wheel g2, spur g3 on the wheel's
+    /// shaft drives g4. Ordinary gears there are edited with the follow (g3 given 24 teeth moves
+    /// g4); the wheel given 50 teeth moves 10 along the line of centres and carries its shaft's
+    /// train with it (g3 and g4 by the same move, g4 turned as its link drives it), the pair kept
+    /// in mesh. SolidCraft's links all start at the worm (a worm's joint follows no link), so
+    /// no worm pair can lie below an ordinary gear.
+    #[test]
+    fn a_train_beyond_a_worm_pair_follows() {
+        let mut host = worm_pair(json!({}), json!({"wheel_kind": "plain"}));
+        execute(&mut host, "mate", &json!({"gear_id": "g2", "relation": "same_shaft", "side": "above", "gap": 2, "type": "spur", "teeth": 20, "bore_type": "none"})).unwrap();
+        let reply = execute(&mut host, "mate", &json!({"gear_id": "g3", "size_by": "teeth", "teeth": 20, "angle": 0, "bore_type": "none"})).unwrap();
+        assert_eq!(reply["warnings"], json!([]), "{reply}");
+        host.calls.clear();
+        let reply = edit(&mut host, "g3", json!({"teeth": 24, "bore_type": "none"})).unwrap();
+        assert_eq!(reply["moved"].as_array().unwrap().len(), 1, "{reply}");
+        meshes(&mut host);
+        worm_pairs_mesh(&mut host);
+        let (_, before) = read(&mut host);
+        let reply = edit(&mut host, "g2", wheel(json!({"teeth": 50, "wheel_kind": "plain"}))).unwrap();
+        let (_, after) = read(&mut host);
+        let t = sub(after["g2"].origin, before["g2"].origin);
+        assert!(near(t, [10.0, 0.0, 0.0]), "{t:?}");
+        for g in ["g3", "g4"] {
+            assert!(near(sub(after[g].origin, before[g].origin), t), "{g} {reply}");
+        }
+        meshes(&mut host);
+        worm_pairs_mesh(&mut host);
+    }
+
+    /// A picked helical wheel whose worm is its child: the wheel's teeth 40 -> 44 move the worm
+    /// to the new centre distance, and the worm's length moves it along its own axis.
+    #[test]
+    fn a_worm_child_follows_its_wheel() {
+        let mut host = FakeHost::default();
+        let helical = json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "face_width": 12, "bore_type": "none"});
+        execute(&mut host, "create", &helical).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "angle": 30})).unwrap();
+        let (_, before) = read(&mut host);
+        edit(&mut host, "g1", with(&helical, json!({"teeth": 44, "profile_shift_mode": "none"}))).unwrap();
+        let (_, after) = read(&mut host);
+        let (n, _) = axes_apart(&before["g1"], &before["g2"]);
+        assert!(near(sub(after["g2"].origin, before["g2"].origin), scaled(n, 2.0 * 1.990074 / 5.710593f64.to_radians().cos())), "{:?}", after["g2"].origin);
+        worm_pairs_mesh(&mut host);
+        let worm = form(&mut host, "g2", json!({"worm_length": 46}));
+        edit(&mut host, "g2", worm).unwrap();
+        let (_, again) = read(&mut host);
+        assert!(near(sub(again["g2"].origin, after["g2"].origin), scaled(after["g2"].z, -3.0)), "{:?}", again["g2"].origin);
+        worm_pairs_mesh(&mut host);
+    }
+
+    /// A worm wheel picked for its worm (the worm its child) under a new thread: the wheel is
+    /// rebuilt where it stands and the worm moves to it, 2 further for a pitch diameter of 24.
+    #[test]
+    fn a_wheel_that_was_picked_is_rebuilt_in_place() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "helical", "bore_type": "none"})).unwrap();
+        let mut store = Store::load(&mut host).unwrap();
+        store.gears.get_mut("g1").unwrap().spec = crate::params::read_create(&json!({"type": "worm_wheel", "wheel_kind": "plain", "bore_type": "none"})).unwrap().spec;
+        store.save(&mut host).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "angle": 45})).unwrap();
+        worm_pairs_mesh(&mut host);
+        let (_, before) = read(&mut host);
+        let worm = form(&mut host, "g2", json!({"worm_diameter": 24}));
+        let reply = edit(&mut host, "g2", worm).unwrap();
+        let (store, after) = read(&mut host);
+        assert_eq!(reply["rebuilt"], json!(["g1"]), "{reply}");
+        assert!(near(after["g1"].origin, before["g1"].origin));
+        let (n, _) = axes_apart(&before["g1"], &before["g2"]);
+        assert!(near(sub(after["g2"].origin, before["g2"].origin), scaled(n, 2.0)), "{:?}", after["g2"].origin);
+        assert_eq!(store.gears["g1"].spec.worm_diameter, 24.0);
+        worm_pairs_mesh(&mut host);
+    }
+
+    /// The preview of a worm pair's edit moves as the Run does; a strong wheel rebuilt is the plain
+    /// one there, saying the Run calculates it.
+    #[test]
+    fn the_preview_moves_a_worm_pair_as_the_run_does() {
+        for (id, params) in [("g2", wheel(json!({"teeth": 50}))), ("g1", worm(json!({"worm_diameter": 24})))] {
+            let mut run = worm_pair(json!({}), json!({}));
+            edit(&mut run, id, params.clone()).unwrap();
+            let mut preview = worm_pair(json!({}), json!({}));
+            preview.preview = true;
+            let reply = edit(&mut preview, id, params.clone()).unwrap();
+            let (_, a) = read(&mut run);
+            let (_, b) = read(&mut preview);
+            for g in ["g1", "g2"] {
+                assert!(a[g].approx_eq(&b[g], 1e-12), "{id} {g}");
+            }
+            assert!(reply["warnings"].as_array().unwrap().iter().any(|w| w["code"] == "strong_wheel_on_run"), "{reply}");
+            assert!(preview.calls.iter().all(|(c, _)| c != "solid.loft"), "{id}");
+        }
+    }
+
+    /// The rebuild of the busiest wheel (strong, 80 teeth, 16 wide, 5 planes, keyway, hub, set
+    /// screw and nut trap) under a worm's new thread costs at most [`WHEEL_REBUILD_CALLS`], and
+    /// that edit stays well under the project's 200 host calls. A new thread is refused when a
+    /// gear on the wheel's shaft meshes on (the move would carry that train), or when the worm
+    /// drives a second wheel. The busiest wheel given other teeth, its shaft carrying a chain at
+    /// the limit of [`MAX_FOLLOW_CALLS`], stays under the margin too; one gear more is refused.
+    #[test]
+    fn the_worst_worm_edits_stay_within_the_host_call_margin() {
+        let centre = json!({"bore_type": "round", "bore_diameter": 5, "keyway": true, "hub": true, "hub_diameter": 16, "hub_height": 8, "set_screw": "M3", "nut_trap": true});
+        let worm_params = json!({"type": "worm", "worm_length": 60, "bore_type": "round", "bore_diameter": 5, "keyway": true});
+        let wheel_params = with(&centre, json!({"type": "worm_wheel", "teeth": 79, "face_width": 16}));
+        // the worm, its wheel, a spur on the wheel's shaft and `n` gears meshing on from it
+        let shape = |n: usize| {
+            let mut host = FakeHost::default();
+            execute(&mut host, "create", &worm_params).unwrap();
+            execute(&mut host, "mate", &with(&centre, json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 80, "own_face_width": true, "face_width": 16}))).unwrap();
+            execute(&mut host, "mate", &json!({"gear_id": "g2", "relation": "same_shaft", "side": "above", "gap": 2, "type": "spur", "teeth": 20, "bore_type": "none"})).unwrap();
+            for k in 0..n {
+                execute(&mut host, "mate", &json!({"gear_id": format!("g{}", k + 3), "size_by": "teeth", "teeth": 20, "bore_type": "none"})).unwrap();
+            }
+            host.calls.clear();
+            host
+        };
+        let new_thread = with(&worm_params, json!({"worm_diameter": 22}));
+        let mut host = shape(0);
+        let reply = edit(&mut host, "g1", new_thread.clone()).unwrap();
+        assert_eq!(reply["rebuilt"], json!(["g2"]), "{reply}");
+        let first = host.calls.iter().position(|(c, p)| c == "component.activate" && p.to_string().contains("g2")).unwrap();
+        let wheel_calls = host.calls[first - 1..].iter().take_while(|(c, _)| c != "storage.set").count();
+        assert!(wheel_calls <= WHEEL_REBUILD_CALLS, "{wheel_calls}");
+        assert!(host.calls.len() < HOST_CALL_MARGIN, "{} host calls", host.calls.len());
+        eprintln!("a new thread under the busiest wheel: {} host calls, {wheel_calls} for the wheel", host.calls.len());
+        // a train on the wheel's shaft: refused before anything is built
+        let mut host = shape(1);
+        let e = refusal(edit(&mut host, "g1", new_thread.clone()));
+        assert_eq!(e.field, "worm_diameter");
+        assert_eq!(
+            e.reason,
+            "gear g3 on wheel g2's shaft meshes with g4, and a new pitch diameter moves the wheel's shaft to a new centre distance, \
+             which would carry that train with it: delete gear g4's component first, or leave the pitch diameter as it was"
+        );
+        assert!(built_or_moved_nothing(&host));
+        // the wheel's teeth: the chain moves with it, up to the limit
+        let n = MAX_FOLLOW_CALLS - 2;
+        let mut host = shape(n);
+        let reply = edit(&mut host, "g2", wheel_params.clone()).unwrap();
+        assert_eq!(reply["moved"].as_array().unwrap().len(), n + 2, "{reply}");
+        assert!(host.calls.len() < HOST_CALL_MARGIN, "{} host calls", host.calls.len());
+        eprintln!("the busiest wheel given other teeth, {n} gears beyond: {} host calls", host.calls.len());
+        let mut host = shape(n + 1);
+        let e = refusal(edit(&mut host, "g2", wheel_params));
+        assert_eq!(e.field, "teeth");
+        assert!(built_or_moved_nothing(&host));
+    }
+
+    /// A worm that drives two wheels keeps its thread: each wheel would be rebuilt.
+    #[test]
+    fn a_worm_of_two_wheels_keeps_its_thread() {
+        let mut host = worm_pair(json!({}), json!({"wheel_kind": "plain"}));
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 30, "wheel_kind": "plain", "angle": 180})).unwrap();
+        host.calls.clear();
+        let e = refusal(edit(&mut host, "g1", worm(json!({"starts": 2}))));
+        assert_eq!(e.field, "starts");
+        assert_eq!(e.reason, "gear g1 drives the wheels g2 and g3, and a new number of starts would rebuild each of them: delete all but one wheel, or leave the starts as they were");
+        assert!(built_or_moved_nothing(&host));
+        // its length may change: both wheels follow its middle
+        edit(&mut host, "g1", worm(json!({"worm_length": 44}))).unwrap();
+        worm_pairs_mesh(&mut host);
     }
 }

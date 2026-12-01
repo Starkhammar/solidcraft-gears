@@ -1,0 +1,4 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "starts": 1, "worm_length": 40}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 20, "angle": 180}}}
+]}

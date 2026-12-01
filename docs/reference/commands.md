@@ -2185,3 +2185,44 @@ indicative.
 - **Not verified:** how the app's dialog shows the Wheel field's hint and whether the hook's
   default of `plain` (for a worm of more than 1 start) is shown in the open dialog; a script that
   leaves `wheel_kind` out gets it (the hook's default fills a left-out key, above).
+
+### Worm pairs in Edit Gear (the follow)
+
+Verified 2026-12-01 with `solidcraft-cli` 0.53.0, headless, through Gears' `create` with
+`gear_id` on `worm-drive.sc` (the turntable worm g1 and its strong wheel g2 of 40 teeth, 12 wide,
+axis +y through (50, −6, 20)) and by the mesh scripts `edit-worm-*` and `edit-follow-worm-*`.
+Times are whole `solidcraft-cli run` times, indicative.
+
+- **The same commands as for parallel axes.** A worm pair's partner is moved by `joint.edit` of
+  side `a` (the frame's origin moved, its `x` kept, `angle` + the turn), as in "Moving a built
+  gear": it works the same for a tilted wheel (axis +y) and for a worm, and the link is made again
+  with `joint.gear {a: worm joint, b: wheel joint, ra: starts, rb: teeth, link: <index>}`, the worm
+  still `a`.
+- **Where the moved gear goes.** The child of the stored link moves along the common perpendicular
+  of the two axes (not along its own axis) so that its mid-plane centre (a worm's middle) lies the
+  centre distance from the parent's, and is turned by `external_phase` of the two helical stand-ins
+  in the parent's reference, exactly as Mate places a new partner. The native tests compare every
+  edited pair with the pair Mate makes directly from the new values: the same origin and axis, and
+  the same tooth position within a pitch.
+- **Measured edits** (each from `worm-drive.sc`): the wheel's teeth 40 → 50: g2 to (60, −6, 20), the
+  strong wheel of 50 teeth 96485.1813 mm³ (1638 faces), about 60 s. The worm's pitch diameter 20 →
+  24: g2 to (52, −6, 20), rebuilt with helix atan(2 / 24) = 4.763642°, 61782.5424 mm³ (913 faces),
+  the worm 16576.8261 mm³, about 105 s. The worm's starts 1 → 2: the strong wheel rebuilt plain
+  (59618.3130 mm³), the centre distance 50 kept, ratio 20, about 75 s. The wheel 12 → 15 wide: g2 to
+  (50, −7.5, 20) (its mid-plane kept through the worm's middle), 5 planes, 78513.0053 mm³ (755
+  faces), about 65 s. The worm 40 → 60 long: g2 to (50, −6, 30), the wheel unchanged, about 70 s.
+  The wheel made plain: 59658.7524 mm³, nothing moved, about 6 s.
+- **Moving a strong wheel is slow.** Edits that only move or turn the strong wheel (the worm made
+  longer; the starts changed, the wheel then rebuilt plain) took 70 to 75 s, where the same plain
+  rebuild without a move (the kind changed) took 6 s: the time is in SolidCraft's handling of the
+  `joint.edit` of a strong wheel's joint (inferred from these timings, not looked into further).
+- **On real solids** (mesh scripts, solidcraft-cli 0.53.0): `edit-follow-worm-train` (the turntable
+  worm with the plain wheel, a spur on the wheel's shaft meshing with a spur g4; the worm driven to
+  50°; g3 given 24 teeth, which moves g4, then the wheel given 50 teeth, which moves g2, g3 and g4 10
+  mm out): `motion.interference` of the worm 50 → 410° clear at 19 samples (24 s for the script);
+  its control, the worm turned half a turn before its link is made again, collides (depth 2.07 mm).
+  `edit-worm-longer` (the plain pair, the worm driven to 50° then made 60 long, the wheel moved 10
+  along the worm's axis): clear at 19 samples. `edit-worm-diameter` (the strong pair, the worm's
+  pitch diameter 24, the wheel recalculated and moved 2): `inspect.clearance` at 10 samples of the
+  worm 0 → 360°, no overlap, 0.0346 to 0.0400 mm apart. `edit-worm-wheel-teeth` (the strong pair, the wheel given 50 teeth and
+  moved 10): 10 samples, no overlap, 0.0256 to 0.0332 mm apart; 237 s for the script.

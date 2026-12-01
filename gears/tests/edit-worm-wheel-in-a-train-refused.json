@@ -1,0 +1,20 @@
+{
+  "description": "worm-wheel-train.sc: the helical gear g1 (z40, normal module 1.990074, helix 5.710593, made with Create) has its worm g2 (axial module 2, pitch diameter 20, share 0.5) and also meshes with g3 (z20). A new pitch diameter of the worm (24) would give the wheel another helix angle, which g3's must match: refused on worm_diameter, naming the gear, before anything is built. The worm's module and pitch diameter are sent as saved (worked out from the helical gear's normal module and helix).",
+  "entry": "create",
+  "params": {
+    "gear_id": "g2",
+    "type": "worm",
+    "module": 1.9999996172026893,
+    "starts": 1,
+    "worm_diameter": 24,
+    "worm_length": 40,
+    "pressure_angle": 20,
+    "thread_share": 0.5,
+    "bore_type": "none"
+  },
+  "design": "worm-wheel-train.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "worm_diameter: wheel g1 also meshes with g3, whose helix angle must match the wheel's: a new pitch diameter gives the wheel another helix angle, so it cannot change while wheel g1 meshes with another gear; delete gear g3's component first, or leave the pitch diameter as it was"
+  }
+}

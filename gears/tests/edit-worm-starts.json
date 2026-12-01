@@ -1,0 +1,67 @@
+{
+  "description": "worm-drive.sc (the turntable worm g1 with its strong wheel g2 of 40 teeth). The worm's starts 1 -> 2: the strong wheel is made for 1-start worms, so the wheel is rebuilt for the new thread as the plain wheel, saying so (wheel_made_plain; plain_wheel_play, as the worm's thread share is 0.45; wheel_rebuilt). The wheel's pitch radius is z m_x / 2 = 40 whatever the lead angle, so the centre distance stays 10 + 40 = 50 and the wheel does not move (it is turned to mesh: moved is empty); the ratio is 40 / 2 = 20, lead angle atan(4 / 20) = 11.309932 degrees. Measured with solidcraft-cli 0.53.0: the worm 11222.0750 mm3, the plain wheel 59618.3130 mm3, its centre of mass (50, 0, 20).",
+  "entry": "create",
+  "params": {
+    "gear_id": "g1",
+    "type": "worm",
+    "bore_type": "round",
+    "bore_diameter": 5,
+    "starts": 2
+  },
+  "design": "worm-drive.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g1",
+        "moved": [],
+        "rebuilt": [
+          "g2"
+        ],
+        "links": [
+          {
+            "a": "g1",
+            "b": "g2",
+            "kind": "worm",
+            "ratio": 20,
+            "centre_distance": 50,
+            "shaft_angle": 90,
+            "lead_angle": 11.309932
+          }
+        ],
+        "warnings": [
+          {
+            "code": "wheel_made_plain",
+            "message": "wheel g2 is rebuilt as the plain wheel: the strong wheel is made for 1-start worms, and gear g1 now has 2 starts"
+          },
+          {
+            "code": "plain_wheel_play",
+            "message": "wheel g2: the plain wheel has standard teeth, so this worm's thread (share 0.45) leaves 0.31 mm more play along the worm than a worm with thread share 0.5, which leaves only the backlash: make the worm with thread share 0.5, or choose the strong wheel"
+          },
+          {
+            "code": "wheel_rebuilt",
+            "message": "wheel g2 is rebuilt for the new thread of worm g1"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear",
+          "volume_mm3": 11222.075
+        },
+        {
+          "name": "g2 Gear",
+          "volume_mm3": 59618.313,
+          "center_of_mass": [
+            50,
+            0,
+            20
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "description": "worm-drive.sc: the worm g1 made 30 mm long would not cover the wheel g2, whose tip circle reaches 2 sqrt((40 + 1.990074)^2 - (50 - 11.990074)^2) = 35.688200 mm of the worm (the rule Mate applies): refused on worm_length, quoting the length needed rounded up to 0.01 mm, before anything is built.",
+  "entry": "create",
+  "params": {
+    "gear_id": "g1",
+    "type": "worm",
+    "bore_type": "round",
+    "bore_diameter": 5,
+    "worm_length": 30
+  },
+  "design": "worm-drive.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "worm_length: a worm 30 mm long does not cover wheel g2, whose teeth reach 35.69 mm of it: make it at least 35.69 mm long"
+  }
+}

@@ -105,6 +105,7 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let dims = cyl_dims(spec);
     let mut notes = Vec::new();
     let mut followed = None;
+    let mut rebuilt_wheels: Vec<String> = Vec::new();
 
     let (id, record) = match &params.gear_id {
         None => {
@@ -154,14 +155,30 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
             let planned = follow::plan(&store, id, spec, &frames);
             let after = planned.as_ref().ok().and_then(|p| p.as_ref()).map(|f| &f.after);
             notes.extend(check_edit(&store, id, spec, &frames, after).map_err(EntryError::Invalid)?);
+            let mut rethreaded = Vec::new();
             if let Some(f) = planned.map_err(EntryError::Invalid)? {
                 notes.extend(f.overlap_warnings(&store, id, &frames));
                 let calls = f.prepare(host, &store, &joints, id, spec)?;
                 follow::apply(host, calls)?;
                 followed = Some((f.moved(&frames), f.after.clone(), f.links.clone()));
+                rethreaded = f.rebuilt;
             }
             let (record, built_notes) = rebuild(host, &store, id, old, spec, &dims, preview)?;
             notes.extend(built_notes);
+            // the wheels of a worm whose thread changed, made for the new thread where they now stand
+            for (wheel, wheel_spec) in rethreaded {
+                let old_wheel = store.gears[&wheel].clone();
+                let (rebuilt, built_notes) = rebuild(host, &store, &wheel, &old_wheel, &wheel_spec, &cyl_dims(&wheel_spec), preview)?;
+                notes.extend(built_notes.into_iter().map(|mut n| {
+                    if let Some(m) = n["message"].as_str() {
+                        n["message"] = json!(format!("wheel {wheel}: {m}"));
+                    }
+                    n
+                }));
+                notes.push(json!({"code": "wheel_rebuilt", "message": wheel_rebuilt(&wheel, &wheel_spec, id, preview)}));
+                rebuilt_wheels.push(wheel.clone());
+                store.gears.insert(wheel, rebuilt);
+            }
             (id.clone(), record)
         }
     };
@@ -179,6 +196,9 @@ fn create(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     if let Some((moved, after, links)) = followed {
         reply["moved"] = moved.iter().map(|g| json!({"gear": g, "origin_now": after[g].origin})).collect();
         reply["links"] = links.iter().map(|l| link_reply(&store, l)).collect();
+    }
+    if !rebuilt_wheels.is_empty() {
+        reply["rebuilt"] = json!(rebuilt_wheels);
     }
     store.save(host)?;
     // Also in a preview: the first preview drawn applies the run's last view command.
@@ -266,6 +286,17 @@ pub(crate) fn warnings_reply(spec: &GearSpec, dims: &CylDims, notes: Vec<Value>)
     }
     reply.extend(notes);
     reply
+}
+
+/// What a reply says of wheel `wheel` rebuilt (as `spec`) for worm `worm`'s new thread: a strong
+/// wheel is calculated again, which takes a while (a preview's plain stand-in says so itself).
+fn wheel_rebuilt(wheel: &str, spec: &GearSpec, worm: &str, preview: bool) -> String {
+    let what = format!("wheel {wheel} is rebuilt for the new thread of worm {worm}");
+    match (&spec.wheel_kind, preview) {
+        (WheelKind::Strong, false) => format!("{what}: the strong wheel is calculated again (about {} s)", gear_math::wheel_sections::strong_wheel_seconds(spec)),
+        // a preview's own note says the Run calculates it
+        _ => what,
+    }
 }
 
 /// Why Edit refuses to make another gear a worm wheel.

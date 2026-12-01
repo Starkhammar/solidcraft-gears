@@ -1,0 +1,16 @@
+{
+  "description": "worm-drive.sc: the worm g1's module 2 -> 2.5 is refused before anything is built: the wheel g2 is made for the worm's thread, so what the two share (type, module, pressure angle, hand, addendum, dedendum, backlash, thread share) is locked on both.",
+  "entry": "create",
+  "params": {
+    "gear_id": "g1",
+    "type": "worm",
+    "bore_type": "round",
+    "bore_diameter": 5,
+    "module": 2.5
+  },
+  "design": "worm-drive.sc",
+  "expect": {
+    "error": "invalid_input",
+    "message": "module: gear g1 is the worm of wheel g2, which is made for it, so its module cannot change; its starts, pitch diameter, length and centre features can"
+  }
+}

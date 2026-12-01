@@ -15,7 +15,10 @@ use gear_math::mesh::{check_external_within, parallel_geometry, PairRefusal};
 use gear_math::mesh_check::{RunWork, RUN_WORK};
 use gear_math::rack::{rack_length, rack_shear, rack_space_x};
 use gear_math::rack_pair::{check_rack_within, rack_geometry, rack_holds_pinion_both_ways, rack_too_short, RackCause};
-use gear_math::spec::{GearSpec, GearType, ShiftMode, SpecError};
+use gear_math::limits::STRONG_WHEEL_STARTS_MAX;
+use gear_math::spec::{GearSpec, GearType, ShiftMode, SpecError, WheelKind};
+use gear_math::warnings::warnings;
+use gear_math::worm::{check_worm, lead_angle, mm, worm_geometry};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -86,9 +89,228 @@ pub(crate) const MOVING_FIELDS: [(&str, Changes); 2] = [
     ("profile_shift", |old, new| (shift(old) - shift(new)).abs() > 1e-9),
 ];
 
+/// The fields a worm and its wheel (a gear with a `worm` link, either end) must keep, each with
+/// the test of whether an edit changes it: what the two share (the wheel is made for its worm's
+/// thread). [`check_edit`] applies this list; on a worm wheel its `starts` and `worm_diameter`
+/// are its worm's too, and on a helical gear made with Create that a worm meshes with its
+/// `helix_angle` (the worm's lead angle). What may change moves the pair to fit
+/// ([`crate::follow`]): the wheel's teeth and width, the worm's starts, pitch diameter and length
+/// (a new thread rebuilds the wheel, [`rethreaded_wheels`]).
+pub(crate) const WORM_LOCKED_FIELDS: [(&str, Changes); 8] = [
+    ("type", |old, new| old.gear_type != new.gear_type),
+    ("module", |old, new| old.module != new.module),
+    ("pressure_angle", |old, new| old.pressure_angle_deg != new.pressure_angle_deg),
+    ("hand", |old, new| old.hand != new.hand),
+    ("addendum", |old, new| old.addendum != new.addendum),
+    ("dedendum", |old, new| old.dedendum != new.dedendum),
+    ("backlash", |old, new| old.print.backlash != new.print.backlash),
+    ("thread_share", |old, new| old.thread_share != new.thread_share),
+];
+
 /// The first field of [`LOCKED_FIELDS`] that `new` changes from `old`.
 fn locked_change(old: &GearSpec, new: &GearSpec) -> Option<&'static str> {
     LOCKED_FIELDS.iter().find(|(_, changes)| changes(old, new)).map(|(key, _)| *key)
+}
+
+/// A wheel an edited worm's new thread rebuilds: its id, its new spec, and whether it was a
+/// strong wheel made plain (the strong wheel is made for 1-start worms).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Rethreaded {
+    pub gear: String,
+    pub spec: GearSpec,
+    pub made_plain: bool,
+}
+
+/// The wheels gear `id`'s edit to `new` must rebuild: when `id` is a worm whose thread (starts or
+/// pitch diameter) changes, each worm wheel it drives (either end of a `worm` link), made for the
+/// new thread: the worm's new starts, pitch diameter and lead angle as its helix, its own teeth,
+/// width, kind and centre features, a strong wheel made plain when the worm now has more starts
+/// than the strong wheel is made for. A helical gear made with Create keeps its helix angle, so it
+/// stays only when the new thread has the same lead angle (then it needs no rebuild). Refused
+/// (on `starts` or `worm_diameter`): a worm with more than one wheel (each would be rebuilt), a
+/// wheel that also meshes with another gear (that gear's helix would no longer match the
+/// wheel's), a gear on the wheel's shaft that meshes on (the wheel's move would carry that train),
+/// a helical gear the new thread does not fit, a wheel whose
+/// saved data cannot be read, and a wheel the new thread's rules refuse (its width, its teeth),
+/// saying why.
+pub(crate) fn rethreaded_wheels(store: &Store, id: &str, new: &GearSpec) -> Result<Vec<Rethreaded>, SpecError> {
+    let Some(old) = store.gears.get(id).map(|r| &r.spec) else { return Ok(Vec::new()) };
+    if old.gear_type != GearType::Worm || (old.worm_starts == new.worm_starts && old.worm_diameter == new.worm_diameter) {
+        return Ok(Vec::new());
+    }
+    let field = if old.worm_starts != new.worm_starts { "starts" } else { "worm_diameter" };
+    let what = if field == "starts" { "number of starts" } else { "pitch diameter" };
+    let as_was = if field == "starts" { "leave the starts as they were" } else { "leave the pitch diameter as it was" };
+    let refuse = |reason: String| Err(SpecError { field, reason });
+    let worm_links: Vec<&crate::store::Link> = store.links.iter().filter(|l| l.kind == kinds::WORM && (l.a == id || l.b == id)).collect();
+    // one wheel rebuilt at most: a strong wheel takes up to about 2 minutes
+    if worm_links.len() > 1 {
+        let wheels: Vec<String> = worm_links.iter().map(|l| if l.a == id { l.b.clone() } else { l.a.clone() }).collect();
+        return refuse(format!(
+            "gear {id} drives the wheels {}, and a new {what} would rebuild each of them: delete all but one wheel, or {as_was}",
+            joined(&wheels)
+        ));
+    }
+    let mut rebuilt = Vec::new();
+    for link in worm_links {
+        let w = if link.a == id { &link.b } else { &link.a };
+        let Some(wheel) = store.gears.get(w) else {
+            return refuse(format!("the saved data of its wheel gear {w} cannot be read, so the wheel cannot be made for a new thread: {as_was}"));
+        };
+        // the gears on the wheel's shaft that mesh on would be carried by the wheel's move
+        let carried: Vec<(String, String)> = store
+            .shaft_members(w)
+            .into_iter()
+            .flat_map(|g| store.mates_of(&g).into_iter().map(move |m| (g.clone(), m)))
+            .collect();
+        if let Some((g, m)) = carried.first() {
+            return refuse(format!(
+                "gear {g} on wheel {w}'s shaft meshes with {m}, and a new {what} moves the wheel's shaft to a new centre distance, \
+                 which would carry that train with it: delete gear {m}'s component first, or {as_was}"
+            ));
+        }
+        let others: Vec<String> = store.mates_of(w).into_iter().filter(|g| g != id).collect();
+        if !others.is_empty() {
+            return refuse(format!(
+                "wheel {w} also meshes with {}, whose helix angle must match the wheel's: a new {what} gives the wheel another helix angle, \
+                 so it cannot change while wheel {w} meshes with another gear; delete {} first, or {as_was}",
+                joined(&others),
+                if others.len() == 1 { format!("gear {}'s component", others[0]) } else { format!("the components of gears {}", joined(&others)) }
+            ));
+        }
+        if wheel.spec.gear_type != GearType::WormWheel {
+            // a helical gear made with Create: a thread of its own lead angle fits it as it is
+            if check_worm(new, &wheel.spec).is_ok() {
+                continue;
+            }
+            return refuse(format!(
+                "gear {w} is a helical gear made with Create Gear, whose helix angle and module are set for this worm's thread, \
+                 and Gears does not change them: {as_was}"
+            ));
+        }
+        let made_plain = wheel.spec.wheel_kind == WheelKind::Strong && new.worm_starts > STRONG_WHEEL_STARTS_MAX;
+        let lead = lead_angle(new.module, new.worm_starts, new.worm_diameter).to_degrees();
+        let spec = GearSpec {
+            worm_starts: new.worm_starts,
+            worm_diameter: new.worm_diameter,
+            helix_angle_deg: if lead.is_finite() { lead } else { 0.0 },
+            wheel_kind: if made_plain { WheelKind::Plain } else { wheel.spec.wheel_kind.clone() },
+            ..wheel.spec.clone()
+        };
+        if let Err(e) = spec.validate().and_then(|_| check_worm(new, &spec).map(|_| ())) {
+            return refuse(format!("wheel {w} cannot be made for this thread ({}): {as_was}", e.reason));
+        }
+        rebuilt.push(Rethreaded { gear: w.clone(), spec, made_plain });
+    }
+    Ok(rebuilt)
+}
+
+/// The worm rules of an edit of gear `id` (to `new`) with `worm_links` (its `worm` links): the
+/// shared fields locked ([`WORM_LOCKED_FIELDS`]; a wheel's starts and pitch diameter, a helical
+/// wheel's helix angle), a wheel's new teeth or shift still meshing with its worm, the worm still
+/// covering each wheel, and a new thread fitting each wheel ([`rethreaded_wheels`]). Ok: the
+/// warnings of the wheels rebuilt (one made plain says so; a wheel's own warnings, named).
+fn check_worm_edit(store: &Store, id: &str, old: &GearSpec, new: &GearSpec, worm_links: &[&crate::store::Link]) -> Result<Vec<Value>, SpecError> {
+    let refuse = |field: &'static str, reason: String| Err(SpecError { field, reason });
+    let others: Vec<String> = worm_links.iter().map(|l| if l.a == id { l.b.clone() } else { l.a.clone() }).collect();
+    let worm = old.gear_type == GearType::Worm;
+    if let Some((field, _)) = WORM_LOCKED_FIELDS.iter().find(|(_, changes)| changes(old, new)) {
+        let reason = if worm {
+            format!(
+                "gear {id} is the worm of {}, which is made for it, so its {} cannot change; its starts, pitch diameter, length and centre features can",
+                wheels_words(&others),
+                field.replace('_', " ")
+            )
+        } else {
+            format!(
+                "gear {id} is the wheel of worm {}, made for it, so its {} cannot change; its teeth, width, kind and centre features can",
+                joined(&others),
+                field.replace('_', " ")
+            )
+        };
+        return refuse(field, reason);
+    }
+    if old.gear_type == GearType::WormWheel {
+        let field = if old.worm_starts != new.worm_starts { Some("starts") } else if old.worm_diameter != new.worm_diameter { Some("worm_diameter") } else { None };
+        if let Some(field) = field {
+            let reason = format!(
+                "the starts and pitch diameter of wheel {id} are its worm's: edit worm {} and the wheel is made for it again",
+                joined(&others)
+            );
+            return refuse(field, reason);
+        }
+    }
+    if old.gear_type == GearType::Helical && old.helix_angle_deg != new.helix_angle_deg {
+        let reason = format!("gear {id}'s helix angle is the lead angle of its worm {}, so it cannot change", joined(&others));
+        return refuse("helix_angle", reason);
+    }
+    let mut notes = Vec::new();
+    let rethreaded = if worm { rethreaded_wheels(store, id, new)? } else { Vec::new() };
+    for link in worm_links {
+        let other = if link.a == id { &link.b } else { &link.a };
+        let Some(record) = store.gears.get(other) else { continue };
+        if worm {
+            let wheel = rethreaded.iter().find(|r| r.gear == *other).map_or(&record.spec, |r| &r.spec);
+            let needed = worm_geometry(new, wheel).length_needed;
+            if new.face_width < needed - 1e-9 {
+                let field = if old.face_width != new.face_width {
+                    "worm_length"
+                } else if old.worm_starts != new.worm_starts {
+                    "starts"
+                } else {
+                    "worm_diameter"
+                };
+                let reason = format!(
+                    "a worm {} mm long does not cover wheel {other}, whose teeth reach {} mm of it: make it at least {} mm long",
+                    mm(new.face_width),
+                    mm(needed),
+                    mm((needed * 100.0).ceil() / 100.0)
+                );
+                return refuse(field, reason);
+            }
+        } else if old.teeth != new.teeth || (cyl_dims(old).x - cyl_dims(new).x).abs() > 1e-9 {
+            // a wheel of other teeth: still meshing with its worm, which still covers it
+            let teeth_field = if old.teeth != new.teeth { "teeth" } else if matches!(new.shift, ShiftMode::Manual(_)) { "profile_shift" } else { "profile_shift_mode" };
+            if let Err(e) = check_worm(&record.spec, new) {
+                let field = if matches!(e.field, "teeth" | "face_width") { e.field } else { teeth_field };
+                return refuse(field, format!("with this change gear {id} no longer meshes with its worm {other}: {}", e.reason.replace("the picked gear", &format!("gear {id}"))));
+            }
+            let needed = worm_geometry(&record.spec, new).length_needed;
+            if record.spec.face_width < needed - 1e-9 {
+                let reason = format!(
+                    "worm {other}, {} mm long, would not cover a wheel of {} teeth, whose teeth reach {} mm of it: make worm {other} at least {} mm long with Edit Gear first, \
+                     or give the wheel fewer teeth",
+                    mm(record.spec.face_width),
+                    new.teeth,
+                    mm(needed),
+                    mm((needed * 100.0).ceil() / 100.0)
+                );
+                return refuse(teeth_field, reason);
+            }
+        }
+    }
+    for r in rethreaded {
+        if r.made_plain {
+            let message = format!(
+                "wheel {} is rebuilt as the plain wheel: the strong wheel is made for {STRONG_WHEEL_STARTS_MAX}-start worms, and gear {id} now has {} starts",
+                r.gear, new.worm_starts
+            );
+            notes.push(json!({"code": "wheel_made_plain", "message": message}));
+        }
+        for w in warnings(&r.spec, &cyl_dims(&r.spec)) {
+            notes.push(json!({"code": w.code, "message": format!("wheel {}: {}", r.gear, w.message)}));
+        }
+    }
+    Ok(notes)
+}
+
+/// "wheel g2", "wheels g2 and g3".
+fn wheels_words(ids: &[String]) -> String {
+    if ids.len() == 1 {
+        format!("wheel {}", ids[0])
+    } else {
+        format!("wheels {}", joined(ids))
+    }
 }
 
 /// How far the ranges `[a0, a1]` and `[b0, b1]` overlap (negative: the gap between them).
@@ -190,9 +412,20 @@ pub fn check_edit(
         (false, Some(u)) if field == "teeth" && old.gear_type == GearType::Rack => untracked_keeps(u, field),
         _ => keeps(field),
     };
-    // The shift's value is shown only for a manual shift.
-    let shown = |field: &'static str| if field == "profile_shift" && !matches!(new.shift, ShiftMode::Manual(_)) { "profile_shift_mode" } else { field };
-    if !mates.is_empty() || untracked.is_some() {
+    // The shift's value is shown only for a manual shift; a worm's teeth are its starts, its
+    // helix its pitch diameter's lead angle and its face width its length.
+    let shown = |field: &'static str| match (field, &old.gear_type) {
+        ("profile_shift", _) if !matches!(new.shift, ShiftMode::Manual(_)) => "profile_shift_mode",
+        ("teeth", GearType::Worm) => "starts",
+        ("helix_angle", GearType::Worm | GearType::WormWheel) => "worm_diameter",
+        ("face_width", GearType::Worm) => "worm_length",
+        _ => field,
+    };
+    // A worm pair keeps what the worm and its wheel share; the rest moves the pair to fit.
+    let worm_links: Vec<&crate::store::Link> = store.links.iter().filter(|l| l.kind == kinds::WORM && (l.a == id || l.b == id)).collect();
+    let worm_notes = if worm_links.is_empty() { Vec::new() } else { check_worm_edit(store, id, old, new, &worm_links)? };
+    let other_meshes = store.links.iter().any(|l| l.kind != kinds::SHAFT && l.kind != kinds::WORM && (l.a == id || l.b == id));
+    if other_meshes || untracked.is_some() {
         if let Some(field) = locked_change(old, new) {
             return refuse(shown(field), because(field));
         }
@@ -213,7 +446,7 @@ pub fn check_edit(
                     );
                     return refuse(shown(field), reason);
                 }
-                if ![kinds::GEAR, kinds::INTERNAL, kinds::RACK].contains(&kind) {
+                if ![kinds::GEAR, kinds::INTERNAL, kinds::RACK, kinds::WORM].contains(&kind) {
                     return refuse(shown(field), keeps(field));
                 }
             }
@@ -359,7 +592,7 @@ pub fn check_edit(
         }
     }
 
-    let mut warnings = Vec::new();
+    let mut warnings = worm_notes;
     let (old_top, new_top) = (old.face_width + hub_height(old), new.face_width + hub_height(new));
     if old_top != new_top {
         // Every gear on the shaft, as a range along this gear's axis.

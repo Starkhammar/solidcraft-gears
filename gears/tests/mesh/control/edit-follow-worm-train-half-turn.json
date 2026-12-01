@@ -1,0 +1,13 @@
+{"commands": [
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"type": "worm", "bore_type": "round", "bore_diameter": 5, "hand": "right"}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40, "wheel_kind": "plain"}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g2", "relation": "same_shaft", "side": "above", "gap": 2, "type": "spur", "teeth": 20, "bore_type": "none"}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "mate", "params": {"gear_id": "g3", "relation": "meshes", "size_by": "teeth", "teeth": 20, "angle": 0, "bore_type": "none"}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"gear_id": "g3", "type": "spur", "teeth": 24, "bore_type": "none"}}},
+  {"command": "plugin.run", "params": {"path": "@GEARS@", "approval": "@APPROVAL@", "entry": "create", "params": {"gear_id": "g2", "type": "worm_wheel", "teeth": 50, "face_width": 12, "wheel_kind": "plain", "pressure_angle": 25, "bore_type": "round", "bore_diameter": 5}}},
+  {"command": "joint.delete", "params": {"link": 0}},
+  {"command": "joint.drive", "params": {"joint": "g1 Axis", "value": 180.0}},
+  {"command": "joint.gear", "params": {"a": "g1 Axis", "b": "g2 Axis", "ra": 1, "rb": 50}},
+  {"command": "motion.study", "params": {"name": "pitch", "steps": 18, "keys": [{"joint": "g1 Axis", "points": [[0, 180.0], [18, 540.0]]}]}},
+  {"command": "motion.interference", "params": {"study": "pitch", "budget_s": 600}}
+]}

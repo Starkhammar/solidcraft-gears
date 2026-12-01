@@ -1,0 +1,68 @@
+{
+  "description": "worm-drive.sc (the turntable worm g1, module 2, 1 start, pitch diameter 20, 40 long on Z from the origin, with its strong wheel g2 of 40 teeth, 12 wide, axis +y through (50, -6, 20)). The worm's pitch diameter 20 -> 24: its lead angle becomes atan(2 / 24) = 4.763642 degrees, so the wheel, whose helix is the worm's lead angle, is rebuilt for the new thread in the same run (the strong wheel calculated again) where it now stands: it moves 2 further along the common perpendicular of the two axes, r1 + r2 = 12 + 40 = 52 from the worm's axis, its axis and mid-plane kept (centre of mass (52, 0, 20)), turned to mesh, and the link is made again worm first at 1 : 40. Measured with solidcraft-cli 0.53.0: the worm 16576.8261 mm3, the wheel 61782.5424 mm3 (913 faces); about 105 s.",
+  "entry": "create",
+  "params": {
+    "gear_id": "g1",
+    "type": "worm",
+    "bore_type": "round",
+    "bore_diameter": 5,
+    "worm_diameter": 24
+  },
+  "design": "worm-drive.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g1",
+        "moved": [
+          {
+            "gear": "g2",
+            "origin_now": [
+              52,
+              -6,
+              20
+            ]
+          }
+        ],
+        "rebuilt": [
+          "g2"
+        ],
+        "links": [
+          {
+            "a": "g1",
+            "b": "g2",
+            "kind": "worm",
+            "ratio": 40,
+            "centre_distance": 52,
+            "shaft_angle": 90,
+            "lead_angle": 4.763642
+          }
+        ],
+        "warnings": [
+          {
+            "code": "wheel_rebuilt",
+            "message": "wheel g2 is rebuilt for the new thread of worm g1: the strong wheel is calculated again (about 45 s)"
+          }
+        ]
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear",
+          "volume_mm3": 16576.8261
+        },
+        {
+          "name": "g2 Gear",
+          "volume_mm3": 61782.5424,
+          "center_of_mass": [
+            52,
+            0,
+            20
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}

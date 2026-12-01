@@ -1,0 +1,52 @@
+{
+  "description": "worm-drive.sc (the turntable worm g1, module 2, 1 start, pitch diameter 20, 40 long on Z from the origin, with its strong wheel g2 of 40 teeth, 12 wide, axis +y through (50, -6, 20); a script sends the wheel's pressure angle, 25, which the schema's default of 20 would otherwise change). The wheel 12 -> 15 wide: an edit keeps a gear's lower face, so the wheel moves 1.5 back along its own axis (origin y -7.5) to keep its mid-plane through the worm's middle (centre of mass y 0), and is turned to mesh; wider than 12 mm the strong wheel is calculated with 5 planes (it has 17 teeth or more). Nothing is linked again (the ratio stays). Measured with solidcraft-cli 0.53.0: 78513.0053 mm3, 755 faces; about 65 s.",
+  "entry": "create",
+  "params": {
+    "gear_id": "g2",
+    "type": "worm_wheel",
+    "teeth": 40,
+    "face_width": 15,
+    "wheel_kind": "strong",
+    "pressure_angle": 25,
+    "bore_type": "round",
+    "bore_diameter": 5
+  },
+  "design": "worm-drive.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "gear": "g2",
+        "moved": [
+          {
+            "gear": "g2",
+            "origin_now": [
+              50,
+              -7.5,
+              20
+            ]
+          }
+        ],
+        "warnings": []
+      }
+    },
+    "model": {
+      "body_count": 2,
+      "bodies": [
+        {
+          "name": "g1 Gear",
+          "volume_mm3": 11220.0538
+        },
+        {
+          "name": "g2 Gear",
+          "volume_mm3": 78513.0053,
+          "center_of_mass": [
+            50,
+            0,
+            20
+          ]
+        }
+      ]
+    },
+    "tolerance": 0.0001
+  }
+}
