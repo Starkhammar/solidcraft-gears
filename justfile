@@ -180,6 +180,16 @@ hook-check:
         echo "hook: FAILED on the owner's train (target/hook-check/owner.out)"
         exit 1
     fi
+    # a worm drive: Mate on worm-drive.sc's worm by teeth 40 (a second wheel, g3), within the same half fuel
+    run "$half" "$ah" mate '{"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40}' | jq -s '{commands: .}' > worm.json
+    solidcraft-cli run worm.json --in ../../gears/tests/worm-drive.sc --results --json-out worm.out --quiet
+    worm=$(jq -r '.[0].result.probe' worm.out)
+    if [ "$worm" = 'teeth: This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · Whole train g1 → g3: 40 : 1' ]; then
+        echo "hook: Mate's worm drive on worm-drive.sc gives the expected hint"
+    else
+        echo "hook: FAILED, Mate's worm drive on worm-drive.sc says $worm (target/hook-check/worm.out)"
+        exit 1
+    fi
     : > hook-times.txt
     storage_max=$(sed -n 's/^pub const STORAGE_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)
     components_max=$(sed -n 's/^pub const COMPONENTS_MAX: usize = \([0-9_]*\);/\1/p' ../../crates/gears-plugin/src/dialog.rs | tr -d _)

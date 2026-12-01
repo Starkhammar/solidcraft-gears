@@ -13,6 +13,9 @@ use crate::ratio::{join, pair_words, train_lines, Net, Wheel};
 use crate::store::{kinds, names_body};
 use gear_math::limits::{STRONG_WHEEL_STARTS_MAX, TEETH_MAX, TEETH_MIN, WORM_STARTS_MAX, WORM_STARTS_MIN};
 use gear_math::mesh::teeth_for_ratio;
+use gear_math::spec::{GearSpec, GearType};
+use gear_math::wheel_sections::strong_wheel_seconds;
+use gear_math::worm::{default_wheel_width, thread};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -134,6 +137,17 @@ struct Spec<'a> {
     pos_z: f64,
     #[serde(default = "z_axis")]
     axis: Axis,
+    // a worm's thread and a wheel's width and kind: what a strong wheel's time needs
+    #[serde(default = "twenty_f")]
+    worm_diameter: f64,
+    #[serde(default = "one_f")]
+    addendum: f64,
+    #[serde(default = "share")]
+    thread_share: f64,
+    #[serde(default = "ten")]
+    face_width: f64,
+    #[serde(default = "strong", borrow)]
+    wheel_kind: Cow<'a, str>,
 }
 
 fn spur() -> Cow<'static, str> {
@@ -151,8 +165,49 @@ fn two() -> f64 {
 fn z_axis() -> Axis {
     Axis::Z
 }
+fn one_f() -> f64 {
+    1.0
+}
+fn share() -> f64 {
+    0.45
+}
+fn ten() -> f64 {
+    10.0
+}
+fn strong() -> Cow<'static, str> {
+    Cow::Borrowed("strong")
+}
+
+/// A worm of `module`, `starts`, pitch diameter `diameter`, `addendum` and thread `share`, as
+/// gear-math reads it: what a wheel's default width and its time need.
+fn worm_spec(module: f64, starts: u32, diameter: f64, addendum: f64, share: f64) -> GearSpec {
+    GearSpec {
+        gear_type: GearType::Worm,
+        module,
+        teeth: starts,
+        worm_starts: starts,
+        worm_diameter: diameter,
+        addendum,
+        thread_share: share,
+        ..GearSpec::default()
+    }
+}
+
+/// The hint of a strong wheel of `teeth` teeth and `width` for `worm`: its time on Run.
+fn strong_wheel_hint(worm: &GearSpec, teeth: u32, width: f64) -> String {
+    let wheel = GearSpec { gear_type: GearType::WormWheel, teeth, face_width: width, ..worm.clone() };
+    format!(
+        "Run calculates the strong wheel, about {} s for {teeth} teeth; the preview shows the plain one",
+        strong_wheel_seconds(&wheel)
+    )
+}
 
 impl Spec<'_> {
+    /// A stored worm as gear-math reads its thread (its teeth are its starts).
+    fn worm(&self) -> GearSpec {
+        worm_spec(self.module, self.teeth(), self.worm_diameter, self.addendum, self.thread_share)
+    }
+
     /// As `Wheel::of` gives it: the transverse module is the module over the cosine of the helix
     /// angle of the gear's family (none for a straight ring or rack, or a spur).
     fn wheel(&self) -> Wheel {
@@ -317,8 +372,31 @@ pub fn empty_reply(entry: &str, values: &Value) -> Value {
     match entry {
         "mate" => json!({"teeth": {"hint": ""}, "ratio": {"hint": ""}}),
         "create" if edit_id(values).is_some() => json!({"teeth": {"hint": ""}}),
+        "create" => create_worm_patch(values).map_or_else(|| json!({}), |patch| json!({"worm_diameter": patch})),
         _ => json!({}),
     }
+}
+
+/// Create Gear for a new worm (no design read): its lead and lead angle as the hint of Pitch
+/// diameter (`Lead 6.283 mm, lead angle 5.71°`), and 10 module as the field's default (the
+/// turntable's 20 at module 2; SolidCraft applies a default only to a value not given). None for
+/// another type, or a module or starts that cannot be read.
+fn create_worm_patch(values: &Value) -> Option<Value> {
+    if text(values, "type", "spur") != "worm" {
+        return None;
+    }
+    let number = |key: &str, default: f64| values.get(key).map_or(Some(default), Value::as_f64);
+    let module = number("module", 2.0).filter(|m| *m > 0.0)?;
+    let starts = number("starts", 1.0).filter(|s| s.fract() == 0.0 && (f64::from(WORM_STARTS_MIN)..=f64::from(WORM_STARTS_MAX)).contains(s))? as u32;
+    let default = 10.0 * module;
+    let diameter = number("worm_diameter", default).filter(|d| *d > 0.0);
+    let addendum = number("addendum", 1.0).unwrap_or(1.0);
+    let share = number("thread_share", 0.45).unwrap_or(0.45);
+    let hint = diameter.map_or_else(String::new, |d| {
+        let t = thread(&worm_spec(module, starts, d, addendum, share));
+        format!("Lead {} mm, lead angle {}°", crate::ratio::number(t.lead, 3), crate::ratio::number(t.lead_angle.to_degrees(), 2))
+    });
+    Some(json!({"hint": hint, "default": default}))
 }
 
 /// The hook's reply for `entry` with the dialog's `values`, the text of the design's
@@ -328,6 +406,9 @@ pub fn update_fields(entry: &str, values: &Value, storage: &str, components: Opt
     let Some(design) = Design::read(storage) else { return reply };
     match entry {
         "mate" => {
+            if text(values, "relation", "meshes") == "worm_drive" {
+                reply["starts"] = json!({"hint": ""});
+            }
             if let Some((field, lines)) = mate_hint(&design, values) {
                 reply[field]["hint"] = json!(join(&lines));
             }
@@ -337,8 +418,13 @@ pub fn update_fields(entry: &str, values: &Value, storage: &str, components: Opt
         }
         "create" => {
             let Some(id) = edit_id(values) else { return reply };
+            // a worm's pair is said on its starts (it has no teeth field)
+            let field = if design.gears.get(id).is_some_and(|g| g.spec.gear_type == "worm") { "starts" } else { "teeth" };
+            if field == "starts" {
+                reply["starts"] = json!({"hint": ""});
+            }
             if let Some(lines) = edit_hint(&design, id, values) {
-                reply["teeth"]["hint"] = json!(join(&lines));
+                reply[field]["hint"] = json!(join(&lines));
             }
             // A script that leaves out the position gets where the gear stands, not the schema's
             // 0 (SolidCraft applies a hook's default only to a key left out; commands.md, "The
@@ -396,13 +482,29 @@ fn wheel_kind_patch(design: &Design, values: &Value) -> Option<Value> {
         return None;
     }
     let picked = picked_id(design, values).and_then(|id| design.gears.get(id.as_str()));
-    match picked.filter(|g| g.spec.gear_type == "worm").map(|g| g.spec.teeth()) {
-        Some(starts) if starts > STRONG_WHEEL_STARTS_MAX => {
-            let hint = format!(
-                "The strong wheel is made for {STRONG_WHEEL_STARTS_MAX}-start worms: this worm of {starts} starts gets the plain wheel"
-            );
-            Some(json!({"default": "plain", "hint": hint}))
+    let Some(worm) = picked.filter(|g| g.spec.gear_type == "worm").map(|g| g.spec.worm()) else { return Some(json!({"hint": ""})) };
+    let starts = worm.worm_starts;
+    if starts > STRONG_WHEEL_STARTS_MAX {
+        let hint = format!("The strong wheel is made for {STRONG_WHEEL_STARTS_MAX}-start worms: this worm of {starts} starts gets the plain wheel");
+        return Some(json!({"default": "plain", "hint": hint}));
+    }
+    if text(values, "wheel_kind", "strong") != "strong" {
+        return Some(json!({"hint": ""}));
+    }
+    // the wheel's teeth, as Mate sizes it, and its width
+    let teeth = if text(values, "size_by", "teeth") == "ratio" {
+        values.get("ratio").map_or(Some(1.0), Value::as_f64).and_then(|r| teeth_for_ratio(starts, r).ok())
+    } else {
+        match teeth(values) {
+            Teeth::Absent => Some(crate::params::WORM_WHEEL_TEETH),
+            Teeth::Valid(z) => Some(z),
+            Teeth::Invalid => None,
         }
+    };
+    let own = values.get("own_face_width").and_then(Value::as_bool).unwrap_or(false);
+    let width = if own { values.get("face_width").map_or(Some(10.0), Value::as_f64) } else { Some(default_wheel_width(&worm)) };
+    match (teeth, width) {
+        (Some(z), Some(w)) => Some(json!({"hint": strong_wheel_hint(&worm, z, w)})),
         _ => Some(json!({"hint": ""})),
     }
 }
@@ -514,6 +616,10 @@ fn worm_drive_hint(design: &Design, picked_id: &str, values: &Value, by_ratio: b
             Teeth::Valid(z) => z,
             Teeth::Invalid => return Some((field, Vec::new())),
         },
+        "worm_wheel" | "helical" if field == "teeth" || field == "ratio" => {
+            // the worm's starts size the pair: said on Starts
+            return worm_drive_hint(design, picked_id, values, by_ratio, "starts");
+        }
         "worm_wheel" | "helical" => {
             let worm = design.links.iter().filter(|l| l.kind == kinds::WORM).find_map(|l| {
                 if l.a == picked_id {
@@ -550,7 +656,11 @@ fn worm_drive_hint(design: &Design, picked_id: &str, values: &Value, by_ratio: b
 /// mesh, an empty list for a tooth count that cannot be read.
 fn edit_hint(design: &Design, id: &str, values: &Value) -> Option<Vec<String>> {
     let mut edited = design.wheel(id)?;
-    match teeth(values) {
+    let stored = &design.gears.get(id)?.spec;
+    let worm = stored.gear_type == "worm";
+    // a worm's teeth are its starts
+    let count = if worm { starts(values) } else { teeth(values) };
+    match count {
         Teeth::Absent => {}
         Teeth::Valid(z) => edited.teeth = z,
         Teeth::Invalid => return Some(Vec::new()),
@@ -567,7 +677,52 @@ fn edit_hint(design: &Design, id: &str, values: &Value) -> Option<Vec<String>> {
         lines.push(format!("and {more} more"));
     }
     lines.extend(train_lines(&train));
+    if worm {
+        lines.extend(rethread_lines(design, id, stored, edited.teeth, values));
+    }
     Some(lines)
+}
+
+/// A worm's starts in `values` (1 to 4), as [`teeth`] reads a tooth count.
+fn starts(values: &Value) -> Teeth {
+    let Some(v) = values.get("starts") else { return Teeth::Absent };
+    let whole = v.as_u64().or_else(|| v.as_f64().filter(|f| f.fract() == 0.0 && *f >= 0.0 && *f <= 8.0).map(|f| f as u64));
+    match whole.filter(|z| (u64::from(WORM_STARTS_MIN)..=u64::from(WORM_STARTS_MAX)).contains(z)) {
+        Some(z) => Teeth::Valid(z as u32),
+        None => Teeth::Invalid,
+    }
+}
+
+/// Edit Gear of worm `id` (`stored`) with `starts` and the pitch diameter in `values`: a new
+/// thread rebuilds each wheel it drives (Edit's follow): a strong wheel is calculated again (its
+/// time said), or, for a worm of more starts than it is made for, rebuilt plain.
+fn rethread_lines(design: &Design, id: &str, stored: &Spec, starts: u32, values: &Value) -> Vec<String> {
+    let diameter = values.get("worm_diameter").map_or(Some(stored.worm_diameter), Value::as_f64);
+    let Some(diameter) = diameter.filter(|d| *d > 0.0) else { return Vec::new() };
+    if starts == stored.teeth() && diameter == stored.worm_diameter {
+        return Vec::new();
+    }
+    let new = worm_spec(stored.module, starts, diameter, stored.addendum, stored.thread_share);
+    design
+        .links
+        .iter()
+        .filter(|l| l.kind == kinds::WORM && (l.a == id || l.b == id))
+        .filter_map(|l| {
+            let w = if l.a == id { &*l.b } else { &*l.a };
+            let wheel = &design.gears.get(w)?.spec;
+            match (&*wheel.gear_type, &*wheel.wheel_kind) {
+                ("worm_wheel", "strong") if starts > STRONG_WHEEL_STARTS_MAX => Some(format!(
+                    "Wheel {w} is rebuilt as the plain wheel: the strong wheel is made for {STRONG_WHEEL_STARTS_MAX}-start worms"
+                )),
+                ("worm_wheel", "strong") => {
+                    let probe = GearSpec { gear_type: GearType::WormWheel, teeth: wheel.teeth(), face_width: wheel.face_width, ..new.clone() };
+                    Some(format!("Wheel {w} is calculated again for the new thread: about {} s", strong_wheel_seconds(&probe)))
+                }
+                ("worm_wheel", _) => Some(format!("Wheel {w} is rebuilt for the new thread")),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 fn capitalised(s: &str) -> String {
@@ -709,10 +864,14 @@ fn check_reply(reply: &Value) {
     let map: &serde_json::Map<String, Value> = reply.as_object().unwrap();
     for (field, patch) in map {
         let patch = patch.as_object().unwrap();
-        // Wheel's patch alone may give a default beside its hint
-        assert_eq!(patch.len(), if field == "wheel_kind" { patch.len().min(2) } else { 1 }, "{field}: {patch:?}");
+        // Wheel's patch may give a default beside its hint, Pitch diameter's always does
         match field.as_str() {
-            "teeth" | "ratio" => {
+            "wheel_kind" => assert!(patch.contains_key("hint") && (patch.len() == 1 || (patch.len() == 2 && patch.contains_key("default"))), "{patch:?}"),
+            "worm_diameter" => assert!(patch.len() == 2 && patch.contains_key("hint") && patch.contains_key("default"), "{patch:?}"),
+            _ => assert_eq!(patch.len(), 1, "{field}: {patch:?}"),
+        }
+        match field.as_str() {
+            "teeth" | "ratio" | "starts" => {
                 let hint = patch["hint"].as_str().unwrap();
                 assert!(hint.len() <= crate::ratio::HINT_MAX);
                 assert!(!hint.chars().any(char::is_control), "{hint}");
@@ -721,6 +880,11 @@ fn check_reply(reply: &Value) {
                 let hint = patch["hint"].as_str().unwrap();
                 assert!(hint.len() <= crate::ratio::HINT_MAX && !hint.chars().any(char::is_control), "{hint}");
                 assert!(patch.get("default").is_none_or(|d| d == "plain"), "{patch:?}");
+            }
+            "worm_diameter" => {
+                let hint = patch["hint"].as_str().unwrap();
+                assert!(hint.len() <= crate::ratio::HINT_MAX && !hint.chars().any(char::is_control), "{hint}");
+                assert!(patch["default"].as_f64().is_some_and(|d| d > 0.0), "{patch:?}");
             }
             "pos_x" | "pos_y" | "pos_z" => assert!(patch["default"].is_f64(), "{field}: {patch:?}"),
             "axis" => assert!(["X", "Y", "Z"].contains(&patch["default"].as_str().unwrap())),
@@ -1002,14 +1166,15 @@ mod tests {
         let reply = worm(json!({}));
         assert_eq!(
             hint(&reply, "teeth"),
-            "This pair: 40 : 1 = 40 : 1 · Whole train g1 → g2: 40 : 1 · g1 turns 40 times for each turn of g2"
+            "This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · g1 turns 40 times for each turn of g2"
         );
-        // a one-start worm keeps the strong wheel: only its hint is cleared
-        assert_eq!(reply["wheel_kind"], json!({"hint": ""}));
-        assert!(hint(&worm(json!({"teeth": 30})), "teeth").starts_with("This pair: 30 : 1 = 30 : 1"));
+        // a one-start worm keeps the strong wheel: its time on Run (the default width, 12 mm, 3 planes)
+        assert_eq!(reply["wheel_kind"], json!({"hint": "Run calculates the strong wheel, about 45 s for 40 teeth; the preview shows the plain one"}));
+        assert_eq!(worm(json!({"wheel_kind": "plain"}))["wheel_kind"], json!({"hint": ""}));
+        assert!(hint(&worm(json!({"teeth": 30})), "teeth").starts_with("This pair: 30 : 1, the worm turns 30 times"));
         assert_eq!(
             hint(&worm(json!({"size_by": "ratio", "ratio": 50})), "ratio"),
-            "Partner: 50 teeth · This pair: 50 : 1 = 50 : 1 · Whole train g1 → g2: 50 : 1 · g1 turns 50 times for each turn of g2"
+            "Partner: 50 teeth · This pair: 50 : 1, the worm turns 50 times for each turn of the wheel · Whole train g1 → g2: 50 : 1 · g1 turns 50 times for each turn of g2"
         );
         // a worm in another relation: Mate's refusal
         assert_eq!(hint(&worm(json!({"relation": "meshes"})), "teeth"), "A worm meshes only with its wheel: use Worm drive");
@@ -1026,14 +1191,65 @@ mod tests {
             &[("g1", "g2", "worm")],
         );
         let say = |values: Value| hint(&mate(values, &s3), "teeth");
-        assert_eq!(say(json!({"gear_id": "g3", "relation": "worm_drive"})), "This pair: 40 : 1 = 40 : 1 · Whole train g3 → g5: 1 : 40 · g5 turns 40 times for each turn of g3");
-        assert!(say(json!({"gear_id": "g3", "relation": "worm_drive", "starts": 2})).starts_with("This pair: 40 : 2 = 20 : 1"));
-        assert_eq!(say(json!({"gear_id": "g2", "relation": "worm_drive"})), "Gear g2 already has its worm g1");
+        // a picked wheel's worm is sized by its starts: the pair is said there
+        let on_starts = |values: Value| hint(&mate(values, &s3), "starts");
+        assert_eq!(
+            on_starts(json!({"gear_id": "g3", "relation": "worm_drive"})),
+            "This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g5 → g3: 40 : 1 · g5 turns 40 times for each turn of g3"
+        );
+        assert!(on_starts(json!({"gear_id": "g3", "relation": "worm_drive", "starts": 2})).starts_with("This pair: 40 : 2 = 20 : 1, the worm turns 20 times"));
+        assert_eq!(on_starts(json!({"gear_id": "g2", "relation": "worm_drive"})), "Gear g2 already has its worm g1");
+        assert_eq!(mate(json!({"gear_id": "g3", "relation": "worm_drive"}), &s3)["teeth"]["hint"], "");
         assert_eq!(say(json!({"gear_id": "g4", "relation": "worm_drive"})), "A worm drive needs a worm, or a helical gear or worm wheel to give a worm to");
         assert_eq!(say(json!({"gear_id": "g2", "relation": "meshes"})), "A worm wheel meshes only with its worm: use Worm drive to give it one, or On the same shaft for a gear beside it");
         // Edit of the wheel: its pair and train with the worm's starts
         let h = hint(&edit(json!({"gear_id": "g2", "teeth": 40}), &s3), "teeth");
-        assert_eq!(h, "Pair g1 → g2: 40 : 1 = 40 : 1 · Whole train g1 → g2: 40 : 1 · g1 turns 40 times for each turn of g2");
+        assert_eq!(h, "Pair g1 → g2: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · g1 turns 40 times for each turn of g2");
+    }
+
+    /// The turntable worm in Mate's Worm drive sized by teeth 40: the pair line on Teeth, and the
+    /// strong wheel's time on Wheel.
+    #[test]
+    fn worm_drive_hint() {
+        let s = storage(&[("g1", json!({"type": "worm"}))], &[]);
+        let reply = mate(json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40}), &s);
+        assert_eq!(
+            hint(&reply, "teeth"),
+            "This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · g1 turns 40 times for each turn of g2"
+        );
+        assert_eq!(reply["starts"], json!({"hint": ""}));
+        assert!(hint(&reply, "wheel_kind").starts_with("Run calculates the strong wheel, about "), "{reply}");
+        // a wider wheel of its own: 5 planes, longer
+        let wide = mate(json!({"gear_id": "g1", "relation": "worm_drive", "teeth": 40, "own_face_width": true, "face_width": 15}), &s);
+        assert_eq!(hint(&wide, "wheel_kind"), "Run calculates the strong wheel, about 90 s for 40 teeth; the preview shows the plain one");
+    }
+
+    /// Create Gear for a new worm: the lead and lead angle on Pitch diameter, and 10 module as its
+    /// default; no design is read.
+    #[test]
+    fn create_worm_lead_hint() {
+        assert!(!reads_design("create", &json!({"type": "worm"})));
+        let reply = empty_reply("create", &json!({"type": "worm", "module": 2, "starts": 1, "worm_diameter": 20}));
+        assert_eq!(reply, json!({"worm_diameter": {"hint": "Lead 6.283 mm, lead angle 5.71°", "default": 20.0}}));
+        let reply = empty_reply("create", &json!({"type": "worm", "module": 1.5}));
+        assert_eq!(reply["worm_diameter"]["default"], 15.0);
+        assert_eq!(reply["worm_diameter"]["hint"], "Lead 4.712 mm, lead angle 5.71°");
+        assert_eq!(empty_reply("create", &json!({"type": "spur"})), json!({}));
+        assert_eq!(update_fields("create", &json!({"type": "worm"}), "{}", None)["worm_diameter"]["default"], 20.0);
+    }
+
+    /// Edit Gear of a worm: its pair on Starts with the starts in the dialog, and what a new thread
+    /// does to its strong wheel.
+    #[test]
+    fn edit_of_a_worm_says_its_pair_on_starts() {
+        let s = storage(&[("g1", json!({"type": "worm"})), ("g2", json!({"type": "worm_wheel", "teeth": 40, "face_width": 12, "pos_x": 50}))], &[("g1", "g2", "worm")]);
+        let reply = edit(json!({"gear_id": "g1"}), &s);
+        assert_eq!(hint(&reply, "starts"), "Pair g1 → g2: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train g1 → g2: 40 : 1 · g1 turns 40 times for each turn of g2");
+        assert_eq!(reply["teeth"], json!({"hint": ""}));
+        let h = hint(&edit(json!({"gear_id": "g1", "worm_diameter": 24}), &s), "starts");
+        assert!(h.ends_with("Wheel g2 is calculated again for the new thread: about 45 s"), "{h}");
+        let h = hint(&edit(json!({"gear_id": "g1", "starts": 2}), &s), "starts");
+        assert!(h.starts_with("Pair g1 → g2: 40 : 2 = 20 : 1") && h.ends_with("Wheel g2 is rebuilt as the plain wheel: the strong wheel is made for 1-start worms"), "{h}");
     }
 
     #[test]

@@ -1,0 +1,15 @@
+{
+  "description": "worm-drive.sc: List gives the worm link g1 (the turntable worm, picked) -> g2 (its strong wheel of 40 teeth) with its ratio, wheel teeth / starts = 40, its centre distance r1 + r2 = 10 + 40 = 50, the shaft angle 90, the lead angle atan(2 / 20) = 5.710593 degrees and the wheel's kind; and the train read from the worm, which drives: root g1, one end g2, 40 turns of the worm for one of the wheel, no direction said (it depends on the hand).",
+  "entry": "list",
+  "params": {},
+  "design": "worm-drive.sc",
+  "expect": {
+    "reply": {
+      "result": {
+        "links": [{"a": "g1", "b": "g2", "kind": "worm", "ratio": 40, "centre_distance": 50, "shaft_angle": 90, "lead_angle": 5.710593, "wheel_kind": "strong"}],
+        "trains": [{"root": "g1", "ends": [{"gear": "g2", "ratio": 40, "direction": null, "text": "g1 → g2: 40 : 1"}]}]
+      }
+    },
+    "tolerance": 0.000001
+  }
+}

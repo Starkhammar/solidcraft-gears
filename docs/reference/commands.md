@@ -1656,6 +1656,17 @@ and then with Gears itself (`just hook-check`).
   the selection field (`gear`, which Mate's hint needs) and the undeclared `gear_id` the Edit
   form is opened with (which Edit's hint needs), as `plugin.run` does; and the 120 ms debounce.
   Without them the hook gives no hint: nothing breaks.
+- **Worm fields (Gears 0.4.0, solidcraft-cli 0.53.0, `just hook-check`).** Mate's Worm drive on
+  `worm-drive.sc`'s worm by teeth 40 (a second wheel) answers within the half fuel with the pair
+  in words (`This pair: 40 : 1, the worm turns 40 times for each turn of the wheel · Whole train
+  g1 → g2: 40 : 1 · Whole train g1 → g3: 40 : 1`). The hook also patches Starts (a picked wheel's
+  pair; an edited worm's pair and what a new thread does to its wheel), Wheel (the strong wheel's
+  time) and, for a new worm in Create Gear, Pitch diameter (its lead and lead angle as the hint,
+  10 module as the default); the last reads no design, so Create Gear still makes no host call for
+  the hook. Not verified: how the app shows these hints, and whether it applies the Pitch
+  diameter default to an open dialog whose module changes (a script that leaves `worm_diameter`
+  out gets it, as any hook default).
+
 
 ## The manual (sketch text, preview, view)
 

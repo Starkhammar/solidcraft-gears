@@ -7,7 +7,8 @@
 //! multiplies it by the driving teeth over the driven ones (so an idler drops out by itself), a
 //! shaft keeps it, an external pair turns the other way, a ring pair the same way, and a crossed
 //! pair's direction is left unsaid (it depends on the hands and the shaft angle), as is a worm
-//! pair's (a worm's teeth are its starts: 40 : 1 for one start and 40 teeth). A rack moves:
+//! pair's (a worm's teeth are its starts: 40 : 1 for one start and 40 teeth; the worm drives, so
+//! a train is read from it whichever of the two was picked). A rack moves:
 //! its speed is a travel in mm, the pinion's pitch circle per turn.
 
 use crate::store::{kinds, Link};
@@ -153,6 +154,9 @@ impl<'a> Net<'a> {
         let mut adj = vec![Vec::new(); ids.len()];
         for (a, b, kind) in links {
             let (Some(&ia), Some(&ib), Some(kind)) = (index.get(a), index.get(b), Kind::of(kind)) else { continue };
+            // the worm drives whichever of the two was picked: its teeth (its starts, at most
+            // `WORM_STARTS_MAX`) are fewer than any wheel's, so the train is read from it
+            let (ia, ib) = if kind == Kind::Worm && wheels[ia].teeth > wheels[ib].teeth { (ib, ia) } else { (ia, ib) };
             if ia != ib {
                 adj[ia].push((ib, kind, true));
                 adj[ib].push((ia, kind, false));
@@ -358,8 +362,9 @@ pub fn train_lines(train: &Train) -> Vec<String> {
 }
 
 /// A pair's ratio after `label: `: `38 : 20 = 1.9 : 1` (driven teeth : driving teeth; a worm
-/// pair's `40 : 1 = 40 : 1`, the worm driving whichever is `a`), or how a rack moves for a turn of
-/// its pinion.
+/// pair's wheel teeth : starts, then in words, the worm driving whichever is `a`: `40 : 1, the
+/// worm turns 40 times for each turn of the wheel`, `40 : 2 = 20 : 1, the worm turns 20 times
+/// ...`), or how a rack moves for a turn of its pinion.
 pub fn pair_words(a_id: &str, a: &Wheel, b_id: &str, b: &Wheel, kind: &str) -> String {
     match kind {
         kinds::SHAFT => format!("{b_id} turns with {a_id} on one shaft"),
@@ -371,7 +376,13 @@ pub fn pair_words(a_id: &str, a: &Wheel, b_id: &str, b: &Wheel, kind: &str) -> S
         // are fewer than any wheel's (at least `WORM_WHEEL_TEETH_FLOOR`)
         kinds::WORM => {
             let (wheel, worm) = (a.teeth.max(b.teeth), a.teeth.min(b.teeth));
-            format!("{wheel} : {worm} = {}", ratio_text(wheel as f64 / worm.max(1) as f64))
+            let r = wheel as f64 / worm.max(1) as f64;
+            let turns = format!("the worm turns {} times for each turn of the wheel", number(r, 3));
+            if worm == 1 {
+                format!("{wheel} : 1, {turns}")
+            } else {
+                format!("{wheel} : {worm} = {}, {turns}", ratio_text(r))
+            }
         }
         _ => format!("{} : {} = {}", b.teeth, a.teeth, ratio_text(b.teeth as f64 / a.teeth.max(1) as f64)),
     }
@@ -516,16 +527,30 @@ mod tests {
     #[test]
     fn a_worm_pair_reads_teeth_to_starts() {
         let g = gears(&[("g1", wheel(1)), ("g2", wheel(40)), ("g3", wheel(2))]);
-        assert_eq!(pair_words("g1", &g["g1"], "g2", &g["g2"], "worm"), "40 : 1 = 40 : 1");
-        assert_eq!(pair_words("g2", &g["g2"], "g1", &g["g1"], "worm"), "40 : 1 = 40 : 1");
-        assert_eq!(pair_words("g3", &g["g3"], "g2", &g["g2"], "worm"), "40 : 2 = 20 : 1");
+        assert_eq!(pair_words("g1", &g["g1"], "g2", &g["g2"], "worm"), "40 : 1, the worm turns 40 times for each turn of the wheel");
+        assert_eq!(pair_words("g2", &g["g2"], "g1", &g["g1"], "worm"), "40 : 1, the worm turns 40 times for each turn of the wheel");
+        assert_eq!(pair_words("g3", &g["g3"], "g2", &g["g2"], "worm"), "40 : 2 = 20 : 1, the worm turns 20 times for each turn of the wheel");
         let t = train_of(&g, &[link("g1", "g2", "worm")], "g2").unwrap();
         assert_eq!(train_lines(&t), ["Whole train g1 → g2: 40 : 1", "g1 turns 40 times for each turn of g2"]);
         assert_eq!(train_reply(&t)["ends"][0]["ratio"], 40.0);
         assert_eq!(train_reply(&t)["ends"][0]["direction"], Value::Null);
-        // a wheel picked first: its train starts at the wheel
+        // a wheel picked first: the train is still read from the worm, which drives
         let t = train_of(&g, &[link("g2", "g1", "worm")], "g2").unwrap();
-        assert_eq!(train_lines(&t), ["Whole train g2 → g1: 1 : 40", "g1 turns 40 times for each turn of g2"]);
+        assert_eq!(train_lines(&t), ["Whole train g1 → g2: 40 : 1", "g1 turns 40 times for each turn of g2"]);
+    }
+
+    /// A worm pair's line (the Mate hint's words), and a train through it: worm g1 drives wheel
+    /// g2 of 40 teeth, g3 (20 teeth) on the wheel's shaft drives g4 (40): the worm turns 80 times
+    /// for each turn of g4, with no direction said past the worm.
+    #[test]
+    fn a_worm_pair_line() {
+        let g = gears(&[("g1", wheel(1)), ("g2", wheel(40)), ("g3", wheel(20)), ("g4", wheel(40)), ("g5", wheel(2))]);
+        assert_eq!(pair_words("g1", &g["g1"], "g2", &g["g2"], "worm"), "40 : 1, the worm turns 40 times for each turn of the wheel");
+        assert_eq!(pair_words("g5", &g["g5"], "g2", &g["g2"], "worm"), "40 : 2 = 20 : 1, the worm turns 20 times for each turn of the wheel");
+        let links = [link("g1", "g2", "worm"), link("g2", "g3", "shaft"), link("g3", "g4", "gear")];
+        let t = train_of(&g, &links, "g4").unwrap();
+        assert_eq!(train_lines(&t), ["Whole train g1 → g4: 80 : 1", "g1 turns 80 times for each turn of g4"]);
+        assert_eq!(train_reply(&t)["ends"][0]["direction"], Value::Null);
     }
 
     #[test]

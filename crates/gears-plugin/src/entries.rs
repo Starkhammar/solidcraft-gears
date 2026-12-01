@@ -468,7 +468,8 @@ fn list(host: &mut dyn Host) -> Result<Value, EntryError> {
 /// `centre_distance`, plus the unsigned `shaft_angle` (degrees) of a crossed pair; a rack pair's
 /// `travel_per_turn` and `pitch_line_distance` (the pinion's, whichever of the two is a); a worm
 /// pair's `ratio` (wheel teeth / worm starts, whichever of the two is a), `centre_distance`,
-/// `shaft_angle` 90 and `lead_angle` (degrees). A shaft link has nothing more.
+/// `shaft_angle` 90, `lead_angle` (degrees) and `wheel_kind` (`strong` or `plain`; a helical gear
+/// made with Create is a plain wheel). A shaft link has nothing more.
 fn link_reply(store: &Store, link: &Link) -> Value {
     let mut reply = json!({"a": link.a, "b": link.b, "kind": link.kind});
     let (Some(a), Some(b)) = (store.gears.get(&link.a), store.gears.get(&link.b)) else { return reply };
@@ -502,6 +503,9 @@ fn link_reply(store: &Store, link: &Link) -> Value {
             reply["centre_distance"] = json!(pair.centre_distance);
             reply["shaft_angle"] = json!(90.0);
             reply["lead_angle"] = json!(pair.lead_angle.to_degrees());
+            // a helical gear made with Create is a plain wheel
+            let plain = wheel.gear_type != GearType::WormWheel || wheel.wheel_kind == WheelKind::Plain;
+            reply["wheel_kind"] = json!(if plain { "plain" } else { "strong" });
         }
         _ => {}
     }
@@ -1926,7 +1930,23 @@ pub(crate) mod tests {
         assert!((link["centre_distance"].as_f64().unwrap() - 50.0).abs() < 1e-9, "{link}");
         assert!((link["lead_angle"].as_f64().unwrap() - 5.710593).abs() < 1e-6, "{link}");
         assert_eq!(reply["trains"][0]["ends"][0]["ratio"], 40.0, "{reply}");
+        assert_eq!(link["wheel_kind"], "plain");
         assert!(reply.get("lost_links").is_none(), "{reply}");
+    }
+
+    /// List of the turntable pair (the strong wheel): the worm link's numbers and its train, read
+    /// from the worm.
+    #[test]
+    fn list_gives_a_worm_link() {
+        let mut host = FakeHost::default();
+        execute(&mut host, "create", &json!({"type": "worm"})).unwrap();
+        execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "worm_drive", "size_by": "teeth", "teeth": 40})).unwrap();
+        let reply = execute(&mut host, "list", &json!({})).unwrap();
+        let link = &reply["links"][0];
+        assert_eq!((&link["ratio"], &link["centre_distance"], &link["shaft_angle"], &link["wheel_kind"]), (&json!(40.0), &json!(50.0), &json!(90.0), &json!("strong")), "{link}");
+        assert!((link["lead_angle"].as_f64().unwrap() - 5.710593).abs() < 1e-6, "{link}");
+        let train = &reply["trains"][0];
+        assert_eq!((&train["root"], &train["ends"][0]["gear"], &train["ends"][0]["ratio"]), (&json!("g1"), &json!("g2"), &json!(40.0)), "{reply}");
     }
 
     /// An untracked rack and pinion coupling's ratio is a travel per degree (mm), not a turn
