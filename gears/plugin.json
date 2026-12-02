@@ -73,7 +73,7 @@
       "name": "edit",
       "effect": "edit",
       "input_schema": {"type": "object", "x-solidcraft-icon": "icons/edit.svg", "additionalProperties": true, "properties": {
-        "gear": {"type": "array", "title": "Gear", "description": "The gear to edit; Edit rebuilds it in place and never moves the gears linked to it. Manual: Editing linked gears", "maxItems": 1, "x-solidcraft-selection": {"version": 1, "accept": ["body"]}}
+        "gear": {"type": "array", "title": "Gear", "description": "The gear to edit; Edit rebuilds it in place, and gears that mesh with it move to fit new teeth. Manual: Editing linked gears", "maxItems": 1, "x-solidcraft-selection": {"version": 1, "accept": ["body"]}}
       }}
     }, {
       "name": "mate",

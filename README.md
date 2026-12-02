@@ -1,10 +1,21 @@
-# <img src="gears/icons/gear.svg" alt="" width="40" align="top"> Gearwright for SolidCraft
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/gearwright-logo-for-dark-backgrounds.svg">
+    <img src="docs/images/gearwright-logo-for-light-backgrounds.svg" alt="Gearwright" width="440">
+  </picture>
+</p>
+
+# Gearwright for SolidCraft
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Y4M02BKWTY)
 
 A plugin for the SolidCraft CAD app that makes spur, helical, herringbone, double helical, ring and rack gears and worm drives for 3D printing, and mates them so they turn together.
 
 Its gears come out in mesh, linked and checked: a partner is placed with its teeth between the other gear's, linked by SolidCraft's joints so that the train turns together, and checked for colliding teeth before it is built.
 
 Gearwright was called Gears up to version 0.3.0; it is the same plugin, and designs made with Gears open unchanged ([versions](docs/versions.md)).
+
+![Four gears made and mated by Gearwright, turning together](docs/images/train.gif)
 
 ![A spur pair with a hub and spokes, a herringbone gear with holes, a helical pair, a pinion in a ring gear and a pinion on a rack, all made by Gearwright](docs/images/showcase.png)
 
@@ -133,6 +144,14 @@ What each check proves, the test sample, timings and the rules for working on th
 ## Roadmap
 
 Planned, not built: bevel gears, planetary sets and hypoid gears. Worm drives came in 0.4.0.
+
+## User manual
+
+A 40-page manual for people who are new to gears, from installing the plugin to a printed, working pair, comes with every release: download `Gearwright-0.4.0-User-Manual.pdf` from the [latest release](https://github.com/Starkhammar/solidcraft-gearwright/releases/latest).
+
+## Questions, ideas, problems
+
+Ask a question or show what you made in [Discussions](https://github.com/Starkhammar/solidcraft-gearwright/discussions); report a problem or suggest a gear in [Issues](https://github.com/Starkhammar/solidcraft-gearwright/issues).
 
 ## Licence
 
