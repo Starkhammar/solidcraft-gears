@@ -59,8 +59,8 @@ This route was checked headless only: `solidcraft-cli` 0.53.0 installs from a re
 
 **From a .zip:**
 
-1. Download `gears.zip` from the [latest release](https://github.com/Starkhammar/solidcraft-gearwright/releases/latest), or build it with `just zip` (see [Build and test](#build-and-test)); the file keeps the plugin's internal name, `gears`.
-2. In SolidCraft open **Preferences › Plugins**, choose **Install plugin…** and pick `gears.zip`.
+1. Download `gears-0.4.0.zip` from the [latest release](https://github.com/Starkhammar/solidcraft-gearwright/releases/latest) (the file keeps the plugin's internal name, `gears`, followed by the version), or build `gears.zip` yourself with `just zip` (see [Build and test](#build-and-test)).
+2. In SolidCraft open **Preferences › Plugins**, choose **Install plugin…** and pick the file.
 3. Read the confirmation screen and click **Install**. No restart is needed.
 
 Installed over Gears 0.3.0, the confirmation says that it replaces the installed Gears 0.3.0 (seen in a dry run with `solidcraft-cli` 0.53.0): it is the same plugin, its id still `gears`, so the designs made with Gears keep working. It asks for approval again, since it uses more of SolidCraft than 0.3.0 did (see [versions](docs/versions.md)).

@@ -18,7 +18,7 @@ just test-designs  # remake the .sc designs the test cases start from
 just manual-check  # every manual page as a kept run replacing a page, under 200 host calls and 3 s each; Close and Create remove the page
 just manual-pages  # draw the manual's pages headless to target/manual/<topic>.png (all, or the topics named), at the app window's aspect
 just icons         # draw every icon in gears/icons/ with tools/icons/icons.py (entry icons and option pictures)
-just zip           # build, then make gears.zip for Install plugin...
+just zip           # build, then make gears.zip for Install plugin... (a release carries it as gears-<version>.zip)
 ```
 
 ## Checks
