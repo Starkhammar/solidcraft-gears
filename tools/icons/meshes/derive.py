@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive the compact gear data the type icons are drawn from (tools/icons/meshes/<name>.json)
+"""Derive the compact gear data the icons are drawn from (tools/icons/meshes/<name>.json)
 from the plugin's own gears, exported as STL meshes.
 
 The four gears are built headless with the plugin and exported (run from the repository root
@@ -19,8 +19,7 @@ after `just build`; module 2, 13 teeth, pressure angle 20, bore 6, no root fille
         python3 tools/icons/meshes/derive.py target/meshes/$name.stl tools/icons/meshes/$name.json
     done
 
-The larger spur of the shaft icon, spur-22.json: the same with
-'{"type":"spur","teeth":22,"face_width":10}'. The pairs, crossed.json, mesh.json and mate.json,
+The pairs, crossed.json, mesh.json and mate.json,
 are a gear and the partner mate places from it, made and exported in one run, with the list
 entry giving each gear's placement (axis_now, origin_now: the centre of its lower face):
 
@@ -49,7 +48,7 @@ up its length, so its turn is measured at 120 steps:
             pressure_angle: 25, bore_diameter: 6}
     -> --steps 120 worm.stl worm.json
 
-The worm wheel, worm-wheel.json, and the worm drive, worm-drive.json, come from one run: the same
+The worm drive, worm-drive.json, comes from one run: the same
 worm and the strong wheel of 13 teeth mate makes for it (pressure angle 25 from the worm, 10
 wide, bore 6; it builds in about 15 s), placed by mate at a centre distance of 23:
 
@@ -57,21 +56,20 @@ wide, bore 6; it builds in about 15 s), placed by mate at a centre distance of 2
     mate   {gear_id: g1, relation: worm_drive, teeth: 13, own_face_width: true, face_width: 10,
             bore_diameter: 6}
     list   {}
-    -> --sections worm-drive.stl worm-wheel.json "23,-5,12;0,1,0"
     -> --steps 120 --pair worm-drive.stl worm-drive.json "0,0,0;0,0,1" "23,-5,12;0,1,0;sections"
 
-The one-colour option icons (tools/icons/options.py) take some gears of fewer teeth, so that their
-teeth and gaps stay apart at 22 px; each is made like the four above (module 2, bore 6, no root
-fillet) and derived with --loops (a straight body: all loops of its slice at half height) or as
-above:
+The option pictures (tools/icons/options.py, drawn in one colour) take some gears of fewer teeth,
+so that their teeth and gaps stay apart at 22 px; each is made like the four above (module 2, bore
+6, no root fillet) and derived with --loops (a straight body: all loops of its slice at half
+height) or as above:
 
     ring.json        {type: ring, teeth: 12, face_width: 10, ring_rim: 4}      --loops
     rack.json        {type: rack, teeth: 4, face_width: 10, rack_height: 10}   --loops
     spur-12.json     {type: spur, teeth: 12, face_width: 10}
     spur-10.json     {type: spur, teeth: 10, face_width: 14}
-    worm-wheel-12.json: the worm drive's run above with face_width 12 (the widest wheel of 3
-                     planes; 13 teeth at 16 wide is refused by SolidCraft's kernel), placed at
-                     "23,-6,12;0,1,0", derived with --sections
+    worm-wheel-12.json: the worm drive's run above with face_width 12 (the widest a wheel of 13
+                     teeth may be: 3 planes), placed at "23,-6,12;0,1,0", derived with
+                     --sections worm-drive.stl worm-wheel-12.json "23,-6,12;0,1,0"
 
 Every type is a twisted extrusion of one tooth outline (a double helical gear: two rows joined by
 a groove cylinder; a worm: one thread), so a gear is kept as: its outline at the bottom (the slice

@@ -1,21 +1,20 @@
-"""Option icons in one colour: the pictures of a dialog's choices (the gear types and the Mate
-relations), which SolidCraft draws as a single flat colour at about 22 px. All detail must come
-from the shape's outline and from transparent gaps, never from one colour beside another.
+"""The pictures of a dialog's options (the gear types of Create and Mate, Mate's relations, Mate's
+"Same as the picked gear"). SolidCraft draws an option's picture in one flat colour at about 22 px
+(seen in the app, SolidCraft 0.53.0), so a shaded icon reads there as a blob: these pictures are
+one colour, all their detail in the outline and in transparent gaps, never one colour beside
+another.
 
-Two treatments, both drawn from the plugin's own gears (tools/icons/meshes/):
-
-  A, cut-out solid: today's view of each gear (standing on edge), its faces one colour, with a
-     transparent gap where today's picture has a dark outline, and the bore a hole.
-  B, true views: each gear in the orthographic view that tells its type: the front view (the
-     true tooth outline, the bore a hole) for a spur gear and a ring gear, the rim seen square-on
-     for the helical kinds, the worm and the worm wheel (the outer part of every tooth that faces
-     the viewer filled, the tooth spaces gaps), the profile of the rack, and each pair as its two
-     gears in their real placement, the nearer one parted from the other by a gap.
+Each shows a gear of the plugin's own (tools/icons/meshes/) in the orthographic view that tells
+its type: the front view (the true tooth outline, the bore a hole) for a spur gear and a ring
+gear, the rim seen square-on for the helical kinds, the worm and the worm wheel (the outer part of
+every tooth that faces the viewer filled, the tooth spaces gaps), the profile of the rack, and each
+pair as its two gears in their real placement (turned as one in the picture's plane at most), the
+nearer parted from the other by a gap. Where a gear's teeth would run together at 22 px, a gear of
+the same kind with fewer teeth stands in (meshes/derive.py names them).
 
 Each picture is painted into a grid of RES cells per unit of the 64 grid (every shape in order,
 its gaps cleared), and the grid's boundary is traced into one path. Standard library only.
-
-Run: python3 tools/icons/icons.py --options A|B [out_dir]   (default target/icons-candidates/<A|B>)"""
+`sh tools/icons/option-sheet.sh` shows them as the app draws them."""
 import math, os
 
 import icons as I
@@ -25,7 +24,7 @@ N = 64 * RES
 FIT = 57.0                              # the picture fills 57 of the 64 units, as svg() fits it
 INK = I.OUT                             # the one colour (the app paints its own over it)
 OPTIONS = ["spur", "helical", "herringbone", "double-helical", "ring", "rack", "worm", "worm-wheel",
-           "mesh", "crossed", "shaft", "worm-drive"]
+           "mesh", "crossed", "shaft", "worm-drive", "same"]
 
 
 # ---------------------------------------------------------------- the grid
@@ -149,71 +148,7 @@ def fitting(points, flip=False):
     return lambda x, y: (N / 2 + s * (x - cx), N / 2 + s * ((-y if flip else y) - cy)), s
 
 
-# ---------------------------------------------------------------- A: cut-out solid
-
-GAP = {I.SIDE_LINE: 2.2, I.TOP_LINE: 2.6, I.EDGE: 2.2, I.BOLD: 2.6}   # units of the 64 grid
-VOID = (I.HOLE, I.HOLE_IN, I.OUT)       # fills that read as a hole or a groove
-
-
-def cut_out(title, shapes):
-    """Today's picture of a gear as one colour: faces filled, every outline a transparent gap."""
-    rings_of = lambda pts: pts if pts and isinstance(pts[0], list) else [pts]
-    every = [p for s in shapes if s[0] != "none" for r in rings_of(s[2]) for p in r]
-    to, _ = fitting(every)
-    grid = Grid()
-    for shape in shapes:
-        fill, w, pts = shape[:3]
-        kind = shape[3] if len(shape) > 3 else None
-        rings = [[to(*p) for p in r] for r in rings_of(pts)]
-        if fill != "none":
-            v = 0 if fill in VOID else 1
-            if kind == "evenodd":
-                grid.poly(rings, v)
-            else:
-                for r in rings:
-                    grid.poly([r], v)
-        if w and kind != "seam":
-            for r in rings:
-                grid.line(r, GAP.get(w, 3.0) * RES, 0, closed=kind != "open")
-    return svg_of(title, traced(grid))
-
-
-def straight(data, frame):
-    """The faces of a plugin ring gear or rack (tools/icons/meshes/ring.json, rack.json: its loops
-    at half height, the body straight) in the frame, without the end face that faces the viewer
-    (a cap with a hole is drawn by the caller)."""
-    loops = [[tuple(p) for p in l] for l in data["loops"]]
-    loops = [I.simplified(l, 0.3) for l in loops]
-    loops = [I.ccw(l) if k == 0 else I.ccw(l)[::-1] for k, l in enumerate(loops)]
-    return loops, I.solid(loops, frame, [(0.0, 0.0), (data["height"], 0.0)], caps=(None, None),
-                          fill_of=lambda c, i: None, edge=I.SIDE_LINE)
-
-
-def ring_a():
-    data = I.load("ring")
-    frame = I.standing(data["height"])
-    loops, faces = straight(data, frame)
-    cap = [[I.view(*frame.world(*p, data["height"])) for p in l] for l in loops]
-    return "Ring gear", I.scene(faces, I.view) + [(I.FACE, I.TOP_LINE, cap, "evenodd")]
-
-
-def rack_a():
-    data = I.load("rack")
-    xs = [p[0] for l in data["loops"] for p in l]
-    mid = (max(xs) + min(xs)) / 2
-    turned = dict(data, loops=[[[y, x - mid] for x, y in l] for l in data["loops"]])  # teeth up
-    frame = I.standing(data["height"])
-    loops, faces = straight(turned, frame)
-    cap = [[I.view(*frame.world(*p, data["height"])) for p in l] for l in loops]
-    return "Rack", I.scene(faces, I.view) + [(I.FACE, I.TOP_LINE, cap, "evenodd")]
-
-
-def option_a(name):
-    title, shapes = {"ring": ring_a, "rack": rack_a}.get(name, lambda: I.ICONS[name]()[:2])()
-    return cut_out(title, shapes)
-
-
-# ---------------------------------------------------------------- B: true views
+# ---------------------------------------------------------------- the views
 
 class Camera:
     """An orthographic view along d (from the viewer into the picture) with up as up."""
@@ -232,8 +167,9 @@ class Picture:
     """Layers of shapes in picture coordinates (y up): each layer is painted into its own grid
     (polygons, strokes, holes), then laid over the picture with a gap cleared round it when it
     stands in front of what is already there."""
-    def __init__(self):
+    def __init__(self, roll=0.0):
         self.layers = []
+        self.roll = math.radians(roll)  # the whole picture turned in its plane (a pair's line)
 
     def layer(self, gap=0.0):
         self.layers.append((gap, []))
@@ -245,11 +181,16 @@ class Picture:
         self.layers[-1][1].append(("line", pts, width, v))
 
     def svg(self, title):
-        every = [p for _, ops in self.layers for op in ops for p in
+        c, s_ = math.cos(self.roll), math.sin(self.roll)
+        turn = lambda p: (p[0] * c - p[1] * s_, p[0] * s_ + p[1] * c)
+        layers = [(gap, [(op[0], [turn(p) for p in op[1]]) + op[2:] if op[0] == "line"
+                         else (op[0], [[turn(p) for p in r] for r in op[1]]) + op[2:] for op in ops])
+                  for gap, ops in self.layers]
+        every = [p for _, ops in layers for op in ops for p in
                  (op[1] if op[0] == "line" else [q for r in op[1] for q in r])]
         to, s = fitting(every, flip=True)
         out = Grid()
-        for gap, ops in self.layers:
+        for gap, ops in layers:
             g = Grid()
             for op in ops:
                 if op[0] == "poly":
@@ -361,29 +302,49 @@ def outline_of(data, tol=0.15):
     return I.ccw(I.simplified([tuple(p) for p in data["outline"]], tol))
 
 
-def option_b(name):
-    pic = Picture()
-    pic.layer()
-    if name == "spur":
+def tooth_up(R, w, n=720):
+    """The angle that turns a gear so that one tooth's middle (at height w) points up."""
+    k = max(range(n), key=lambda k: R(2 * math.pi * k / n, w))
+    best = 2 * math.pi * k / n
+    return math.pi / 2 - best
+
+
+def turned(frame, t):
+    """The frame turned by t about its axis."""
+    c, s = math.cos(t), math.sin(t)
+    u = tuple(c * frame.u[i] + s * frame.v[i] for i in range(3))
+    v = tuple(-s * frame.u[i] + c * frame.v[i] for i in range(3))
+    return I.Frame(frame.o, u, v, frame.w)
+
+
+def picture(name):
+    """The option picture of name, as the svg text."""
+    if name in ("spur", "same"):
         d = I.load("spur")
-        face(pic, I.Frame((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)), outline_of(d), d["height"], FRONT, d["bore"])
-        return pic.svg("Spur gear")
-    if name == "ring":
-        d = I.load("ring")
-        pic.poly([[tuple(p) for p in l] for l in d["loops"]])
-        return pic.svg("Ring gear")
-    if name == "rack":
-        d = I.load("rack")
-        pic.poly([[tuple(p) for p in l] for l in d["loops"]])
-        return pic.svg("Rack")
+        pic = Picture()
+        pic.layer()
+        flat = I.Frame((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
+        if name == "same":
+            # the picked gear and its like behind it: the same gear twice, the nearer parted by a gap
+            face(pic, I.Frame((9.0, 9.0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)), outline_of(d), d["height"],
+                 FRONT, d["bore"])
+            pic.layer(GAP_B)
+        face(pic, flat, outline_of(d), d["height"], FRONT, d["bore"])
+        return pic.svg("Same as the picked gear" if name == "same" else "Spur gear")
+    pic = Picture({"mesh": 35.0, "crossed": 40.0}.get(name, 0.0))
+    pic.layer()
+    if name in ("ring", "rack"):
+        pic.poly([[tuple(p) for p in l] for l in I.load(name)["loops"]])
+        return pic.svg({"ring": "Ring gear", "rack": "Rack"}[name])
     if name in ("helical", "herringbone", "double-helical", "worm"):
-        d = I.load(name)
-        rim(pic, SIDE_FRAME, twisted(d), FRONT)
+        rim(pic, SIDE_FRAME, twisted(I.load(name)), FRONT)
         return pic.svg({"helical": "Helical gear", "herringbone": "Herringbone gear",
                         "double-helical": "Double helical gear", "worm": "Worm"}[name])
     if name == "worm-wheel":
-        # the wheel of 12 wide (the widest of 3 planes) for the 13 teeth: its hollowed tops show
-        rim(pic, SIDE_FRAME, sectioned(I.load("worm-wheel-12")), FRONT)
+        # the wheel of 12 wide (the widest of 3 planes) for the 13 teeth, a tooth at the top so that
+        # its hollowed top shows on the outline
+        gear = sectioned(I.load("worm-wheel-12"))
+        rim(pic, turned(SIDE_FRAME, tooth_up(gear[0], gear[3] / 2)), gear, FRONT, share=0.55)
         return pic.svg("Worm wheel")
     if name == "mesh":
         d = I.load("mesh")
@@ -397,16 +358,16 @@ def option_b(name):
         first, second = d["gears"]
         face(pic, frame_of(first["frame"]), outline_of(first), first["height"], FRONT, first["bore"])
         pic.layer(GAP_B)
-        rim(pic, frame_of(second["frame"]), twisted(second), FRONT)
+        rim(pic, frame_of(second["frame"]), twisted(second), FRONT, share=0.3)
         return pic.svg("Meshes with, crossed axes")
     if name == "shaft":
-        big, small = I.load("spur-12"), I.load("spur-10")   # fewer teeth than A's: bolder
-        gap, out = 12.0, 9.0
+        big, small = I.load("spur-12"), I.load("spur-10")   # fewer teeth: bolder
+        gap, out = 6.0, 4.0
         hb, hs = big["height"], small["height"]
         rim(pic, I.Frame((0, 0, 0), *SIDE_FRAME_AXES), twisted(big), FRONT)
         rim(pic, I.Frame((hb + gap, 0, 0), *SIDE_FRAME_AXES), twisted(small), FRONT)
         r = big["bore"]
-        x0, x1 = -3.0, hb + gap + hs + out
+        x0, x1 = -2.0, hb + gap + hs + out
         pic.poly([[(x0, -r), (x1, -r), (x1, r), (x0, r)]])
         return pic.svg("On the same shaft")
     if name == "worm-drive":
@@ -429,9 +390,8 @@ GAP_B = 3.0                             # units of the 64 grid between a pair's 
 SIDE_FRAME_AXES = ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
 
 
-def write(treatment, out_dir):
+def write(out_dir):
     os.makedirs(out_dir, exist_ok=True)
-    draw = option_a if treatment == "A" else option_b
     for name in OPTIONS:
         with open(os.path.join(out_dir, name + ".svg"), "w") as fh:
-            fh.write(draw(name))
+            fh.write(picture(name))

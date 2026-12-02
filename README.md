@@ -32,9 +32,9 @@ Gearwright was called Gears up to version 0.3.0; it is the same plugin, and desi
 | ![The manual's Pinion in a ring gear page](docs/images/manual-pinion-in-ring.png) | |
 | A manual page as drawn (headless render): Pinion in a ring gear | |
 
-![The plugin's 17 icons](docs/images/icons.png)
+![The plugin's 18 icons](docs/images/icons.png)
 
-The icons of the ribbon menu and the dialogs.
+The icons of the ribbon menu and the dialogs, as they are seen in the app: the entry icons in colour, and the pictures of a dialog's choices as the one-colour shapes its lists draw.
 
 ## Install
 

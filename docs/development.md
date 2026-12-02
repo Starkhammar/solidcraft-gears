@@ -17,7 +17,7 @@ just wheel-check   # build the strong worm wheels at the corners of the region w
 just test-designs  # remake the .sc designs the test cases start from
 just manual-check  # every manual page as a kept run replacing a page, under 200 host calls and 3 s each; Close and Create remove the page
 just manual-pages  # draw the manual's pages headless to target/manual/<topic>.png (all, or the topics named), at the app window's aspect
-just icons         # draw every icon in gears/icons/ with tools/icons/icons.py (isometric, the app's palette)
+just icons         # draw every icon in gears/icons/ with tools/icons/icons.py (entry icons and option pictures)
 just zip           # build, then make gears.zip for Install plugin...
 ```
 
@@ -61,8 +61,17 @@ Run `just mesh-check` on its own, not alongside `just test` or another SolidCraf
 The pictures in `docs/images/` are made with what the repository already has; none is drawn by hand.
 
 - `showcase.png`, `types.png` (the seven types, the worm among them), `ring-pair.png`, `rack-pair.png`, `worm-drive.png` (the default worm and its strong wheel): `sh tools/showcase/make.sh` (after `just build`) runs the scenes in `tools/showcase/*.json` through the plugin's own `create` and `mate` entries, headless, and draws each with `solidcraft-cli snapshot ... --camera ... --no-grid --no-axes --quality fine --body "gN Gear:color=#rrggbb"`; the worm drive's scene hides the sketches and joint glyphs its strong wheel leaves shown (`browser.visibility`). About 3 minutes, most of it the strong wheel (solidcraft-cli 0.53.0).
-- `icons.png`: `sh tools/icons/contact-sheet.sh` draws the 17 icons of `gears/icons/` with `rsvg-convert` and ImageMagick's `magick montage` (tools of the development machine, not dependencies of the build).
+- `icons.png`: `sh tools/icons/contact-sheet.sh` draws the 18 icons of `gears/icons/` as they are seen in the app, the entry icons in colour and the option pictures as flat light shapes on a dark tile, with `rsvg-convert` and ImageMagick's `magick montage` (tools of the development machine, not dependencies of the build).
 - `manual-start-here.png`, `manual-backlash.png`, `manual-pinion-in-ring.png`: headless renders of the pages as the plugin draws them, with the entry's own camera at the app window's size (`solidcraft-cli snapshot target/manual/<topic>.json --width 2692 --height 1626 --no-grid --no-axes --camera <the reply's camera>`, scripts from `just manual-scripts`), cropped to the part of the view the app's panels leave free (`magick ... -crop 1831x1041+592+374 +repage -resize 1600x`: x 22 % to 90 %, y 23 % to 87 %).
+
+## Icons
+
+Every icon is drawn from the plugin's own gears: built headless by the plugin, exported as a mesh and reduced to compact data in `tools/icons/meshes/` (`derive.py` gives the commands), then drawn by `tools/icons/icons.py` (`just icons`). There are two kinds.
+
+- Entry icons (`gear`, `mate`, `edit`, `list`, `manual`: the ribbon, the menus, a dialog's header) are drawn in colour, in the isometric style of SolidCraft's own tool icons. `gear.svg` is also the README's title icon.
+- Option pictures (the choices of a dialog's list: Create's and Mate's gear types, Mate's relations, and "Same as the picked gear" for Mate's type and bore) are drawn by `tools/icons/options.py` in one colour. In the app a dropdown draws an option's picture in one flat colour at about 22 px (seen in SolidCraft 0.53.0), so a shaded icon reads there as a blob, while entry icons keep their colours. An option picture therefore takes all its detail from its outline and from transparent gaps: each shows its gear in the orthographic view that tells its type (the front view of a spur and a ring gear, the rim seen square-on for the helical kinds, the worm and the worm wheel, the profile of the rack, each pair in its real placement with a gap between the two gears), and where teeth would run together at 22 px a gear of the same kind with fewer teeth stands in. An icon file is either an entry icon or an option picture, never both, and every option picture is one fill without outlines (`manifest::option_pictures_are_one_colour`).
+
+`sh tools/icons/option-sheet.sh` shows the option pictures as a dropdown draws them (every painted pixel one colour, at 22 px and 16 px, light on the dark theme and dark on the light one, enlarged 8x, and a strip at true size) in `target/icons-check/option-sheet.png` and `option-actual-size.png`; given `label=directory` arguments it puts several sets side by side to compare them. Look at it after any change to an option picture.
 
 ## Working on Gearwright
 

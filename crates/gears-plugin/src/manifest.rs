@@ -216,6 +216,43 @@ fn worm_icons_are_their_own() {
     }
 }
 
+/// The app draws an option's picture in a dropdown in one flat colour at about 22 px (seen in the
+/// app, SolidCraft 0.53.0), so a shaded icon reads there as a blob. Every option picture is one
+/// colour, without outlines (tools/icons/options.py), and none is an entry icon (the ribbon's, or
+/// an entry's own), which keep their colours.
+#[test]
+fn option_pictures_are_one_colour() {
+    let manifest = manifest();
+    let mut entry_icons = vec![manifest["runtime"]["ribbon_groups"][0]["icon"].as_str().unwrap().to_string()];
+    let mut options = Vec::new();
+    for entry in manifest["runtime"]["entries"].as_array().unwrap() {
+        let schema = &entry["input_schema"];
+        if let Some(icon) = schema["x-solidcraft-icon"].as_str() {
+            entry_icons.push(icon.to_string());
+        }
+        for field in schema["properties"].as_object().unwrap().values() {
+            for option in field["oneOf"].as_array().into_iter().flatten() {
+                if let Some(icon) = option["x-solidcraft-icon"].as_str() {
+                    options.push(icon.to_string());
+                }
+            }
+        }
+    }
+    assert!(options.len() >= 13, "{options:?}");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gears");
+    for path in &options {
+        assert!(!entry_icons.contains(path), "{path} is an entry icon and an option picture");
+        let svg = std::fs::read_to_string(dir.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let mut fills = std::collections::BTreeSet::new();
+        for tag in svg.split('<').skip(1).map(|t| t.split('>').next().unwrap()) {
+            let attrs = attributes(tag);
+            assert!(attrs.iter().all(|(k, _)| !k.starts_with("stroke")), "{path} has an outline: {tag}");
+            fills.extend(attrs.iter().filter(|(k, _)| *k == "fill").map(|(_, v)| v.to_string()));
+        }
+        assert_eq!(fills.len(), 1, "{path} has the fills {fills:?}");
+    }
+}
+
 #[test]
 fn an_icon_without_its_own_fill_breaks_the_rules() {
     let svg = format!("{ROOT}\n  <path d=\"M1 1L2 2Z\" stroke=\"#34465b\" stroke-width=\"2\"/>\n</svg>\n");
