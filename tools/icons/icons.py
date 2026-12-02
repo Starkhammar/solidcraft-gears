@@ -11,7 +11,8 @@ drawn in the order the icon lists them. The scene is fitted to 57 of the 64 unit
 The app draws no paint inherited from the <svg> root: every element names its own fill, and its own
 stroke when it has an outline. Colours come from the icon palette only.
 
-Run: python3 tools/icons/icons.py [out_dir]   (default gears/icons)"""
+Run: python3 tools/icons/icons.py [out_dir]   (default gears/icons)
+     python3 tools/icons/icons.py --options A|B [out_dir]   (one-colour option icons: options.py)"""
 import json, math, os, sys
 
 OUT, LIGHT, DARK, MID = "#34465b", "#b8c3cf", "#8e9faf", "#e2e8ef"
@@ -1283,6 +1284,12 @@ def svg(title, shapes, digits=2):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--options"]:  # --options A|B [out_dir]: the one-colour option icons
+        sys.modules.setdefault("icons", sys.modules[__name__])
+        import options
+        treatment = sys.argv[2]
+        options.write(treatment, sys.argv[3] if len(sys.argv) > 3 else f"target/icons-candidates/{treatment}")
+        sys.exit(0)
     out_dir = sys.argv[1] if len(sys.argv) > 1 else "gears/icons"
     os.makedirs(out_dir, exist_ok=True)
     for name, draw in ICONS.items():

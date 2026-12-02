@@ -60,6 +60,19 @@ wide, bore 6; it builds in about 15 s), placed by mate at a centre distance of 2
     -> --sections worm-drive.stl worm-wheel.json "23,-5,12;0,1,0"
     -> --steps 120 --pair worm-drive.stl worm-drive.json "0,0,0;0,0,1" "23,-5,12;0,1,0;sections"
 
+The one-colour option icons (tools/icons/options.py) take some gears of fewer teeth, so that their
+teeth and gaps stay apart at 22 px; each is made like the four above (module 2, bore 6, no root
+fillet) and derived with --loops (a straight body: all loops of its slice at half height) or as
+above:
+
+    ring.json        {type: ring, teeth: 12, face_width: 10, ring_rim: 4}      --loops
+    rack.json        {type: rack, teeth: 4, face_width: 10, rack_height: 10}   --loops
+    spur-12.json     {type: spur, teeth: 12, face_width: 10}
+    spur-10.json     {type: spur, teeth: 10, face_width: 14}
+    worm-wheel-12.json: the worm drive's run above with face_width 12 (the widest wheel of 3
+                     planes; 13 teeth at 16 wide is refused by SolidCraft's kernel), placed at
+                     "23,-6,12;0,1,0", derived with --sections
+
 Every type is a twisted extrusion of one tooth outline (a double helical gear: two rows joined by
 a groove cylinder; a worm: one thread), so a gear is kept as: its outline at the bottom (the slice
 of the mesh at the lowest height), its bore radius, and the turn of the slice at heights up its
@@ -306,6 +319,26 @@ def derive(raw, steps=8):
     return data
 
 
+def loops_main(src, dst):
+    """A body with straight sides (a ring gear, a straight rack): every loop of its slice at half
+    its height (a ring: the rim's circle and the toothed hole; a rack: its profile), and the
+    height. A loop is kept counter-clockwise when it bounds material from outside, clockwise when
+    it is a hole."""
+    raw = triangles(src)
+    tris = [(min(p[2] for p in t), max(p[2] for p in t), t) for t in raw]
+    zs = [z for lo, hi, _ in tris for z in (lo, hi)]
+    z0, z1 = min(zs), max(zs)
+    loops = sorted(slice_loops(tris, (z0 + z1) / 2), key=lambda l: -abs(area(l)))
+    out = []
+    for k, l in enumerate(loops):
+        if (area(l) > 0) != (k == 0):
+            l = l[::-1]
+        out.append([[round(x, 3), round(y, 3)] for x, y in l])
+    data = {"loops": out, "height": round(z1 - z0, 4), "source": src.split("/")[-1]}
+    json.dump(data, open(dst, "w"), separators=(",", ":"))
+    print(dst, [len(l) for l in out], "points")
+
+
 def frame_arg(f):
     """"ox,oy,oz;ax,ay,az" with an optional ";sections": origin, axis, mode."""
     parts = f.split(";")
@@ -322,6 +355,8 @@ if __name__ == "__main__":
         del args[k:k + 2]
     if args[0] == "--pair":             # --pair SRC DST "ox,oy,oz;ax,ay,az[;sections]" (twice)
         pair(args[1], args[2], [frame_arg(f) for f in args[3:5]], steps)
+    elif args[0] == "--loops":          # --loops SRC DST
+        loops_main(args[1], args[2])
     elif args[0] == "--sections":       # --sections SRC DST "ox,oy,oz;ax,ay,az"
         origin, axis, _ = frame_arg(args[3])
         sections_main(args[1], args[2], origin, axis)
