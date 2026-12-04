@@ -488,19 +488,8 @@ impl GearSpec {
         if wall >= WORM_CORE_WALL_MIN - ROUNDING {
             return Ok(());
         }
-        // The largest bore of this kind that leaves the wall, in the size the bore is given by,
-        // rounded down to 0.01 mm so that the size quoted is accepted.
-        let reach = t.rf1 - WORM_CORE_WALL_MIN;
-        let down = |x: f64| crate::worm::mm((x * 100.0).floor() / 100.0);
-        let (field, largest) = match bore {
-            Bore::Hex { .. } => ("bore_type", format!("{} mm across the flats", down(reach * 3f64.sqrt() - oversize))),
-            Bore::D { .. } => ("bore_type", format!("{} mm", down(2.0 * reach - oversize))),
-            _ => return Err(self.bore_refusal()),
-        };
-        err(
-            field,
-            format!("the bore leaves a core wall of {:.3} mm under the thread: use a bore of at most {largest}", wall.max(0.0)),
-        )
+        // the largest bore of this kind that leaves the wall, in the size it is given by
+        Err(self.bore_refusal())
     }
 
     /// The rules of a worm wheel, after the finite check: its worm's thread, its tooth count, then
@@ -657,16 +646,16 @@ impl GearSpec {
     // `!(x >= y)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_rack(&self) -> Result<(), SpecError> {
-        check_teeth(&self.gear_type, self.teeth)?;
+        // the most teeth within the length, never more than a rack may have
+        let within = (MAX_TIP_DIAMETER / rack_pitch(self)).floor();
+        if !(RACK_TEETH_MIN..=RACK_TEETH_MAX).contains(&self.teeth) || rack_length(self) > MAX_TIP_DIAMETER {
+            let most = if within < f64::from(RACK_TEETH_MAX) { within.max(f64::from(RACK_TEETH_MIN)) } else { f64::from(RACK_TEETH_MAX) };
+            let why = if most < f64::from(RACK_TEETH_MAX) { format!(" (a rack at most {MAX_TIP_DIAMETER} mm long at this module)") } else { String::new() };
+            let range = Range::closed(f64::from(RACK_TEETH_MIN), most, Unit::Count);
+            return Err(range.refusal("teeth", f64::from(self.teeth), " for a rack", &why));
+        }
         if self.form == Form::Herringbone {
             return err("form", "a rack is straight or helical");
-        }
-        if rack_length(self) > MAX_TIP_DIAMETER {
-            // the most teeth within the length, never more than a rack may have
-            let most = ((MAX_TIP_DIAMETER / rack_pitch(self)).floor() as u32).min(RACK_TEETH_MAX);
-            let range = Range::closed(f64::from(RACK_TEETH_MIN), f64::from(most), Unit::Count);
-            let why = format!(" (a rack at most {MAX_TIP_DIAMETER} mm long at this module)");
-            return Err(range.refusal("teeth", f64::from(self.teeth), " for a rack", &why));
         }
         let m = self.module;
         let teeth_height = (self.addendum + self.dedendum) * m;
@@ -695,6 +684,8 @@ impl GearSpec {
     /// The refusal of a bore size outside its range: above 0, and at most what leaves 1 module of
     /// material below the root circle (a worm: `WORM_CORE_WALL_MIN` under its thread's root), as
     /// the bore is given (a hex across its flats), with its oversize.
+    // `!(x > y)` is meant: it also catches NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn bore_refusal(&self) -> SpecError {
         let oversize = self.print.bore_oversize;
         let (cut, why) = if self.gear_type == GearType::Worm {
@@ -721,6 +712,8 @@ impl GearSpec {
     /// ending at least `KEYWAY_HUB_MARGIN` inside a hub, else 1 module below the root circle (a
     /// worm: leaving `WORM_CORE_WALL_MIN` under its thread, and within a hub too), as the bore is
     /// cut with its oversize.
+    // `!(x > y)` is meant: it also catches NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn keyway_refusal(&self, d: f64, depth: f64) -> SpecError {
         let edge = (d + self.print.bore_oversize) / 2.0;
         let mut limits = Vec::new();
@@ -744,6 +737,8 @@ impl GearSpec {
 
     /// The refusal of a hub diameter outside its range: more than the bore + `HUB_OVER_BORE`
     /// (a hex counts by its corners), at most the root diameter.
+    // `!(x > y)` is meant: it also catches NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn hub_refusal(&self, hub_d: f64) -> SpecError {
         let root_d = 2.0 * cyl_dims(self).root_r;
         if !(bound(self.bore_size() + HUB_OVER_BORE, true) < bound(root_d, false)) {
@@ -761,6 +756,8 @@ impl GearSpec {
 
     /// The refusal of a double helical gear's groove: at least `GROOVE_WIDTH_MIN`, and leaving each
     /// tooth row `ROW_WIDTH_MIN` of the face width.
+    // `!(x > y)` is meant: it also catches NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn groove_refusal(&self) -> SpecError {
         let widest = self.face_width - 2.0 * ROW_WIDTH_MIN;
         if !(widest >= GROOVE_WIDTH_MIN) {
@@ -1879,10 +1876,10 @@ mod tests {
         assert!(e.reason.ends_with(" mm is too large for this gear: use more than 0 and at most 10.82 mm (a core wall of at least 2 mm under the thread)."), "{}", e.reason);
         accepted(&bored(Bore::Hex { across_flats: reach * 3f64.sqrt() - 0.2 }));
         let e = bored(Bore::Hex { across_flats: reach * 3f64.sqrt() - 0.2 + 0.01 }).validate().unwrap_err();
-        assert_eq!(e.field, "bore_type");
-        assert!(e.reason.ends_with("at most 9.34 mm across the flats"), "{}", e.reason);
+        assert_eq!(e.field, "bore_diameter");
+        assert!(e.reason.ends_with("is too large for this gear: use more than 0 and at most 9.34 mm across the flats (a core wall of at least 2 mm under the thread)."), "{}", e.reason);
         accepted(&bored(Bore::D { d: 2.0 * reach - 0.2, flat_depth: 1.0 }));
-        assert_eq!(field(&bored(Bore::D { d: 2.0 * reach - 0.2 + 0.01, flat_depth: 1.0 })), "bore_type");
+        assert_eq!(field(&bored(Bore::D { d: 2.0 * reach - 0.2 + 0.01, flat_depth: 1.0 })), "bore_diameter");
         // the core wall replaces the wheels' "1 module under the root": at module 5 it allows more
         let big = worm_of_module(5.0);
         let reach = thread(&big).rf1 - WORM_CORE_WALL_MIN;

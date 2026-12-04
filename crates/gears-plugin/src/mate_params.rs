@@ -78,6 +78,11 @@ pub struct MateParams {
     /// A worm drive's worm for a picked wheel: its starts and length (mm).
     pub starts: u32,
     pub worm_length: f64,
+    /// Why `teeth` or `starts` could not be read as a count (not whole, or beyond any count): kept
+    /// for Mate to refuse only where the pick uses the field (the dialog greys a picked wheel's
+    /// Teeth and a picked worm's Starts, and a value left there counts for nothing).
+    pub teeth_error: Option<SpecError>,
+    pub starts_error: Option<SpecError>,
 }
 
 impl MateParams {
@@ -140,7 +145,11 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
         r.choice("type", "same", &["same", "spur", "helical", "herringbone", "double_helical", "ring", "rack"])?;
     let size_by = r.choice("size_by", "teeth", &["teeth", "ratio"])?;
     // A worm wheel has the turntable's 40 teeth by default (the schema's conditional default).
-    let teeth = r.integer("teeth", if worm_drive { crate::params::WORM_WHEEL_TEETH } else { 20 })?;
+    let teeth_default = if worm_drive { crate::params::WORM_WHEEL_TEETH } else { 20 };
+    let (teeth, teeth_error) = match r.integer("teeth", teeth_default) {
+        Ok(z) => (z, None),
+        Err(e) => (teeth_default, Some(e)),
+    };
     let ratio = r.number("ratio", 1.0)?;
     let angle_deg = r.number("angle", 0.0)?;
     let helix_angle_deg = r.number("helix_angle", 20.0)?;
@@ -168,7 +177,10 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
     let rack_offset = r.number("rack_offset", 0.0)?;
     let wheel_kind = r.choice("wheel_kind", "strong", &["strong", "plain"])?;
     let wheel_kind_given = map.contains_key("wheel_kind");
-    let starts = r.integer("starts", 1)?;
+    let (starts, starts_error) = match r.integer("starts", 1) {
+        Ok(n) => (n, None),
+        Err(e) => (1, Some(e)),
+    };
     let worm_length = r.number("worm_length", 40.0)?;
 
     let refuse = |field, reason: &str| SpecError { field, reason: reason.into() };
@@ -241,6 +253,8 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
         wheel_kind_given,
         starts,
         worm_length,
+        teeth_error,
+        starts_error,
     })
 }
 

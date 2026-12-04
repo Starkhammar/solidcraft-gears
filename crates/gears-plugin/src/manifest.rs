@@ -784,3 +784,16 @@ fn the_manifest_stays_under_the_size_limit() {
         assert!(bytes < 60 * 1024, "the manifest is {bytes} bytes {what}: SolidCraft 0.53.0 refuses a plugin.json over 64 KiB");
     }
 }
+
+/// The title each refusal names a field by (gear-math `ranges::title`) is the title the dialogs
+/// show for it, in Create (which Edit opens), Mate, Edit and the manual alike.
+#[test]
+fn refusals_name_fields_by_the_titles_the_dialogs_show() {
+    let manifest = manifest();
+    for entry in manifest["runtime"]["entries"].as_array().unwrap() {
+        for (key, field) in entry["input_schema"]["properties"].as_object().into_iter().flatten() {
+            let title = field["title"].as_str().unwrap_or_else(|| panic!("{} {key}: no title", entry["name"]));
+            assert_eq!(gear_math::ranges::title(key), title, "{} {key}", entry["name"]);
+        }
+    }
+}

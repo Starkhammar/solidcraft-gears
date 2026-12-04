@@ -1,5 +1,5 @@
 {
-  "description": "spur-base.sc: sized by ratio, 1.4 x 20 = 28 ring teeth, refused on the ratio field (the dialog hides teeth then), saying which tooth count the ratio gave and why: the pinion and ring would interfere.",
+  "description": "spur-base.sc: sized by ratio, 1.4 x 20 = 28 ring teeth, refused on the ratio field (the dialog hides teeth then), saying which tooth count the ratio gave and why (the pinion and ring would interfere), with the ratios that give the smallest ring that fits, 29 teeth, to 400: 1.45 to 20.",
   "entry": "mate",
   "params": {
     "gear": [
@@ -16,6 +16,6 @@
   "design": "spur-base.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "ratio 1.4 gives 28 teeth: the pinion and ring would interfere"
+    "message": "Ratio 1.4 is too small: use 1.45 to 20 (it gives 28 teeth; the pinion and ring would interfere: this pinion needs a ring of at least 29 teeth)."
   }
 }

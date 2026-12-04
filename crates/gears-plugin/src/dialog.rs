@@ -23,7 +23,7 @@ use crate::params::{read_target, Target};
 use crate::ratio::{join, pair_words, train_lines, Net, Wheel, HINT_MAX};
 use crate::store::{kinds, names_body};
 use gear_math::limits::{STRONG_WHEEL_STARTS_MAX, TEETH_MAX, TEETH_MIN, WORM_STARTS_MAX, WORM_STARTS_MIN};
-use gear_math::mesh::teeth_for_ratio;
+use gear_math::mesh::teeth_for_ratio_in;
 use gear_math::spec::{strong_wheel_for, Form, GearSpec, GearType, SpecError, WheelKind};
 use gear_math::wheel_sections::{strong_wheel_edit_seconds, strong_wheel_seconds};
 use gear_math::wheel_sections::least_wheel_teeth;
@@ -919,7 +919,7 @@ fn wheel_kind_patch(design: &Design, values: &Value) -> Option<Value> {
     }
     // the wheel's teeth, as Mate sizes it, and its width
     let teeth = if text(values, "size_by", "teeth") == "ratio" {
-        values.get("ratio").map_or(Some(1.0), Value::as_f64).and_then(|r| teeth_for_ratio(starts, r).ok())
+        values.get("ratio").map_or(Some(1.0), Value::as_f64).and_then(|r| teeth_for_ratio_in(starts, r, &crate::mate::wheel_teeth(&gear.spec.worm_with_length())).ok())
     } else {
         match teeth(values) {
             Teeth::Absent => Some(crate::params::WORM_WHEEL_TEETH),
@@ -992,9 +992,11 @@ fn worm_lengths(design: &Design, values: &Value, dialog_relation: &str, reply: &
             reply["teeth"]["hint"] = json!(join(&lines));
         }
         "worm_wheel" | "helical" if reply["worm_length"].get("enabled").is_none() => {
-            let starts = match values.get("starts").and_then(Value::as_u64) {
-                Some(s) => s as u32,
-                None => 1,
+            // a whole count also as 2.0 (Starts is a number field); none for one that is not
+            let starts = match starts(values) {
+                Teeth::Valid(z) => z,
+                Teeth::Absent => 1,
+                Teeth::Invalid => return,
             };
             let Some(needed) = picked.wheel_for_a_worm().and_then(|wheel| worm_length_needed(&wheel, starts)) else { return };
             let hint = format!("The wheel's teeth reach {} mm of the worm", mm(needed));
@@ -1218,7 +1220,12 @@ fn mate_hint(design: &Design, values: &Value) -> Option<(&'static str, Vec<Strin
     let mut lines = Vec::new();
     let partner_teeth = if by_ratio {
         let Some(r) = values.get("ratio").map_or(Some(1.0), Value::as_f64) else { return Some((field, Vec::new())) };
-        match teeth_for_ratio(picked.teeth, r) {
+        // the partner's tooth range as Mate sizes it by ratio
+        let relation = RELATIONS.iter().find(|(name, _)| *name == relation).map_or(Relation::Meshes, |(_, r)| *r);
+        let partner_type = PARTNER_TYPES.iter().find(|(name, _)| *name == gear_type).and_then(|(_, t)| t.as_ref());
+        let picked_type = picked_spec.kind().map_or(GearType::Spur, |k| k.gear_type);
+        let range = crate::mate::ratio_partner(&picked_type, picked.teeth, relation, partner_type);
+        match teeth_for_ratio_in(picked.teeth, r, &range) {
             Ok(z) => {
                 lines.push(format!("Partner: {z} teeth"));
                 z
@@ -1252,7 +1259,8 @@ fn worm_drive_hint(design: &Design, picked_id: &str, values: &Value, by_ratio: b
     let partner_teeth = match &*design.gears.get(picked_id)?.spec.gear_type {
         "worm" if by_ratio => {
             let Some(r) = values.get("ratio").map_or(Some(1.0), Value::as_f64) else { return Some((field, Vec::new())) };
-            match teeth_for_ratio(picked.teeth, r) {
+            let range = crate::mate::wheel_teeth(&design.gears.get(picked_id)?.spec.worm_with_length());
+            match teeth_for_ratio_in(picked.teeth, r, &range) {
                 Ok(z) => {
                     lines.push(format!("Partner: {z} teeth"));
                     z
@@ -2307,6 +2315,14 @@ mod tests {
         assert!(worm(51).starts_with("This worm, 40 mm long, covers wheels of up to 50 teeth: give it fewer teeth, or make the worm longer with Edit Gear · This pair: 51 : 1"), "{}", worm(51));
         let reply = mate(json!({"gear_id": "g2", "relation": "worm_drive"}), &s);
         assert_eq!(reply["worm_length"], json!({"default": 40.0, "hint": "The wheel's teeth reach 35.69 mm of the worm"}));
+        // Starts is a number field: the app may send a whole count as 2.0, read as 2 (a wheel
+        // whose worm was deleted, made for 2 starts)
+        let s = storage(&[("g2", json!({"type": "worm_wheel", "starts": 2, "teeth": 40, "face_width": 12, "wheel_kind": "plain"}))], &[]);
+        let by = |starts: Value| mate(json!({"gear_id": "g2", "relation": "worm_drive", "starts": starts}), &s)["worm_length"].clone();
+        assert!(by(json!(2)).get("default").is_some(), "{}", by(json!(2)));
+        assert_eq!(by(json!(2.0)), by(json!(2)));
+        // one that is not whole gives no length
+        assert!(by(json!(2.5)).get("default").is_none(), "{}", by(json!(2.5)));
     }
 
     #[test]

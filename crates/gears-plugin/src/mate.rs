@@ -19,7 +19,7 @@ use crate::store::{kinds, read_joints, GearRecord, Joints, Link, Store};
 use gear_math::crossed::{check_crossed, crossed_geometry, crossed_partner, crossed_types, CrossedPair};
 use gear_math::dims::cyl_dims;
 use gear_math::internal::{internal_geometry, internal_phase, pinion_for_ring, pinion_phase_in_ring, ring_form_for, ring_partner, InternalPair};
-use gear_math::mesh::{mesh_partner, mesh_types, parallel_geometry, teeth_for_ratio};
+use gear_math::mesh::{mesh_partner, mesh_types, parallel_geometry, teeth_for_ratio_in, PartnerTeeth};
 use gear_math::phase::external_phase;
 use gear_math::rack::{rack_length, rack_pitch, rack_shear, rack_space_x};
 use gear_math::rack_pair::{
@@ -79,6 +79,14 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
     let by_ratio = matches!(params.size, Size::Ratio(_));
     choice_rules(&picked.id, spec, &ties, params.relation, params.gear_type.as_ref(), by_ratio, target_field(&params.target))
         .map_err(EntryError::Invalid)?;
+    // A count that could not be read is refused where the pick uses it: a picked wheel's worm
+    // drive takes the worm's Starts, not Teeth (greyed); any other the Teeth that size it, not
+    // Starts (a picked worm's, greyed).
+    let wheel_picked = params.relation == Relation::WormDrive && spec.gear_type != GearType::Worm;
+    let unread = if wheel_picked { &params.starts_error } else if by_ratio { &None } else { &params.teeth_error };
+    if let Some(e) = unread {
+        return Err(EntryError::Invalid(e.clone()));
+    }
     if params.relation == Relation::SameShaft {
         return same_shaft(host, store, &list, &picked, &params, preview);
     }
@@ -86,7 +94,7 @@ pub fn mate(host: &mut dyn Host, raw: &Value) -> Result<Value, EntryError> {
         // A wheel is sized by its teeth, or by the ratio to the worm's starts; a worm by its starts.
         let teeth = match (&spec.gear_type, params.size) {
             (_, Size::Teeth(z)) => z,
-            (GearType::Worm, Size::Ratio(r)) => teeth_for_ratio(spec.teeth, r).map_err(EntryError::Invalid)?,
+            (GearType::Worm, Size::Ratio(r)) => teeth_for_ratio_in(spec.teeth, r, &wheel_teeth(spec)).map_err(EntryError::Invalid)?,
             (_, Size::Ratio(_)) => spec.teeth,
         };
         plan_worm_drive(&picked, &params, teeth)?
@@ -158,7 +166,10 @@ fn plan_mesh(picked: &Picked, params: &MateParams) -> Result<Planned, EntryError
     // picked rack (the dialog greys it for any other gear, so a value left in it is not used).
     let teeth = match params.size {
         Size::Teeth(z) => z,
-        Size::Ratio(r) => teeth_for_ratio(spec.teeth, r).map_err(EntryError::Invalid)?,
+        Size::Ratio(r) => {
+            let partner = ratio_partner(&spec.gear_type, spec.teeth, params.relation, params.gear_type.as_ref());
+            teeth_for_ratio_in(spec.teeth, r, &partner).map_err(EntryError::Invalid)?
+        }
     };
     // Each plan makes one pair check at most (the partner functions of gear-math), and nothing
     // else in a mate run makes one: the check's own limit is the whole run's work budget
@@ -234,12 +245,68 @@ fn on_shown_field(e: SpecError, params: &MateParams, picked_id: &str, picked: &G
         // A refusal of the tooth count (tip clearance, contact ratio, collision, undercut) when
         // the dialog sizes by ratio and hides `teeth`.
         "teeth" if !same_shaft => match params.size {
-            Size::Ratio(r) => ("ratio", format!("ratio {r} gives {} teeth: {}", (r * picked.teeth as f64).round(), e.reason)),
+            Size::Ratio(r) => return on_ratio(&e, r, params, picked),
             Size::Teeth(_) => return e,
         },
         _ => return e,
     };
     SpecError { field, reason }
+}
+
+/// The tooth counts a partner Mate sizes by ratio may have, for a picked gear of `picked_type`
+/// and `picked_teeth` teeth: a pinion in a picked ring fewer than the ring's; a ring round the
+/// picked pinion at least `RING_TEETH_MIN` and more than the pinion's; any other a wheel's (a
+/// rack is never sized by ratio, a worm drive's wheel by [`wheel_teeth`]).
+pub(crate) fn ratio_partner(picked_type: &GearType, picked_teeth: u32, relation: Relation, partner_type: Option<&GearType>) -> PartnerTeeth {
+    use gear_math::limits::{RING_TEETH_MAX, RING_TEETH_MIN, TEETH_MAX, TEETH_MIN};
+    match (relation, picked_type, partner_type) {
+        (Relation::Crossed, _, _) => PartnerTeeth::wheel(),
+        (_, GearType::Ring, _) => {
+            let most = TEETH_MAX.min(picked_teeth.saturating_sub(1)).max(TEETH_MIN);
+            PartnerTeeth { fewest: TEETH_MIN, most, needs: format!("a pinion in this {picked_teeth}-tooth ring needs {TEETH_MIN} to {most} teeth") }
+        }
+        (_, GearType::Rack, _) => PartnerTeeth::wheel(),
+        (_, _, Some(GearType::Ring)) => {
+            let fewest = RING_TEETH_MIN.max(picked_teeth + 1).min(RING_TEETH_MAX);
+            PartnerTeeth {
+                fewest,
+                most: RING_TEETH_MAX,
+                needs: format!("a ring gear round this {picked_teeth}-tooth pinion needs {fewest} to {RING_TEETH_MAX} teeth"),
+            }
+        }
+        _ => PartnerTeeth::wheel(),
+    }
+}
+
+/// The tooth counts of a worm wheel for the picked `worm`: from the fewest free of undercut at its
+/// pressure angle to `WORM_WHEEL_TEETH_MAX`.
+pub(crate) fn wheel_teeth(worm: &GearSpec) -> PartnerTeeth {
+    let (fewest, most) = (gear_math::wheel_sections::least_wheel_teeth(worm), gear_math::limits::WORM_WHEEL_TEETH_MAX);
+    let at = gear_math::ranges::number(worm.pressure_angle_deg);
+    PartnerTeeth { fewest, most, needs: format!("a worm wheel for this worm needs {fewest} to {most} teeth at a pressure angle of {at}°") }
+}
+
+/// A refusal of the tooth count a ratio gave, on Ratio: as the ratios that give the counts the
+/// refusal names ("at least N teeth", "at most N teeth"), in the sentence a ratio out of range
+/// gets; any other with the count it gave.
+fn on_ratio(e: &SpecError, r: f64, params: &MateParams, picked: &GearSpec) -> SpecError {
+    let partner = match params.relation {
+        Relation::WormDrive if picked.gear_type == GearType::Worm => wheel_teeth(picked),
+        relation => ratio_partner(&picked.gear_type, picked.teeth, relation, params.gear_type.as_ref()),
+    };
+    let named = |words: &str| {
+        e.reason.split(words).nth(1).and_then(|rest| rest.split(' ').next()).and_then(|n| n.parse::<u32>().ok()).filter(|_| e.reason.contains(" teeth"))
+    };
+    let narrowed = match (named("at least "), named("at most ")) {
+        (Some(least), _) => Some(PartnerTeeth { fewest: least.max(partner.fewest), most: partner.most, needs: e.reason.clone() }),
+        (None, Some(most)) => Some(PartnerTeeth { fewest: partner.fewest, most: most.min(partner.most), needs: e.reason.clone() }),
+        (None, None) => None,
+    };
+    if let Some(Err(refusal)) = narrowed.filter(|p| p.fewest <= p.most).map(|p| teeth_for_ratio_in(picked.teeth, r, &p)) {
+        return refusal;
+    }
+    let teeth = (r * picked.teeth as f64).round();
+    SpecError { field: "ratio", reason: format!("Ratio {} gives {teeth} teeth: {}", gear_math::mesh::format_ratio(r), e.reason) }
 }
 
 /// The field that sizes the partner: `ratio` when sized by ratio, else `teeth`.
@@ -1457,6 +1524,32 @@ mod tests {
         assert_eq!((e.field, e.reason.as_str()), ("size_by", "the wheel has its teeth: choose the worm's starts"));
     }
 
+    /// A number field the dialog greys for the pick (a picked wheel's Teeth, its width; a picked
+    /// worm's Starts and Length) is not used, so a value left in it, whole or not, in range or
+    /// not, refuses nothing: the person cannot change it there.
+    #[test]
+    fn a_greyed_number_refuses_nothing() {
+        let worm = json!({"type": "worm"});
+        let wheel_helical = json!({"type": "helical", "module": 1.990074, "teeth": 40, "helix_angle": 5.710593, "bore_type": "none"});
+        for leftover in [json!({"teeth": 20.5}), json!({"teeth": -5}), json!({"teeth": 1e12}), json!({"own_face_width": true, "face_width": -3})] {
+            let mut host = with_g1(wheel_helical.clone());
+            let mut params = worm_drive(json!({}));
+            params.as_object_mut().unwrap().extend(leftover.as_object().unwrap().clone());
+            assert!(execute(&mut host, "mate", &params).is_ok(), "picked wheel, {leftover}: {:?}", execute(&mut with_g1(wheel_helical.clone()), "mate", &params));
+        }
+        for leftover in [json!({"starts": 2.5}), json!({"starts": -1}), json!({"starts": 9}), json!({"worm_length": -5}), json!({"worm_length": 1e9})] {
+            let mut host = with_g1(worm.clone());
+            let mut params = worm_drive(json!({"wheel_kind": "plain"}));
+            params.as_object_mut().unwrap().extend(leftover.as_object().unwrap().clone());
+            assert!(execute(&mut host, "mate", &params).is_ok(), "picked worm, {leftover}: {:?}", execute(&mut with_g1(worm.clone()), "mate", &params));
+        }
+        // where they count they are refused
+        let e = invalid(execute(&mut with_g1(worm.clone()), "mate", &worm_drive(json!({"teeth": 20.5}))));
+        assert_eq!((e.field, e.reason.as_str()), ("teeth", "Teeth must be a whole number, not 20.5."));
+        let e = invalid(execute(&mut with_g1(wheel_helical.clone()), "mate", &worm_drive(json!({"starts": 2.5}))));
+        assert_eq!((e.field, e.reason.as_str()), ("starts", "Starts must be a whole number, not 2.5."));
+    }
+
     /// Every refusal of a worm drive, or of a worm or worm wheel in another relation, names a field
     /// Mate shows, before anything is built.
     #[test]
@@ -1470,7 +1563,7 @@ mod tests {
             (json!({}), worm_drive(json!({})), "relation", "a worm drive needs a worm, or a helical gear or worm wheel to give a worm to"),
             (json!({"type": "ring", "teeth": 60}), worm_drive(json!({})), "relation", "a worm drive needs a worm"),
             (worm.clone(), worm_drive(json!({"teeth": 11})), "teeth", "Teeth 11 is too few for a worm wheel: use 12 to 80 (at a pressure angle of 25°)."),
-            (worm.clone(), worm_drive(json!({"size_by": "ratio", "ratio": 11})), "ratio", "ratio 11 gives 11 teeth"),
+            (worm.clone(), worm_drive(json!({"size_by": "ratio", "ratio": 11})), "ratio", "Ratio 11 is too small: use 12 to 80 (it gives 11 teeth; a worm wheel for this worm needs 12 to 80 teeth at a pressure angle of 25°)."),
             (worm.clone(), worm_drive(json!({"own_face_width": true, "face_width": 17})), "face_width", "use more than 0 and at most 16.78 mm (0.7 times its worm's tip diameter)"),
             (json!({"type": "worm", "backlash": 0}), worm_drive(json!({})), "wheel_kind", "gear g1's backlash of 0 mm is too small for the strong wheel"),
             (json!({"type": "worm", "worm_length": 30}), worm_drive(json!({})), "gear_id", "make gear g1 at least 35.69 mm long"),
@@ -2152,15 +2245,15 @@ mod tests {
         let params = json!({"gear_id": "g1", "relation": "crossed", "size_by": "ratio", "ratio": 0.6, "helix_angle": 25, "hand": "right"});
         let e = invalid(execute(&mut host, "mate", &params));
         assert_eq!(e.field, "ratio", "{}", e.reason);
-        assert!(e.reason.starts_with("ratio 0.6 gives 12 teeth: a crossed helical partner"), "{}", e.reason);
-        assert!(e.reason.ends_with("use at least 14 teeth"), "{}", e.reason);
+        assert!(e.reason.starts_with("Ratio 0.6 is too small: use 0.7 to 20 (it gives 12 teeth; a crossed helical partner"), "{}", e.reason);
+        assert!(e.reason.ends_with("use at least 14 teeth)."), "{}", e.reason);
         let params = json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 12, "helix_angle": 25, "hand": "right"});
         assert_eq!(invalid(execute(&mut host, "mate", &params)).field, "teeth");
         // meshes: an unshifted 7-tooth pinion collides with its 14-tooth partner
         let mut host = with_g1(json!({"teeth": 7, "profile_shift_mode": "none", "bore_type": "none"}));
         let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "ratio", "ratio": 2})));
         assert_eq!(e.field, "ratio", "{}", e.reason);
-        assert!(e.reason.starts_with("ratio 2 gives 14 teeth: the teeth of this pair would collide"), "{}", e.reason);
+        assert!(e.reason.starts_with("Ratio 2 gives 14 teeth: the teeth of this pair would collide"), "{}", e.reason);
         let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "teeth": 14})));
         assert_eq!(e.field, "teeth", "{}", e.reason);
         assert!(built_nothing(&host));
@@ -2369,7 +2462,7 @@ mod tests {
         };
         let cases = [
             (spur.clone(), meshes(json!({"type": "ring", "teeth": 28})), "teeth", "at least 29 teeth"),
-            (spur.clone(), meshes(json!({"type": "ring", "size_by": "ratio", "ratio": 1.4})), "ratio", "ratio 1.4 gives 28 teeth: the pinion and ring would interfere"),
+            (spur.clone(), meshes(json!({"type": "ring", "size_by": "ratio", "ratio": 1.4})), "ratio", "Ratio 1.4 is too small: use 1.45 to 20 (it gives 28 teeth; the pinion and ring would interfere: this pinion needs a ring of at least 29 teeth)."),
             (spur.clone(), meshes(json!({"type": "ring", "teeth": 9})), "teeth", "Teeth 9 is too few for a ring gear: use 10 to 400."),
             (spur.clone(), meshes(json!({"type": "ring", "teeth": 60, "ring_rim": 1})), "ring_rim", "Rim thickness 1 mm is too small: use 2 to 937.5 mm (at least one module, and the ring at most 2000 mm across)."),
             (json!({"type": "double_helical"}), meshes(json!({"type": "ring", "teeth": 60})), "type", "a double helical gear has no ring partner"),
@@ -2380,7 +2473,7 @@ mod tests {
             (ring.clone(), meshes(json!({"type": "helical", "teeth": 20})), "type", "a straight ring gear meshes only with a spur pinion"),
             (ring.clone(), meshes(json!({"teeth": 56})), "teeth", "the pinion and ring would interfere: this pinion needs a ring of at least 64 teeth"),
             (ring.clone(), meshes(json!({"teeth": 60})), "teeth", "the ring needs more teeth than the pinion"),
-            (ring.clone(), meshes(json!({"size_by": "ratio", "ratio": 1})), "ratio", "ratio 1 gives 60 teeth: the ring needs more teeth than the pinion"),
+            (ring.clone(), meshes(json!({"size_by": "ratio", "ratio": 1})), "ratio", "Ratio 1 is too large: use 0.0667 to 0.9833 (it gives 60 teeth; a pinion in this 60-tooth ring needs 4 to 59 teeth)."),
             // backlash 0 on the ring, copied to its pinion: the picked gear is what to change
             (json!({"type": "ring", "form": "straight", "teeth": 60, "backlash": 0}), meshes(json!({"teeth": 20})), "gear_id", "gear g1's backlash"),
             (json!({"backlash": 0}), meshes(json!({"type": "ring", "teeth": 60})), "gear_id", "gear g1's backlash"),

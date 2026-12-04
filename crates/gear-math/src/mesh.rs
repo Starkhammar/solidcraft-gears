@@ -382,53 +382,93 @@ pub fn frozen_auto_shift(spec: &GearSpec) -> ShiftMode {
     }
 }
 
-/// The partner's tooth count for `ratio` = partner teeth / picked teeth, accepted within 0.01 tooth
-/// of a whole number.
-pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> {
-    let z1 = picked_teeth as f64;
-    let (fewest, most) = (f64::from(TEETH_MIN), f64::from(TEETH_MAX));
-    // the ratios that give TEETH_MIN to TEETH_MAX teeth, as the refusals quote them
-    let range = |too: &str, gives: String| {
-        format!(
-            "Ratio {} is too {too}: use {} to {} ({gives}the partner needs {TEETH_MIN} to {TEETH_MAX} teeth).",
-            format_ratio(ratio),
-            format_ratio(fewest / z1),
-            format_ratio(most / z1)
-        )
-    };
-    if !(ratio.is_finite() && ratio > 0.0) {
-        return refuse("ratio", range("small", String::new()));
+/// The tooth counts a partner sized by ratio may have, from `fewest` to `most`, and how a
+/// refusal says so (`needs`: "the partner needs 4 to 400 teeth").
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartnerTeeth {
+    pub fewest: u32,
+    pub most: u32,
+    pub needs: String,
+}
+
+impl PartnerTeeth {
+    /// A wheel's: `TEETH_MIN` to `TEETH_MAX`.
+    pub fn wheel() -> Self {
+        PartnerTeeth { fewest: TEETH_MIN, most: TEETH_MAX, needs: format!("the partner needs {TEETH_MIN} to {TEETH_MAX} teeth") }
     }
+}
+
+/// The decimals a ratio to a gear of `z1` teeth is quoted with: enough that a quoted ratio gives
+/// its tooth count within the 0.01 tooth `teeth_for_ratio` accepts (at least 4).
+fn ratio_decimals(z1: f64) -> usize {
+    let mut d = 4;
+    while 10f64.powi(d as i32) < 100.0 * z1 {
+        d += 1;
+    }
+    d
+}
+
+/// `r` with `d` decimals, rounded up or down (`up`), trailing zeros removed.
+fn ratio_text(r: f64, d: usize, up: Option<bool>) -> String {
+    let scale = 10f64.powi(d as i32);
+    let r = match up {
+        Some(true) => (r * scale - 1e-9).ceil() / scale,
+        Some(false) => (r * scale + 1e-9).floor() / scale,
+        None => r,
+    };
+    let s = format!("{r:.d$}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The partner's tooth count for `ratio` = partner teeth / picked teeth, accepted within 0.01 tooth
+/// of a whole number, for a wheel partner ([`PartnerTeeth::wheel`]).
+pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> {
+    teeth_for_ratio_in(picked_teeth, ratio, &PartnerTeeth::wheel())
+}
+
+/// [`teeth_for_ratio`] for a partner of `partner.fewest` to `partner.most` teeth: a ratio that
+/// gives a count outside them is refused with the ratios that give them (each end rounded
+/// inwards, so that it is accepted).
+pub fn teeth_for_ratio_in(picked_teeth: u32, ratio: f64, partner: &PartnerTeeth) -> Result<u32, SpecError> {
+    let z1 = picked_teeth as f64;
+    let d = ratio_decimals(z1);
+    let (fewest, most) = (f64::from(partner.fewest), f64::from(partner.most));
     let n = ratio * z1;
-    let whole = n.round();
-    let given = format!("a ratio of {} gives", format_ratio(ratio));
-    let count = |teeth: f64, decimals: usize| {
-        if teeth.abs() < 1e6 {
-            format!("{teeth:.decimals$}")
-        } else {
+    // a tooth count as a refusal quotes it: to 0.1, or to 4 significant decimals when smaller
+    let count = |teeth: f64| {
+        if teeth.abs() >= 1e6 {
             format_ratio(teeth)
+        } else if teeth.abs() >= 0.1 || teeth == 0.0 {
+            format!("{teeth:.1}").trim_end_matches(".0").to_string()
+        } else {
+            format!("{teeth:.1e}")
         }
     };
-    let in_range = |teeth: f64| (fewest..=most).contains(&teeth);
-    let out_of_range = |decimals| range(if n < fewest { "small" } else { "large" }, format!("it gives {} teeth; ", count(n, decimals)));
-    if (n - whole).abs() > 0.01 {
-        let neighbours: Vec<f64> = [n.floor(), n.ceil()].into_iter().filter(|&t| in_range(t)).collect();
-        let suggestion = match neighbours[..] {
-            [floor, ceil] => format!(
-                "the nearest ratios with whole teeth are {} ({floor} teeth) and {} ({ceil} teeth)",
-                format_ratio(floor / z1),
-                format_ratio(ceil / z1)
+    if !(ratio.is_finite() && ratio > 0.0) || !(n + 0.01 >= fewest && n - 0.01 <= most) {
+        let too = if ratio > 0.0 && n > most { "large" } else { "small" };
+        let gives = if ratio.is_finite() && ratio > 0.0 { format!("it gives {} teeth; ", count(n)) } else { String::new() };
+        return refuse(
+            "ratio",
+            format!(
+                "Ratio {} is too {too}: use {} to {} ({gives}{}).",
+                format_ratio(ratio),
+                ratio_text(fewest / z1, d, Some(true)),
+                ratio_text(most / z1, d, Some(false)),
+                partner.needs
             ),
-            [one] => format!(
-                "the nearest ratio with a whole tooth count from {TEETH_MIN} to {TEETH_MAX} is {} ({one} teeth)",
-                format_ratio(one / z1)
-            ),
-            _ => return refuse("ratio", out_of_range(1)),
-        };
-        return refuse("ratio", format!("{given} {} teeth; {suggestion}", count(n, 1)));
+        );
     }
-    if !in_range(whole) {
-        return refuse("ratio", out_of_range(0));
+    let whole = n.round();
+    if (n - whole).abs() > 0.01 {
+        let given = format!("a ratio of {} gives", format_ratio(ratio));
+        let near = |t: f64| ratio_text(t / z1, d, None);
+        let neighbours: Vec<f64> = [n.floor(), n.ceil()].into_iter().filter(|&t| (fewest..=most).contains(&t)).collect();
+        let suggestion = match neighbours[..] {
+            [floor, ceil] => format!("the nearest ratios with whole teeth are {} ({floor} teeth) and {} ({ceil} teeth)", near(floor), near(ceil)),
+            [one] => format!("the nearest ratio with a whole tooth count from {} to {} is {} ({one} teeth)", partner.fewest, partner.most, near(one)),
+            _ => unreachable!("a count within the range has a whole neighbour in it"),
+        };
+        return refuse("ratio", format!("{given} {} teeth; {suggestion}", count(n)));
     }
     Ok(whole as u32)
 }
@@ -822,11 +862,11 @@ mod tests {
         };
         assert_eq!(
             reason(20, 0.19),
-            "a ratio of 0.19 gives 3.8 teeth; the nearest ratio with a whole tooth count from 4 to 400 is 0.2 (4 teeth)"
+            "Ratio 0.19 is too small: use 0.2 to 20 (it gives 3.8 teeth; the partner needs 4 to 400 teeth)."
         );
         assert_eq!(
             reason(20, 20.03),
-            "a ratio of 20.03 gives 400.6 teeth; the nearest ratio with a whole tooth count from 4 to 400 is 20 (400 teeth)"
+            "Ratio 20.03 is too large: use 0.2 to 20 (it gives 400.6 teeth; the partner needs 4 to 400 teeth)."
         );
         assert_eq!(
             reason(20, 0.01),
@@ -853,6 +893,41 @@ mod tests {
             reason(20, 1.234567e7),
             "Ratio 1.2346e7 is too large: use 0.2 to 20 (it gives 2.4691e8 teeth; the partner needs 4 to 400 teeth)."
         );
+    }
+
+    /// Both ends of the range a refusal quotes are accepted, for every picked tooth count and the
+    /// partner ranges Mate sizes by ratio (a wheel's, and narrower ones), and the ratio of every
+    /// count a refusal suggests gives that count.
+    #[test]
+    fn the_quoted_ratios_are_accepted() {
+        let quoted = |reason: &str| -> (f64, f64) {
+            let range = reason.split(": use ").nth(1).unwrap().split(" (").next().unwrap();
+            let (low, high) = range.split_once(" to ").unwrap();
+            (low.parse().unwrap(), high.parse().unwrap())
+        };
+        for z1 in TEETH_MIN..=TEETH_MAX {
+            for partner in [PartnerTeeth::wheel(), PartnerTeeth { fewest: 12, most: 80, needs: "a worm wheel needs 12 to 80 teeth".into() }] {
+                let (low, high) = quoted(&teeth_for_ratio_in(z1, 1e6, &partner).unwrap_err().reason);
+                assert_eq!(teeth_for_ratio_in(z1, low, &partner), Ok(partner.fewest), "{z1}: {low}");
+                assert_eq!(teeth_for_ratio_in(z1, high, &partner), Ok(partner.most), "{z1}: {high}");
+                assert_eq!(quoted(&teeth_for_ratio_in(z1, 0.0, &partner).unwrap_err().reason), (low, high));
+            }
+            // the nearest ratios suggested give their counts
+            let e = teeth_for_ratio(z1, (f64::from(TEETH_MIN) + 0.5) / f64::from(z1)).unwrap_err();
+            for part in e.reason.split(" are ").nth(1).unwrap_or("").split(" and ") {
+                let (r, teeth) = part.split_once(" (").unwrap();
+                let teeth: u32 = teeth.split(' ').next().unwrap().parse().unwrap();
+                assert_eq!(teeth_for_ratio(z1, r.parse().unwrap()), Ok(teeth), "{z1}: {}", e.reason);
+            }
+        }
+        // a worm wheel's range for a 2-start worm: 6 to 40
+        let wheel = PartnerTeeth { fewest: 12, most: 80, needs: "a worm wheel needs 12 to 80 teeth".into() };
+        assert_eq!(
+            teeth_for_ratio_in(2, 50.0, &wheel).unwrap_err().reason,
+            "Ratio 50 is too large: use 6 to 40 (it gives 100 teeth; a worm wheel needs 12 to 80 teeth)."
+        );
+        // a very small ratio gives a count shown to its first digits
+        assert!(teeth_for_ratio(20, 1e-6).unwrap_err().reason.contains("it gives 2.0e-5 teeth"));
     }
 
     #[test]

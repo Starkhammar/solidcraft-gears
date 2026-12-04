@@ -708,8 +708,9 @@ by its two ends. A rack slides both ways, so the plugin judges the placement wit
 mm) on a straight z10 rack may stand within ±(4p − 5.494955) = ±19.637786 mm; an 11-tooth pinion
 (Auto shift 0.356622, reach 4.93) within ±20.20 (a scan in 0.01 mm steps; the passing offsets are
 one interval). An offset outside is refused on `rack_offset`, naming the range rounded inwards
-("the pinion must stand over the rack, its contact on the teeth through one tooth of travel either
-way: rack_offset from -19.63 to 19.63 mm", case `mate-pinion-off-rack`). A rack made from a picked
+(since 0.4.1 "Offset along the rack 40 mm is too large for this rack and pinion: use -19.63 to
+19.63 mm (the pinion stands over the rack, its contact on the teeth through one tooth of travel
+either way).", case `mate-pinion-off-rack`; 0.4.0 said "... rack_offset from -19.63 to 19.63 mm"). A rack made from a picked
 pinion needs no such check: `check_rack`'s worst-phase length rule implies both ways for every
 shift within half a pitch (`a_rack_holds_its_pinion_both_ways`). **`motion.interference` cannot
 see lost contact, only collisions**: a pinion past the rack's end collides with nothing, so the
@@ -1586,7 +1587,7 @@ seen on 0.53.0).
   of range itself (gear-math `ranges`), naming the field by its title, what was entered and the
   whole range, and a count that is not whole (`Teeth must be a whole number, not 20.5.`).
   `just range-check` runs every number field of both dialogs below and above its range through
-  `plugin.run` (123 values) and holds each refusal to `Gearwright: <the plugin's message>`.
+  `plugin.run` (134 values) and holds each refusal to `Gearwright: <the plugin's message>`.
 - **Approval.** A `plugin.install` dry run of the 0.4.1 package and of one with the 0.4.0 manifest
   reports the same commands, capabilities (`commands@0.2`, `storage@0.1`, `forms@0.1`,
   `dialog@0.1`), permissions (no command groups, files, clock or network) and limits; only the
