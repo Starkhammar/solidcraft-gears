@@ -4,7 +4,17 @@
 
 A design also records the name of the plugin that last saved its data (seen with `solidcraft-cli` 0.53.0: a design saved by Gears 0.3.0 records Gears, and Gearwright's first change to it records Gearwright). Where SolidCraft names the plugin of a design's data without the plugin installed, as in its note "Contains ... data", a design last saved by Gears may still say Gears.
 
-Version 0.4.0. Tested headless with `solidcraft-cli` 0.53.0: `just test` in full, `just wheel-check` and the worm mesh scripts; the whole of `just mesh-check` has not yet been run on 0.53.0 (it was last run in full on 0.52.0, with 0.3.0), and the new dialog behaviour has not yet been seen in the app (see [development.md](development.md)). Gears 0.3.0 was tested on SolidCraft 0.52.0 (app and `solidcraft-cli`); the verified command behaviour in `docs/reference/commands.md` was first recorded on 0.51.2, and each later entry names the version it was verified on.
+Version 0.4.1. Its changes to 0.4.0 (below) were tested headless with `solidcraft-cli` 0.54.1: `just test` in full and `just range-check`; they have not yet been seen in the app. Version 0.4.0 was tested headless with `solidcraft-cli` 0.53.0: `just test` in full, `just wheel-check` and the worm mesh scripts; the whole of `just mesh-check` has not yet been run on 0.53.0 (it was last run in full on 0.52.0, with 0.3.0), and the new dialog behaviour has not yet been seen in the app (see [development.md](development.md)). Gears 0.3.0 was tested on SolidCraft 0.52.0 (app and `solidcraft-cli`); the verified command behaviour in `docs/reference/commands.md` was first recorded on 0.51.2, and each later entry names the version it was verified on.
+
+## Gearwright 0.4.1
+
+**Clearer messages for values out of range.** A number outside its field's range is refused by Gearwright in one plain sentence that names the field by the title the dialog shows, says what was entered and gives the whole range with its unit: `Module 50 mm is too large: use 0.3 to 20 mm.`, `Teeth 2 is too few: use 4 to 400 (a ring gear 10 to 400, a rack 4 to 200).` Where a bound depends on other values (a bore against the root circle, a hub against the bore and the root diameter, a worm's pitch diameter and length against its module) the message works it out for the values given. Every number field's description in the dialog shows its range at its end, before anything is typed (`(0.3 to 20 mm; a worm 1.25 to 5 mm)`). Gearwright's other refusals start with the field's title, not its key.
+
+**The schema no longer rejects numbers itself.** The dialogs' number fields have no `minimum` or `maximum` any more, and Teeth, Starts and Spokes or holes are plain numbers, so every value typed reaches Gearwright (which refuses one that is not whole: `Teeth must be a whole number, not 20.5.`). Before, SolidCraft refused a value outside the schema's bounds before Gearwright ran, with a message that named neither the field nor the other bound (`Gearwright: must be at most 20`); in the dialog such a value only kept Run off. Valid values give exactly what they gave in 0.4.0. A script that sends a value out of range now gets Gearwright's message instead of SolidCraft's `invalid_input` text; nothing is built either way (usage.md, "Calling Gearwright from a script").
+
+**No new permissions.** Its manifest asks for the same SolidCraft commands, capabilities, permissions and limits as 0.4.0 (compared in a `plugin.install` dry run); only the version and the package differ. Installing it over 0.4.0 shows SolidCraft's install confirmation, as any new package does, with nothing more to approve.
+
+**The data format stays 1**, unchanged.
 
 ## Gearwright 0.4.0
 

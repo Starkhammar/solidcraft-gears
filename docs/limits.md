@@ -24,7 +24,7 @@ A strong wheel's tops are always hollowed: the hollow is turned into the blank t
 
 ## Refusals
 
-The plugin refuses to build, and tells you which field to change, when:
+The plugin refuses to build, and tells you which field to change, when the following happen. A value outside its field's range is refused in one plain sentence that names the field as the dialog shows it, what was entered and the whole range (`Module 50 mm is too large: use 0.3 to 20 mm.`), and each number field's description in the dialog shows its range before anything is typed.
 
 - a value is outside the limits in the [Parameters](usage.md#parameters) table;
 - a number is not finite;

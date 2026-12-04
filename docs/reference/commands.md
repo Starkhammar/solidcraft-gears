@@ -1561,6 +1561,37 @@ Probed on `one-spur.sc` (`run --in --results`): `body.rename`, then `component.r
   "ring"` pass the schema and reach the plugin. So a script that asks for a herringbone rack gets
   this unnamed refusal, never the plugin's own `form` refusal ("a rack is straight or helical").
 
+## Number fields without bounds (Gearwright 0.4.1)
+
+Verified 2026-12-04 on solidcraft-cli 0.54.1, headless only (`plugin.run` and `plugin check`, with
+copies of the package whose schema differed only as said; the first three refusals below were also
+seen on 0.53.0).
+
+- **Bounds in the schema are checked by SolidCraft before the plugin runs**, in a script and (by
+  plugins.md) in the dialog, where an invalid value keeps Run off and runs no preview. Its message
+  names neither the field nor the other bound: `create {"module": 50}` gave `Gearwright: must be at
+  most 20`, `{"teeth": 2}` `Gearwright: must be at least 4`, `{"pressure_angle": 40}` `Gearwright:
+  must be at most 30`. An `integer` field given `20.5` (`teeth`, `body_count`) gave `Gearwright:
+  must be of type integer`, also before the plugin ran.
+- **Without `minimum`, `maximum` and `exclusiveMinimum`, and with every count a `number`,** `plugin
+  check` reports no problems, and every number reaches the plugin: `{"module": 50}` gave the
+  plugin's own refusal, `{"teeth": 20.5}` reached the plugin's whole-number check. A count sent
+  whole arrives as before: the gears data saved after a create with `teeth: 24, body_style:
+  "spokes", body_count: 6` and a second create was the same, byte for byte, under an `integer` and
+  a `number` schema, and `plugin check --json` differed only in the removed keys, the type and the
+  approval hash. What the app's dialog draws for a `number` field where it drew an `integer` one
+  (its stepper, the decimals it shows) cannot be seen headless.
+- **What Gearwright declares since 0.4.1:** no bound on any number field of Create (and Edit) and
+  Mate, and `type: number` for Teeth, Starts and Spokes or holes; the plugin refuses every value out
+  of range itself (gear-math `ranges`), naming the field by its title, what was entered and the
+  whole range, and a count that is not whole (`Teeth must be a whole number, not 20.5.`).
+  `just range-check` runs every number field of both dialogs below and above its range through
+  `plugin.run` (123 values) and holds each refusal to `Gearwright: <the plugin's message>`.
+- **Approval.** A `plugin.install` dry run of the 0.4.1 package and of one with the 0.4.0 manifest
+  reports the same commands, capabilities (`commands@0.2`, `storage@0.1`, `forms@0.1`,
+  `dialog@0.1`), permissions (no command groups, files, clock or network) and limits; only the
+  version and the approval hash differ.
+
 ## The dialog hook (`dialog@0.1`, the ratio shown live)
 
 Verified 2026-11-30 on solidcraft-cli 0.52.0, headless only, with a throwaway probe plugin (one

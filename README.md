@@ -59,13 +59,13 @@ This route was checked headless only: `solidcraft-cli` 0.53.0 installs from a re
 
 **From a .zip:**
 
-1. Download `gears-0.4.0.zip` from the [latest release](https://github.com/Starkhammar/solidcraft-gearwright/releases/latest) (the file keeps the plugin's internal name, `gears`, followed by the version), or build `gears.zip` yourself with `just zip` (see [Build and test](#build-and-test)).
+1. Download `gears-0.4.1.zip` from the [latest release](https://github.com/Starkhammar/solidcraft-gearwright/releases/latest) (the file keeps the plugin's internal name, `gears`, followed by the version), or build `gears.zip` yourself with `just zip` (see [Build and test](#build-and-test)).
 2. In SolidCraft open **Preferences › Plugins**, choose **Install plugin…** and pick the file.
 3. Read the confirmation screen and click **Install**. No restart is needed.
 
 Installed over Gears 0.3.0, the confirmation says that it replaces the installed Gears 0.3.0 (seen in a dry run with `solidcraft-cli` 0.53.0): it is the same plugin, its id still `gears`, so the designs made with Gears keep working. It asks for approval again, since it uses more of SolidCraft than 0.3.0 did (see [versions](docs/versions.md)).
 
-Gearwright 0.4.0 was tested with SolidCraft 0.53.0: in full with `solidcraft-cli`, and in the app for creating a worm, mating its wheel (the Relation list narrowing to Worm drive by itself) and the pictures in the dialogs' lists; the ratio line and the greyed fields of Edit Gear have not yet been seen in the app. Gears 0.3.0 was tested on SolidCraft 0.52.0, the app and `solidcraft-cli` (see [Development](docs/development.md)).
+Gearwright 0.4.1, whose messages for values out of range are its only change, was tested headless with `solidcraft-cli` 0.54.1; those messages have not yet been seen in the app. Gearwright 0.4.0 was tested with SolidCraft 0.53.0: in full with `solidcraft-cli`, and in the app for creating a worm, mating its wheel (the Relation list narrowing to Worm drive by itself) and the pictures in the dialogs' lists; the ratio line and the greyed fields of Edit Gear have not yet been seen in the app. Gears 0.3.0 was tested on SolidCraft 0.52.0, the app and `solidcraft-cli` (see [Development](docs/development.md)).
 
 Gearwright is not tied to one operating system: it runs inside SolidCraft's own sandbox and holds no code for a particular system, so it should work wherever SolidCraft 0.53 runs. It has been tested on macOS only. The **Gearwright** button appears in the **Model** ribbon tab, in the Plugins group; its menu, and the Plugins menu, hold the five entries `create`, `mate`, `edit`, `list` and `manual` (SolidCraft shows a plugin entry by its manifest name). This README calls them Create Gear, Mate Gear, Edit Gear, List and the Manual. Scripts and agents reach them as `gears.create`, `gears.mate` and so on: SolidCraft names an entry by the plugin's id, `gears`, which did not change with the name.
 

@@ -1,7 +1,7 @@
 {
   "id": "gears",
   "name": "Gearwright",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Make 3D-printable gears that come out in mesh, linked and checked: spur, helical, herringbone, double helical, ring, rack and worm; mate them beside, crossed, in a ring, on a rack, as a worm drive or on a shaft; edit them; with a manual.",
   "capabilities": ["commands@0.2", "storage@0.1", "forms@0.1", "dialog@0.1"],
   "runtime": {
