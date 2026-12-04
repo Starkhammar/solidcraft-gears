@@ -395,15 +395,20 @@ fn every_field_names_its_topic() {
     }
 }
 
-/// Every number a field's description quotes is that field's own default or limit, so a
-/// description cannot drift from the rule.
+/// Every number a field's description quotes is that field's own default or a number of the
+/// range it shows (`crate::ranges::described`, from the limits), so a description cannot drift
+/// from the rule.
 #[test]
 fn quoted_numbers_are_the_fields_own() {
     let manifest = manifest();
+    let numbers = |text: &str| -> Vec<f64> {
+        text.split(|c: char| !(c.is_ascii_digit() || c == '.')).filter_map(|w| w.trim_matches('.').parse().ok()).collect()
+    };
     for name in DIALOGS {
         for (key, field) in props(&manifest, name) {
             let description = field["description"].as_str().unwrap_or_default();
-            let own: Vec<f64> = ["default", "minimum", "maximum", "exclusiveMinimum"].iter().filter_map(|k| field[*k].as_f64()).collect();
+            let mut own: Vec<f64> = field["default"].as_f64().into_iter().collect();
+            own.extend(crate::ranges::described(name, &key).map(|r| numbers(&r)).unwrap_or_default());
             for word in description.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
                 let word = word.trim_matches('.');
                 if word.is_empty() {

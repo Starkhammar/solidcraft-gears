@@ -190,24 +190,20 @@ pub fn parse_mate(params: &Value) -> Result<MateParams, SpecError> {
         _ => None,
     };
     field_rules(relation_kind, partner_type.as_ref(), size_by == "ratio")?;
-    if !gap.is_finite() || gap < 0.0 {
-        return Err(refuse("gap", "gap must be 0 or more"));
-    }
+    gear_math::ranges::GAP.check("gap", gap, "", "")?;
     if !angle_deg.is_finite() {
-        return Err(refuse("angle", "angle must be a number"));
+        return Err(refuse("angle", "Angle must be a number"));
     }
     // `rack_offset` is shown (and counts) only beside a picked gear with a wheel partner.
     let offset_shown = relation == "meshes" && !matches!(gear_type, "ring" | "rack");
     let rack_offset = if offset_shown { rack_offset } else { 0.0 };
     if !rack_offset.is_finite() {
-        return Err(refuse("rack_offset", "rack_offset must be a number"));
+        return Err(refuse("rack_offset", "Offset along the rack must be a number"));
     }
     let same_shaft = relation == "same_shaft";
-    // `ratio` is shown (and counts) only when it sizes the partner.
+    // `ratio` is shown (and counts) only when it sizes the partner; its range (the ratios that
+    // give a partner of 4 to 400 teeth) is the picked gear's, judged by `teeth_for_ratio`.
     let by_ratio = !same_shaft && size_by == "ratio";
-    if by_ratio && (!ratio.is_finite() || ratio <= 0.0) {
-        return Err(refuse("ratio", "ratio must be more than 0"));
-    }
 
     Ok(MateParams {
         target,
@@ -335,7 +331,6 @@ mod tests {
         };
         assert_eq!(base(json!({"gap": -1})), "gap");
         assert_eq!(base(json!({"angle": [1]})), "angle");
-        assert_eq!(base(json!({"ratio": 0, "size_by": "ratio"})), "ratio");
         assert_eq!(base(json!({"relation": "beside"})), "relation");
         assert_eq!(base(json!({"type": "worm"})), "type");
         assert_eq!(base(json!({"own_face_width": "yes"})), "own_face_width");
@@ -499,7 +494,8 @@ mod tests {
     }
 
     /// `ratio` is shown only when sizing by ratio, so its range counts only then; its type is
-    /// still read first, as every key's is.
+    /// still read first, as every key's is. Its range is the picked gear's (the ratios that give
+    /// 4 to 400 teeth), so it is judged with the picked gear (`teeth_for_ratio`).
     #[test]
     fn ratio_is_range_checked_only_when_it_sizes_the_partner() {
         let p = parse(json!({"gear_id": "g1", "ratio": 0})).unwrap();
@@ -508,8 +504,10 @@ mod tests {
         assert_eq!(p.size, Size::Teeth(30));
         let p = parse(json!({"gear_id": "g1", "relation": "same_shaft", "size_by": "ratio", "ratio": 0})).unwrap();
         assert_eq!(p.size, Size::Teeth(20));
-        assert_eq!(parse(json!({"gear_id": "g1", "size_by": "ratio", "ratio": 0})).unwrap_err().field, "ratio");
-        assert_eq!(parse(json!({"gear_id": "g1", "relation": "crossed", "size_by": "ratio", "ratio": -1})).unwrap_err().field, "ratio");
+        assert_eq!(parse(json!({"gear_id": "g1", "size_by": "ratio", "ratio": 0})).unwrap().size, Size::Ratio(0.0));
+        assert_eq!(parse(json!({"gear_id": "g1", "relation": "crossed", "size_by": "ratio", "ratio": -1})).unwrap().size, Size::Ratio(-1.0));
+        let e = gear_math::mesh::teeth_for_ratio(20, 0.0).unwrap_err();
+        assert_eq!((e.field, e.reason.as_str()), ("ratio", "Ratio 0 is too small: use 0.2 to 20 (the partner needs 4 to 400 teeth)."));
         assert_eq!(parse(json!({"gear_id": "g1", "ratio": "two"})).unwrap_err().field, "ratio");
     }
 }

@@ -14,5 +14,6 @@ pub mod rack;
 pub mod internal;
 pub mod rack_pair;
 pub mod limits;
+pub mod ranges;
 pub mod worm;
 pub mod wheel_sections;

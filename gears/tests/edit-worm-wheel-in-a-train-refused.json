@@ -15,6 +15,6 @@
   "design": "worm-wheel-train.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "worm_diameter: wheel g1 also meshes with g3, whose helix angle must match the wheel's: a new pitch diameter gives the wheel another helix angle, so it cannot change while wheel g1 meshes with another gear; delete gear g3's component first, or leave the pitch diameter as it was"
+    "message": "Pitch diameter: wheel g1 also meshes with g3, whose helix angle must match the wheel's: a new pitch diameter gives the wheel another helix angle, so it cannot change while wheel g1 meshes with another gear; delete gear g3's component first, or leave the pitch diameter as it was"
   }
 }

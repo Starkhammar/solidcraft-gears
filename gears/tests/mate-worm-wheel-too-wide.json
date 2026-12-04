@@ -1,5 +1,5 @@
 {
-  "description": "worm-base.sc: a wheel 17 mm wide is refused on face_width before anything is built: a worm wheel may be at most 0.7 times its worm's tip diameter wide, 0.7 x 23.980149 = 16.786104, quoted as 16.79 mm.",
+  "description": "worm-base.sc: a wheel 17 mm wide is refused on face_width before anything is built: a worm wheel may be at most 0.7 times its worm's tip diameter wide, 0.7 x 23.980149 = 16.786104, quoted rounded down to 0.01 mm, 16.78 mm (16.79 would be refused).",
   "entry": "mate",
   "params": {
     "gear_id": "g1",
@@ -13,6 +13,6 @@
   "design": "worm-base.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "face_width: a worm wheel may be at most 0.7 times its worm's tip diameter wide: 16.79 mm here"
+    "message": "Face width 17 mm is too large for this worm wheel: use more than 0 and at most 16.78 mm (0.7 times its worm's tip diameter)."
   }
 }

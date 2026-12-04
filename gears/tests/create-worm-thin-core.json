@@ -1,6 +1,6 @@
 {
-  "description": "The turntable worm with a 12 mm round bore: cut 12.2 with the oversize, it leaves a wall of 7.512407 - 6.1 = 1.41 mm under the thread's root, below the 2 mm a worm's core keeps. Refused on bore_diameter (which names the largest bore that fits, 10.82 mm) before any host call.",
+  "description": "The turntable worm with a 12 mm round bore: cut 12.2 with the oversize, it leaves a wall of 7.512407 - 6.1 = 1.41 mm under the thread's root, below the 2 mm a worm's core keeps. Refused on bore_diameter (Bore size, naming the largest bore that fits, 10.82 mm) before any host call.",
   "entry": "create",
   "params": {"type": "worm", "bore_type": "round", "bore_diameter": 12},
-  "expect": {"error": "invalid_input", "message": "bore_diameter"}
+  "expect": {"error": "invalid_input", "message": "Bore size 12 mm is too large for this gear: use more than 0 and at most 10.82 mm (a core wall of at least 2 mm under the thread)"}
 }

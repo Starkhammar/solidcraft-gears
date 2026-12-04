@@ -18,6 +18,7 @@ test: build
     just ring-hand-check
     just fuel-check
     just hook-check
+    just range-check
     just manual-check
 
 # The fuel margin, pinned. Every pair check counts its work and gives up at a limit, and a run's
@@ -126,6 +127,49 @@ ring-hand-check: build
             exit 1
         fi
     done
+
+# Every number field of Create Gear (and Edit Gear) and Mate Gear given a value below and above its
+# range, through SolidCraft: the cases of gears/tests/ranges/sweep.json (pinned natively by
+# gears-plugin `ranges::the_sweep`, which also holds every number field of the manifest to having
+# them). The schema has no bounds, so each value must reach the plugin: the run is refused with
+# exactly `Gearwright: <the case's message>`, not SolidCraft's own terse refusal (`must be at most
+# 20`). Each case runs alone (a refused step ends a script): its `setup` creates as kept runs, then
+# the case as a preview, as the dialog runs it while a value is typed.
+range-check: build
+    #!/bin/sh
+    set -e
+    gears="$PWD/gears"
+    approval=$(solidcraft-cli exec plugin.inspect "{\"path\": \"$gears\"}" | jq -r .approval)
+    rm -rf target/range-check
+    mkdir -p target/range-check
+    n=$(jq '.cases | length' gears/tests/ranges/sweep.json)
+    failed=0
+    i=0
+    while [ $i -lt $n ]; do
+        jq --arg path "$gears" --arg approval "$approval" --argjson i $i '.cases[$i] as $c | {commands: (
+            [($c.setup // [])[] | {command: "plugin.run", params: {path: $path, approval: $approval, entry: "create", preview: false, params: .}}]
+            + [{command: "plugin.run", params: {path: $path, approval: $approval, entry: $c.entry, preview: true, params: $c.params}}])}' \
+            gears/tests/ranges/sweep.json > target/range-check/case-$i.json
+        want="Gearwright: $(jq -r --argjson i $i '.cases[$i].message' gears/tests/ranges/sweep.json)"
+        if solidcraft-cli run target/range-check/case-$i.json --quiet > /dev/null 2> target/range-check/case-$i.err; then
+            echo "range-check: FAILED, case $i was accepted: $(jq -c --argjson i $i '.cases[$i] | [.entry, .params]' gears/tests/ranges/sweep.json)"
+            failed=$((failed + 1))
+        else
+            got=$(sed -n 's/^error: step [0-9]* (plugin.run): //p' target/range-check/case-$i.err)
+            if [ "$got" != "$want" ]; then
+                echo "range-check: FAILED, case $i: $(jq -c --argjson i $i '.cases[$i] | [.entry, .params]' gears/tests/ranges/sweep.json)"
+                echo "  wanted: $want"
+                echo "  got:    $(cat target/range-check/case-$i.err)"
+                failed=$((failed + 1))
+            fi
+        fi
+        i=$((i + 1))
+    done
+    if [ $failed -gt 0 ]; then
+        echo "range-check: $failed of $n cases FAILED"
+        exit 1
+    fi
+    echo "range-check: all $n values out of range refused by Gearwright with the message its case pins"
 
 # The dialog hook through SolidCraft (commands.md, "The dialog hook"). A script's plugin.run calls
 # an entry's hook once before the entry, with the params given and the schema defaults; its hints

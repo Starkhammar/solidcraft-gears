@@ -207,16 +207,9 @@ pub(crate) fn check_wheel_teeth(wheel: &GearSpec) -> Result<(), SpecError> {
 
 /// The tooth-count rule of `wheel` with `least` teeth at the fewest.
 fn check_teeth_from(wheel: &GearSpec, least: u32) -> Result<(), SpecError> {
-    if !(least..=WORM_WHEEL_TEETH_MAX).contains(&wheel.teeth) {
-        return refuse(
-            "teeth",
-            format!(
-                "a worm wheel needs {least} to {WORM_WHEEL_TEETH_MAX} teeth at a pressure angle of {}°",
-                wheel.pressure_angle_deg
-            ),
-        );
-    }
-    Ok(())
+    let range = crate::ranges::Range::closed(f64::from(least), f64::from(WORM_WHEEL_TEETH_MAX), crate::ranges::Unit::Count);
+    let at = format!(" (at a pressure angle of {}°)", crate::ranges::number(wheel.pressure_angle_deg));
+    range.check("teeth", f64::from(wheel.teeth), " for a worm wheel", &at)
 }
 
 /// The axial module and lead angle a wheel asks of its worm: a worm wheel's own, or a helical
@@ -388,9 +381,7 @@ fn worm_shape(wheel: &GearSpec, starts: u32, length: f64, req: &PartnerRequest) 
     if req.gear_type.as_ref().is_some_and(|t| *t != GearType::Worm) {
         return refuse("type", "a worm wheel is driven by a worm");
     }
-    if !(WORM_STARTS_MIN..=WORM_STARTS_MAX).contains(&starts) {
-        return refuse("starts", format!("a worm has {WORM_STARTS_MIN} to {WORM_STARTS_MAX} starts"));
-    }
+    crate::ranges::STARTS.check("starts", f64::from(starts), "", "")?;
     if wheel.gear_type == GearType::WormWheel && starts != wheel.worm_starts {
         let n = wheel.worm_starts;
         return refuse("starts", format!("this wheel is made for a worm of {n} start{}", if n == 1 { "" } else { "s" }));

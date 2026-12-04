@@ -15,6 +15,8 @@ pub mod mate;
 pub mod mate_params;
 pub mod params;
 pub mod ratio;
+#[cfg(test)]
+mod ranges;
 pub mod store;
 
 #[cfg(target_arch = "wasm32")]

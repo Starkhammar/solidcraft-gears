@@ -1,5 +1,5 @@
 {
-  "description": "rack-base.sc: rack_offset 40 would put the pinion beyond the end of the 62.83 mm rack. A pinion stands only where its path of contact (5.494955 mm either way of the pitch point for a z20 pinion) stays on the rack's teeth through one pitch of travel either way (a rack slides both ways): from -(4p - 5.494955) to 4p - 5.494955 = ±19.637786 mm (gear-math rack_holds_pinion_both_ways), named rounded inwards. Refused on rack_offset before anything is built.",
+  "description": "rack-base.sc: rack_offset 40 would put the pinion beyond the end of the 62.83 mm rack. A pinion stands only where its path of contact (5.494955 mm either way of the pitch point for a z20 pinion) stays on the rack's teeth through one pitch of travel either way (a rack slides both ways): from -(4p - 5.494955) to 4p - 5.494955 = ±19.637786 mm (gear-math rack_holds_pinion_both_ways), named rounded inwards. Refused on rack_offset (Offset along the rack), naming that range, before anything is built.",
   "entry": "mate",
   "params": {
     "gear": [
@@ -19,6 +19,6 @@
   "design": "rack-base.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "one tooth of travel either way: rack_offset from -19.63 to 19.63 mm"
+    "message": "Offset along the rack 40 mm is too large for this rack and pinion: use -19.63 to 19.63 mm"
   }
 }

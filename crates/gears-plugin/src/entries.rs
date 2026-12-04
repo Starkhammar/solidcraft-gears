@@ -38,18 +38,20 @@ impl From<HostError> for EntryError {
 }
 
 /// The message SolidCraft shows for a refused parameter, which shows only the reason: the reason
-/// as it is when it already starts with the field as a whole word (in any case, `_` and space
-/// alike), else the key, a colon and the reason.
+/// as it is when it already starts with the field as a whole word, by the title the dialog shows
+/// or by its key (in any case, `_` and space alike), else that title, a colon and the reason. A
+/// key no dialog shows (`gear_id`) is its own title.
 pub fn refusal_message(e: &SpecError) -> String {
     let words = |s: &str| s.to_lowercase().replace('_', " ");
-    let (reason, field) = (words(&e.reason), words(e.field));
-    let starts_with_field = reason
-        .strip_prefix(field.as_str())
-        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric()));
-    if starts_with_field {
+    let reason = words(&e.reason);
+    let title = gear_math::ranges::title(e.field);
+    let starts_with = |name: &str| {
+        reason.strip_prefix(words(name).as_str()).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric()))
+    };
+    if starts_with(title) || starts_with(e.field) {
         e.reason.clone()
     } else {
-        format!("{}: {}", e.field, e.reason)
+        format!("{title}: {}", e.reason)
     }
 }
 
@@ -1549,37 +1551,44 @@ pub(crate) mod tests {
             assert_eq!(e.field, field, "{params}: {}", e.reason);
             fields.insert(field);
             let m = refusal_message(&e);
-            assert!(m.contains(field) || words(&m).starts_with(&words(field)), "{m}");
-            let named_twice = m.strip_prefix(&format!("{field}: ")).is_some_and(|rest| words(rest).starts_with(&words(field)));
+            // by the title the dialog shows, first
+            let title = gear_math::ranges::title(field);
+            assert!(words(&m).starts_with(&words(title)), "{m}");
+            let named_twice = m.strip_prefix(&format!("{title}: ")).is_some_and(|rest| words(rest).starts_with(&words(title)));
             assert!(!named_twice, "{field} named twice: {m}");
         }
         // the finiteness rule of validate, which JSON cannot reach
         let mut spec = GearSpec::default();
         spec.centre.bore = gear_math::spec::Bore::D { d: 6.0, flat_depth: f64::NAN };
         let e = spec.validate().unwrap_err();
-        assert_eq!(refusal_message(&e), "d flat depth must be a finite number");
+        assert_eq!(refusal_message(&e), "D flat depth must be a finite number");
         assert!(fields.len() >= 35, "{fields:?}");
     }
 
     #[test]
     fn refusal_messages_name_the_field_once() {
         let msg = |field, reason: &str| refusal_message(&SpecError { field, reason: reason.into() });
-        // a reason that starts with the field (its underscores read as spaces) is shown as it is
-        assert_eq!(msg("teeth", "teeth must be between 4 and 400"), "teeth must be between 4 and 400");
+        // a reason that starts with the field's title, or its key (its underscores read as
+        // spaces), is shown as it is
+        assert_eq!(msg("teeth", "Teeth 2 is too few: use 4 to 400."), "Teeth 2 is too few: use 4 to 400.");
+        assert_eq!(msg("worm_diameter", "Pitch diameter 50 mm is too large"), "Pitch diameter 50 mm is too large");
         assert_eq!(msg("pressure_angle", "pressure angle must be between 14.5 and 30 degrees"), "pressure angle must be between 14.5 and 30 degrees");
         assert_eq!(msg("set_screw", "set_screw: unknown value \"m3\""), "set_screw: unknown value \"m3\"");
         // case and underscores do not matter
-        assert_eq!(msg("d_flat_depth", "D flat depth must be above 0"), "D flat depth must be above 0");
-        // any other reason is prefixed with the field's key
-        assert_eq!(msg("bore_diameter", "bore must leave at least 1 module of material below the root circle"), "bore_diameter: bore must leave at least 1 module of material below the root circle");
+        assert_eq!(msg("d_flat_depth", "d flat depth must be above 0"), "d flat depth must be above 0");
+        // any other reason is prefixed with the title the dialog shows (a key it does not show
+        // is its own title)
+        assert_eq!(msg("bore_diameter", "this gear has no room for a bore"), "Bore size: this gear has no room for a bore");
+        assert_eq!(msg("worm_length", "a worm 30 mm long does not cover wheel g2"), "Length: a worm 30 mm long does not cover wheel g2");
         assert_eq!(msg("gear_id", "there is no gear g9 in this design"), "gear_id: there is no gear g9 in this design");
         // a word that only begins like the field is not the field
-        assert_eq!(msg("hub", "hubs need a bore"), "hub: hubs need a bore");
+        assert_eq!(msg("hub", "hubs need a bore"), "Hub: hubs need a bore");
         // every refusal parse_create gives reads well under the rule
         for params in [json!({"teeth": 2}), json!({"pressure_angle": 40}), json!({"hub": "yes"}), json!({"type": "bevel"}), json!({"bore_diameter": 40})] {
             let e = parse_create(&params).unwrap_err();
             let m = refusal_message(&e);
-            assert!(!m.starts_with(&format!("{}: {}", e.field, e.field.replace('_', " "))), "{m}");
+            let title = gear_math::ranges::title(e.field);
+            assert!(!m.to_lowercase().starts_with(&format!("{}: {}", title, title).to_lowercase()), "{m}");
             assert!(!m.starts_with(&format!("{}: {}", e.field, e.field)), "{m}");
         }
     }

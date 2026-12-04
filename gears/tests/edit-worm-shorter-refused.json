@@ -11,6 +11,6 @@
   "design": "worm-drive.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "worm_length: a worm 30 mm long does not cover wheel g2, whose teeth reach 35.69 mm of it: make it at least 35.69 mm long"
+    "message": "Length: a worm 30 mm long does not cover wheel g2, whose teeth reach 35.69 mm of it: make it at least 35.69 mm long"
   }
 }

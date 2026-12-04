@@ -2,5 +2,5 @@
   "description": "A ring gear needs 10 to 400 teeth (decision 17): 9 teeth is refused by validation, naming teeth, before any host call.",
   "entry": "create",
   "params": {"type": "ring", "teeth": 9},
-  "expect": {"error": "invalid_input", "message": "10 to 400 teeth"}
+  "expect": {"error": "invalid_input", "message": "Teeth 9 is too few for a ring gear: use 10 to 400."}
 }

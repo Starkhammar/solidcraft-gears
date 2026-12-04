@@ -11,6 +11,6 @@
   "design": "worm-drive.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "thread_share: gear g1 is the worm of wheel g2, which is made for it, so its thread share cannot change; its starts, pitch diameter, length and centre features can"
+    "message": "Thread share: gear g1 is the worm of wheel g2, which is made for it, so its thread share cannot change; its starts, pitch diameter, length and centre features can"
   }
 }

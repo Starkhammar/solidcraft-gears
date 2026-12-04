@@ -1,6 +1,6 @@
 {
-  "description": "A double helical gear 10 wide with a groove of 8.5 would leave rows of (10 - 8.5) / 2 = 0.75 mm, under the 1 mm a row needs: refused, naming groove_width.",
+  "description": "A double helical gear 10 wide with a groove of 8.5 would leave rows of (10 - 8.5) / 2 = 0.75 mm, under the 1 mm a row needs: refused, naming groove_width (Groove width) and the widest groove, 8 mm.",
   "entry": "create",
   "params": {"type": "double_helical", "groove_width": 8.5},
-  "expect": {"error": "invalid_input", "message": "groove_width"}
+  "expect": {"error": "invalid_input", "message": "Groove width 8.5 mm is too large for a face width of 10 mm: use 0.5 to 8 mm"}
 }

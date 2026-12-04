@@ -3,7 +3,8 @@
 use crate::centre::{bore_cut_diameter, bore_size, nut_slot, screw, screw_side_wall};
 use crate::dims::{cyl_dims, ring_outer_radius, ring_virtual};
 use crate::limits::*;
-use crate::rack::rack_length;
+use crate::rack::{rack_length, rack_pitch};
+use crate::ranges::{self, bound, End, Range, Unit};
 use crate::pockets::{hole_diameter, pocket_radii, spoke_span, MIN_HOLE_DIAMETER, MIN_RING_WIDTH, POCKET_CLEARANCE};
 use std::f64::consts::PI;
 use serde::{Deserialize, Serialize};
@@ -186,6 +187,18 @@ fn err(field: &'static str, reason: impl Into<String>) -> Result<(), SpecError> 
     Err(SpecError { field, reason: reason.into() })
 }
 
+/// The tooth-count range of a spur, helical, herringbone or double helical gear, a ring gear or
+/// a rack (a worm's teeth are its starts, a worm wheel's range depends on its pressure angle:
+/// `worm::check_wheel_teeth`).
+pub fn check_teeth(gear_type: &GearType, teeth: u32) -> Result<(), SpecError> {
+    let z = f64::from(teeth);
+    match gear_type {
+        GearType::Ring => ranges::RING_TEETH.check("teeth", z, " for a ring gear", ""),
+        GearType::Rack => ranges::RACK_TEETH.check("teeth", z, " for a rack", ""),
+        _ => ranges::TEETH.check("teeth", z, "", &ranges::other_teeth()),
+    }
+}
+
 impl Default for GearSpec {
     fn default() -> Self {
         GearSpec {
@@ -239,13 +252,9 @@ pub fn strong_wheel_for(starts: u32, backlash: f64) -> Result<(), SpecError> {
         );
     }
     if !(backlash >= STRONG_WHEEL_BACKLASH_MIN - ROUNDING) {
-        return err(
-            "backlash",
-            format!(
-                "the strong wheel needs at least {STRONG_WHEEL_BACKLASH_MIN} mm of backlash: its calculated sides lean up to \
-                 0.024 mm towards the thread between the planes"
-            ),
-        );
+        let range = Range::closed(STRONG_WHEEL_BACKLASH_MIN, BACKLASH_MAX, Unit::Mm);
+        let why = " (its calculated sides lean up to 0.024 mm towards the thread between the planes)";
+        return Err(range.refusal("backlash", backlash, " for the strong wheel", why));
     }
     Ok(())
 }
@@ -280,35 +289,24 @@ impl GearSpec {
             GearType::WormWheel => return self.validate_worm_wheel(),
             _ => {}
         }
-        if !(MODULE_MIN..=MODULE_MAX).contains(&self.module) {
-            return err("module", format!("module must be between {MODULE_MIN} and {MODULE_MAX} mm"));
-        }
+        ranges::MODULE.check("module", self.module, "", "")?;
         let wheel = !matches!(self.gear_type, GearType::Ring | GearType::Rack);
-        if wheel && !(TEETH_MIN..=TEETH_MAX).contains(&self.teeth) {
-            return err("teeth", format!("teeth must be between {TEETH_MIN} and {TEETH_MAX}"));
+        if wheel {
+            check_teeth(&self.gear_type, self.teeth)?;
         }
         self.validate_pressure_angle()?;
-        if !(self.face_width > 0.0 && self.face_width <= FACE_WIDTH_MAX) {
-            return err("face_width", format!("face width must be above 0 and at most {FACE_WIDTH_MAX} mm"));
-        }
+        ranges::FACE_WIDTH.check("face_width", self.face_width, "", "")?;
         if self.gear_type == GearType::DoubleHelical {
-            if !(self.groove_width >= GROOVE_WIDTH_MIN) {
-                return err("groove_width", format!("groove width must be at least {GROOVE_WIDTH_MIN} mm"));
-            }
-            if !((self.face_width - self.groove_width) / 2.0 >= ROW_WIDTH_MIN) {
-                return err(
-                    "groove_width",
-                    format!("each tooth row, (face width - groove width) / 2, must be at least {ROW_WIDTH_MIN} mm wide"),
-                );
+            let rows = (self.face_width - self.groove_width) / 2.0 >= ROW_WIDTH_MIN;
+            if !(self.groove_width >= GROOVE_WIDTH_MIN && rows) {
+                return Err(self.groove_refusal());
             }
         }
-        if self.family() != GearType::Spur && !(0.0..=HELIX_ANGLE_MAX).contains(&self.helix_angle_deg) {
-            return err("helix_angle", format!("helix angle must be between 0 and {HELIX_ANGLE_MAX} degrees"));
+        if self.family() != GearType::Spur {
+            ranges::HELIX_ANGLE.check("helix_angle", self.helix_angle_deg, "", "")?;
         }
         if let (true, ShiftMode::Manual(x)) = (wheel, &self.shift) {
-            if !(SHIFT_MIN..=SHIFT_MAX).contains(x) {
-                return err("profile_shift", format!("profile shift must be between {SHIFT_MIN} and {SHIFT_MAX:.1}"));
-            }
+            ranges::PROFILE_SHIFT.check("profile_shift", *x, "", "")?;
         }
         self.validate_heights_and_print()?;
         match self.gear_type {
@@ -338,18 +336,28 @@ impl GearSpec {
         }
         // Copies of the tooth stop closing into a profile at several metres (commands.md).
         if 2.0 * dims.tip_r > MAX_TIP_DIAMETER {
-            return err("module", "the gear is larger than 2000 mm across");
+            return err(
+                "module",
+                format!(
+                    "the gear would be {} mm across, more than {MAX_TIP_DIAMETER} mm: use a smaller module or fewer teeth",
+                    ranges::number(bound(2.0 * dims.tip_r, true))
+                ),
+            );
         }
         if dims.row_twist_rad.abs() > MAX_TWIST_TURNS * 2.0 * PI {
-            return err("face_width", "the gear is too wide for this helix angle and tooth count: its teeth would turn more than 4 times");
+            return Err(self.twist_refusal(dims.row_twist_rad));
         }
         self.validate_centre()?;
         self.validate_root_circle()?;
-        if !(self.print.tooth_chamfer >= 0.0 && self.print.tooth_chamfer < CHAMFER_PER_MODULE * self.module) {
-            return err("tooth_chamfer", format!("tooth chamfer must be at least 0 and below {CHAMFER_PER_MODULE} module"));
-        }
-        if !(self.print.tooth_chamfer < self.face_width / 2.0) {
-            return err("tooth_chamfer", "tooth chamfer must be below half the face width");
+        let chamfer = self.print.tooth_chamfer;
+        if !(chamfer >= 0.0 && chamfer < CHAMFER_PER_MODULE * self.module && chamfer < self.face_width / 2.0) {
+            let (most, why) = if CHAMFER_PER_MODULE * self.module <= self.face_width / 2.0 {
+                (CHAMFER_PER_MODULE * self.module, format!("{CHAMFER_PER_MODULE} module"))
+            } else {
+                (self.face_width / 2.0, "half the face width".to_string())
+            };
+            let range = Range::new(End::Incl(0.0), End::Excl(bound(most, false)), Unit::Mm);
+            return Err(range.refusal("tooth_chamfer", chamfer, "", &format!(" ({why})")));
         }
         if self.print.tooth_chamfer > 0.0 && self.gear_type != GearType::Spur {
             return err("tooth_chamfer", "a tooth chamfer is only available on spur gears");
@@ -383,35 +391,21 @@ impl GearSpec {
     // `!(x >= y)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_pressure_angle(&self) -> Result<(), SpecError> {
-        if !(PRESSURE_ANGLE_MIN..=PRESSURE_ANGLE_MAX).contains(&self.pressure_angle_deg) {
-            return err(
-                "pressure_angle",
-                format!("pressure angle must be between {PRESSURE_ANGLE_MIN} and {PRESSURE_ANGLE_MAX} degrees"),
-            );
-        }
-        Ok(())
+        ranges::PRESSURE_ANGLE.check("pressure_angle", self.pressure_angle_deg, "", "")
     }
 
     /// The addendum, dedendum, backlash and bore oversize ranges, shared by every type.
     // `!(x > 0.0)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_heights_and_print(&self) -> Result<(), SpecError> {
-        if !(self.addendum > 0.0 && self.addendum <= ADDENDUM_MAX) {
-            return err("addendum", format!("addendum must be above 0 and at most {ADDENDUM_MAX} module"));
-        }
+        ranges::ADDENDUM.check("addendum", self.addendum, "", "")?;
         if !(self.dedendum >= self.addendum + DEDENDUM_OVER_ADDENDUM && self.dedendum <= DEDENDUM_MAX) {
-            return err(
-                "dedendum",
-                format!("dedendum must be at least the addendum + {DEDENDUM_OVER_ADDENDUM} and at most {DEDENDUM_MAX} module"),
-            );
+            let least = bound(self.addendum + DEDENDUM_OVER_ADDENDUM, true);
+            let range = Range::closed(least, DEDENDUM_MAX, Unit::Modules);
+            return Err(range.refusal("dedendum", self.dedendum, "", &format!(" (at least the addendum + {DEDENDUM_OVER_ADDENDUM})")));
         }
-        if !(0.0..=BACKLASH_MAX).contains(&self.print.backlash) {
-            return err("backlash", format!("backlash must be between 0 and {BACKLASH_MAX} mm"));
-        }
-        if !(0.0..=BORE_OVERSIZE_MAX).contains(&self.print.bore_oversize) {
-            return err("bore_oversize", format!("bore oversize must be between 0 and {BORE_OVERSIZE_MAX} mm"));
-        }
-        Ok(())
+        ranges::BACKLASH.check("backlash", self.print.backlash, "", "")?;
+        ranges::BORE_OVERSIZE.check("bore_oversize", self.print.bore_oversize, "", "")
     }
 
     /// The rules of a worm's thread, on a worm or on a worm wheel (its worm's), in this order:
@@ -420,25 +414,18 @@ impl GearSpec {
     // `!(x >= y)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_thread(&self) -> Result<(), SpecError> {
-        if !(WORM_STARTS_MIN..=WORM_STARTS_MAX).contains(&self.worm_starts) {
-            return err("starts", format!("a worm has {WORM_STARTS_MIN} to {WORM_STARTS_MAX} starts"));
-        }
-        if !(WORM_MODULE_MIN..=WORM_MODULE_MAX).contains(&self.module) {
-            return err("module", format!("a worm's axial module must be between {WORM_MODULE_MIN} and {WORM_MODULE_MAX} mm"));
-        }
+        ranges::STARTS.check("starts", f64::from(self.worm_starts), "", "")?;
+        let whose = if self.gear_type == GearType::Worm { " for a worm" } else { " for a worm wheel" };
+        ranges::WORM_MODULE.check("module", self.module, whose, "")?;
         let m = self.module;
         let (least, most) = (WORM_DIAMETER_MODULES_MIN * m, WORM_DIAMETER_MODULES_MAX * m);
         if !(self.worm_diameter >= least - ROUNDING && self.worm_diameter <= most + ROUNDING) {
-            return err(
-                "worm_diameter",
-                format!(
-                    "a worm's pitch diameter must be between {} and {} mm at an axial module of {} \
-                     ({WORM_DIAMETER_MODULES_MIN} to {WORM_DIAMETER_MODULES_MAX} modules)",
-                    crate::worm::mm(least),
-                    crate::worm::mm(most),
-                    crate::worm::mm(m)
-                ),
+            let range = Range::closed(bound(least, true), bound(most, false), Unit::Mm);
+            let why = format!(
+                " at a module of {} ({WORM_DIAMETER_MODULES_MIN} to {WORM_DIAMETER_MODULES_MAX} modules)",
+                ranges::number(m)
             );
+            return Err(range.refusal("worm_diameter", self.worm_diameter, "", &why));
         }
         let gamma = crate::worm::lead_angle(m, self.worm_starts, self.worm_diameter).to_degrees();
         if gamma > LEAD_ANGLE_MAX {
@@ -447,12 +434,7 @@ impl GearSpec {
                 format!("the thread is too steep to build (lead angle {gamma:.1}°): use a larger pitch diameter or fewer starts"),
             );
         }
-        if !(THREAD_SHARE_MIN..=THREAD_SHARE_MAX).contains(&self.thread_share) {
-            return err(
-                "thread_share",
-                format!("the thread share must be between {THREAD_SHARE_MIN:.2} and {THREAD_SHARE_MAX:.2} of the axial pitch"),
-            );
-        }
+        ranges::THREAD_SHARE.check("thread_share", self.thread_share, "", " (of the axial pitch)")?;
         self.validate_heights_and_print()?;
         let t = crate::worm::thread(self);
         if !(t.tip_land > 0.0) {
@@ -474,20 +456,15 @@ impl GearSpec {
         }
         self.validate_thread()?;
         let t = crate::worm::thread(self);
-        if !(self.face_width >= t.lead - ROUNDING) {
-            return err(
-                "worm_length",
-                format!("a worm must be at least one lead long ({} mm)", crate::worm::mm(t.lead)),
-            );
-        }
         let turns = WORM_TURNS_MAX * t.lead;
-        if !(self.face_width <= turns.min(FACE_WIDTH_MAX) + ROUNDING) {
-            let reason = if turns < FACE_WIDTH_MAX {
-                format!("a worm may be at most {} mm long ({WORM_TURNS_MAX} leads)", crate::worm::mm(turns))
+        if !(self.face_width >= t.lead - ROUNDING && self.face_width <= turns.min(FACE_WIDTH_MAX) + ROUNDING) {
+            let range = Range::closed(bound(t.lead, true), bound(turns.min(FACE_WIDTH_MAX), false), Unit::Mm);
+            let why = if turns < FACE_WIDTH_MAX {
+                format!(" (1 to {WORM_TURNS_MAX} leads of {} mm)", crate::worm::mm(t.lead))
             } else {
-                format!("a worm may be at most {FACE_WIDTH_MAX} mm long")
+                format!(" (at least one lead of {} mm)", crate::worm::mm(t.lead))
             };
-            return err("worm_length", reason);
+            return Err(range.refusal("worm_length", self.face_width, "", &why));
         }
         if self.print.tooth_chamfer != 0.0 {
             return err("tooth_chamfer", "a tooth chamfer is only available on spur gears");
@@ -518,7 +495,7 @@ impl GearSpec {
         let (field, largest) = match bore {
             Bore::Hex { .. } => ("bore_type", format!("{} mm across the flats", down(reach * 3f64.sqrt() - oversize))),
             Bore::D { .. } => ("bore_type", format!("{} mm", down(2.0 * reach - oversize))),
-            _ => ("bore_diameter", format!("{} mm", down(2.0 * reach - oversize))),
+            _ => return Err(self.bore_refusal()),
         };
         err(
             field,
@@ -538,13 +515,9 @@ impl GearSpec {
         let t = crate::worm::thread(self);
         let widest = WHEEL_WIDTH_PER_TIP_DIAMETER * 2.0 * t.ra1;
         if !(self.face_width <= widest + ROUNDING) {
-            return err(
-                "face_width",
-                format!(
-                    "a worm wheel may be at most {WHEEL_WIDTH_PER_TIP_DIAMETER} times its worm's tip diameter wide: {} mm here",
-                    crate::worm::mm(widest)
-                ),
-            );
+            let range = Range::new(End::Excl(0.0), End::Incl(bound(widest, false)), Unit::Mm);
+            let why = format!(" ({WHEEL_WIDTH_PER_TIP_DIAMETER} times its worm's tip diameter)");
+            return Err(range.refusal("face_width", self.face_width, " for this worm wheel", &why));
         }
         if self.wheel_kind == WheelKind::Strong {
             strong_wheel_for(self.worm_starts, self.print.backlash)?;
@@ -627,7 +600,7 @@ impl GearSpec {
             fields.extend([("hub_diameter", d), ("hub_height", h)]);
         }
         match fields.into_iter().find(|(_, x)| !x.is_finite()) {
-            Some((field, _)) => err(field, format!("{} must be a finite number", field.replace('_', " "))),
+            Some((field, _)) => err(field, format!("{} must be a finite number", ranges::title(field))),
             None => Ok(()),
         }
     }
@@ -636,21 +609,33 @@ impl GearSpec {
     // `!(x >= y)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_ring(&self) -> Result<(), SpecError> {
-        if !(RING_TEETH_MIN..=RING_TEETH_MAX).contains(&self.teeth) {
-            return err("teeth", format!("a ring gear needs {RING_TEETH_MIN} to {RING_TEETH_MAX} teeth"));
-        }
-        if !(self.ring_rim >= self.module) {
-            return err("ring_rim", "rim thickness must be at least one module");
-        }
+        check_teeth(&self.gear_type, self.teeth)?;
         let d = cyl_dims(self);
         if 2.0 * d.root_r > MAX_TIP_DIAMETER {
-            return err("module", "the ring is larger than 2000 mm across");
+            return err(
+                "module",
+                format!(
+                    "the ring would be {} mm across its tooth roots, more than {MAX_TIP_DIAMETER} mm: use a smaller module or fewer teeth",
+                    ranges::number(bound(2.0 * d.root_r, true))
+                ),
+            );
         }
-        if 2.0 * ring_outer_radius(self) > MAX_TIP_DIAMETER {
-            return err("ring_rim", "the ring is larger than 2000 mm across: use a thinner rim");
+        // the thickest rim: the ring's outside at most MAX_TIP_DIAMETER across
+        let thickest = MAX_TIP_DIAMETER / 2.0 - (ring_outer_radius(self) - self.ring_rim);
+        if !(self.ring_rim >= self.module && 2.0 * ring_outer_radius(self) <= MAX_TIP_DIAMETER) {
+            if thickest < self.module {
+                let reason = format!(
+                    "a rim of at least one module ({} mm) takes the ring past {MAX_TIP_DIAMETER} mm across: use a smaller module or fewer teeth",
+                    ranges::number(self.module)
+                );
+                return err("ring_rim", reason);
+            }
+            let range = Range::closed(bound(self.module, true), bound(thickest, false), Unit::Mm);
+            let why = format!(" (at least one module, and the ring at most {MAX_TIP_DIAMETER} mm across)");
+            return Err(range.refusal("ring_rim", self.ring_rim, "", &why));
         }
         if d.row_twist_rad.abs() > MAX_TWIST_TURNS * 2.0 * PI {
-            return err("face_width", "the gear is too wide for this helix angle and tooth count: its teeth would turn more than 4 times");
+            return Err(self.twist_refusal(d.row_twist_rad));
         }
         if !(cyl_dims(&ring_virtual(self)).tip_land > 0.0) {
             return err("dedendum", "the ring's tooth spaces come to a point at the root: use a smaller dedendum");
@@ -672,25 +657,23 @@ impl GearSpec {
     // `!(x >= y)` and the like are meant: they also refuse NaN.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     fn validate_rack(&self) -> Result<(), SpecError> {
-        if !(RACK_TEETH_MIN..=RACK_TEETH_MAX).contains(&self.teeth) {
-            return err("teeth", format!("a rack has {RACK_TEETH_MIN} to {RACK_TEETH_MAX} teeth"));
-        }
+        check_teeth(&self.gear_type, self.teeth)?;
         if self.form == Form::Herringbone {
             return err("form", "a rack is straight or helical");
         }
         if rack_length(self) > MAX_TIP_DIAMETER {
-            return err("teeth", "the rack is longer than 2000 mm");
+            // the most teeth within the length, never more than a rack may have
+            let most = ((MAX_TIP_DIAMETER / rack_pitch(self)).floor() as u32).min(RACK_TEETH_MAX);
+            let range = Range::closed(f64::from(RACK_TEETH_MIN), f64::from(most), Unit::Count);
+            let why = format!(" (a rack at most {MAX_TIP_DIAMETER} mm long at this module)");
+            return Err(range.refusal("teeth", f64::from(self.teeth), " for a rack", &why));
         }
         let m = self.module;
         let teeth_height = (self.addendum + self.dedendum) * m;
         if !(self.rack_height >= teeth_height + RACK_OVER_TEETH) {
-            return err(
-                "rack_height",
-                format!(
-                    "the rack must be at least {RACK_OVER_TEETH} mm taller than its teeth ({:.2} mm)",
-                    teeth_height + RACK_OVER_TEETH
-                ),
-            );
+            let range = Range::new(End::Incl(bound(teeth_height + RACK_OVER_TEETH, true)), End::Open, Unit::Mm);
+            let why = format!(" ({RACK_OVER_TEETH} mm more than its teeth are deep)");
+            return Err(range.refusal("rack_height", self.rack_height, " for this rack", &why));
         }
         let d = cyl_dims(self);
         if !(d.tip_land > 0.0) {
@@ -709,6 +692,105 @@ impl GearSpec {
         bore_size(&self.centre.bore, self.print.bore_oversize)
     }
 
+    /// The refusal of a bore size outside its range: above 0, and at most what leaves 1 module of
+    /// material below the root circle (a worm: `WORM_CORE_WALL_MIN` under its thread's root), as
+    /// the bore is given (a hex across its flats), with its oversize.
+    fn bore_refusal(&self) -> SpecError {
+        let oversize = self.print.bore_oversize;
+        let (cut, why) = if self.gear_type == GearType::Worm {
+            let wall = format!(" (a core wall of at least {WORM_CORE_WALL_MIN} mm under the thread)");
+            (2.0 * (crate::worm::thread(self).rf1 - WORM_CORE_WALL_MIN), wall)
+        } else {
+            (2.0 * cyl_dims(self).root_r - 2.0 * self.module, " (1 module of material below the root circle)".to_string())
+        };
+        let (given, across) = match self.centre.bore {
+            Bore::Hex { across_flats } => (across_flats, cut * 3f64.sqrt() / 2.0 - oversize),
+            Bore::Round { d } | Bore::D { d, .. } => (d, cut - oversize),
+            Bore::None => (0.0, cut - oversize),
+        };
+        let largest = bound(across, false);
+        if !(largest > 0.0) {
+            return SpecError { field: "bore_diameter", reason: format!("this gear has no room for a bore{why}: choose no bore") };
+        }
+        let flats = if matches!(self.centre.bore, Bore::Hex { .. }) { " across the flats" } else { "" };
+        let whose = if given > 0.0 { " for this gear" } else { "" };
+        Range::new(End::Excl(0.0), End::Incl(largest), Unit::Mm).refusal("bore_diameter", given, whose, &format!("{flats}{why}"))
+    }
+
+    /// The refusal of a keyway `depth` deep in a round bore of `d` outside its range: above 0,
+    /// ending at least `KEYWAY_HUB_MARGIN` inside a hub, else 1 module below the root circle (a
+    /// worm: leaving `WORM_CORE_WALL_MIN` under its thread, and within a hub too), as the bore is
+    /// cut with its oversize.
+    fn keyway_refusal(&self, d: f64, depth: f64) -> SpecError {
+        let edge = (d + self.print.bore_oversize) / 2.0;
+        let mut limits = Vec::new();
+        if let Some((hub_d, _)) = self.centre.hub {
+            limits.push((hub_d / 2.0 - KEYWAY_HUB_MARGIN, format!("the keyway must end at least {KEYWAY_HUB_MARGIN} mm inside the hub")));
+        }
+        if self.gear_type == GearType::Worm {
+            let wall = format!("it must leave a core wall of at least {WORM_CORE_WALL_MIN} mm under the thread");
+            limits.push((crate::worm::thread(self).rf1 - WORM_CORE_WALL_MIN, wall));
+        } else if self.centre.hub.is_none() {
+            limits.push((cyl_dims(self).root_r - self.module, "the keyway must end at least 1 module below the root circle".into()));
+        }
+        let (reach, why) = limits.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).expect("a hub or the gear bounds a keyway");
+        let deepest = bound(reach - edge, false);
+        if !(deepest > 0.0) {
+            let reason = format!("this bore leaves no room for a keyway ({why}): use a smaller bore or no keyway");
+            return SpecError { field: "keyway_depth", reason };
+        }
+        Range::new(End::Excl(0.0), End::Incl(deepest), Unit::Mm).refusal("keyway_depth", depth, "", &format!(" ({why})"))
+    }
+
+    /// The refusal of a hub diameter outside its range: more than the bore + `HUB_OVER_BORE`
+    /// (a hex counts by its corners), at most the root diameter.
+    fn hub_refusal(&self, hub_d: f64) -> SpecError {
+        let root_d = 2.0 * cyl_dims(self).root_r;
+        if !(bound(self.bore_size() + HUB_OVER_BORE, true) < bound(root_d, false)) {
+            let reason = format!(
+                "this gear has no room for a hub round its bore (more than the bore + {HUB_OVER_BORE} mm, at most the root \
+                 diameter of {} mm): use a smaller bore or no hub",
+                ranges::number(bound(root_d, false))
+            );
+            return SpecError { field: "hub_diameter", reason };
+        }
+        let range = Range::new(End::Excl(bound(self.bore_size() + HUB_OVER_BORE, true)), End::Incl(bound(root_d, false)), Unit::Mm);
+        let why = format!(" (more than the bore + {HUB_OVER_BORE} mm, at most the root diameter)");
+        range.refusal("hub_diameter", hub_d, " for this gear", &why)
+    }
+
+    /// The refusal of a double helical gear's groove: at least `GROOVE_WIDTH_MIN`, and leaving each
+    /// tooth row `ROW_WIDTH_MIN` of the face width.
+    fn groove_refusal(&self) -> SpecError {
+        let widest = self.face_width - 2.0 * ROW_WIDTH_MIN;
+        if !(widest >= GROOVE_WIDTH_MIN) {
+            let reason = format!(
+                "a face width of {} mm leaves no room for a groove of at least {GROOVE_WIDTH_MIN} mm and two tooth rows \
+                 of at least {ROW_WIDTH_MIN} mm: make the face width at least {} mm",
+                ranges::number(self.face_width),
+                ranges::number(GROOVE_WIDTH_MIN + 2.0 * ROW_WIDTH_MIN)
+            );
+            return SpecError { field: "groove_width", reason };
+        }
+        let range = Range::closed(GROOVE_WIDTH_MIN, bound(widest, false), Unit::Mm);
+        let whose = format!(" for a face width of {} mm", ranges::number(self.face_width));
+        range.refusal("groove_width", self.groove_width, &whose, &format!(" (each tooth row at least {ROW_WIDTH_MIN} mm wide)"))
+    }
+
+    /// The refusal of a gear whose teeth would turn more than `MAX_TWIST_TURNS` times over a row
+    /// (`twist`, radians): the widest face width that keeps them to it.
+    fn twist_refusal(&self, twist: f64) -> SpecError {
+        let k = MAX_TWIST_TURNS * 2.0 * PI / twist.abs();
+        let widest = if self.gear_type == GearType::DoubleHelical {
+            (self.face_width - self.groove_width) * k + self.groove_width
+        } else {
+            self.face_width * k
+        };
+        let range = Range::new(End::Excl(0.0), End::Incl(bound(widest, false)), Unit::Mm);
+        let why = format!(" (its teeth turn at most {MAX_TWIST_TURNS} times; or use a smaller helix angle or more teeth)");
+        range.refusal("face_width", self.face_width, " at this helix angle and tooth count", &why)
+    }
+
     /// Rules that compare the centre features with the root circle.
     /// Assumes the module, teeth and shift ranges have already been checked.
     // `!(x >= y)` is meant: it also refuses NaN.
@@ -722,67 +804,75 @@ impl GearSpec {
             && self.gear_type != GearType::Worm
             && bore_cut_diameter(&c.bore, self.print.bore_oversize) > 2.0 * root_r - 2.0 * self.module
         {
-            return err("bore_diameter", "bore must leave at least 1 module of material below the root circle");
+            return Err(self.bore_refusal());
         }
         if let Some((hub_d, _)) = c.hub {
             if hub_d > 2.0 * root_r {
-                return err("hub_diameter", "hub diameter must not exceed the root diameter");
+                return Err(self.hub_refusal(hub_d));
             }
         }
         if let (Some((_, depth)), Bore::Round { d }) = (c.keyway, &c.bore) {
             let reach = (d + self.print.bore_oversize) / 2.0 + depth;
-            if let Some((hub_d, _)) = c.hub {
-                if reach > hub_d / 2.0 - KEYWAY_HUB_MARGIN {
-                    return err("keyway_depth", format!("the keyway must end at least {KEYWAY_HUB_MARGIN} mm inside the hub"));
-                }
-            }
-            match c.hub {
+            let too_deep = match c.hub {
                 // a worm's keyway runs its whole length, under the thread too: it is judged as its
                 // bore is, by the core wall it leaves, with a hub or without
                 _ if self.gear_type == GearType::Worm => {
-                    let rf1 = crate::worm::thread(self).rf1;
-                    if reach > rf1 - WORM_CORE_WALL_MIN + ROUNDING {
-                        let deepest = ((rf1 - WORM_CORE_WALL_MIN - (d + self.print.bore_oversize) / 2.0) * 100.0).floor() / 100.0;
-                        return err(
-                            "keyway_depth",
-                            format!(
-                                "the keyway leaves a core wall of {:.3} mm under the thread: make it at most {} mm deep",
-                                (rf1 - reach).max(0.0),
-                                crate::worm::mm(deepest.max(0.0))
-                            ),
-                        );
-                    }
+                    let in_hub = c.hub.is_some_and(|(hub_d, _)| reach > hub_d / 2.0 - KEYWAY_HUB_MARGIN);
+                    in_hub || reach > crate::worm::thread(self).rf1 - WORM_CORE_WALL_MIN + ROUNDING
                 }
-                None if reach > root_r - self.module => {
-                    return err("keyway_depth", "the keyway must end at least 1 module below the root circle");
-                }
-                _ => {}
+                Some((hub_d, _)) => reach > hub_d / 2.0 - KEYWAY_HUB_MARGIN,
+                None => reach > root_r - self.module,
+            };
+            if too_deep {
+                return Err(self.keyway_refusal(*d, depth));
             }
         }
         if let BodyStyle::Spokes { count } | BodyStyle::Holes { count } = c.body {
-            if !(BODY_COUNT_MIN..=BODY_COUNT_MAX).contains(&count) {
-                return err("body_count", format!("spoke or hole count must be between {BODY_COUNT_MIN} and {BODY_COUNT_MAX}"));
-            }
-            if !(c.rim_thickness >= self.module) {
-                return err("rim_thickness", "rim thickness must be at least one module");
-            }
+            ranges::BODY_COUNT.check("body_count", f64::from(count), "", "")?;
             let inner_r = c.hub.map_or(bore_size / 2.0, |(hub_d, _)| hub_d / 2.0);
-            if root_r - c.rim_thickness < inner_r + POCKET_CLEARANCE {
-                return err("rim_thickness", "rim must leave at least 3 mm between the rim and the hub or bore");
-            }
             let hub_d = c.hub.map_or(0.0, |(d, _)| d);
             let (r_in, r_out) = pocket_radii(bore_size, hub_d, root_r, c.rim_thickness);
-            if r_out - r_in < MIN_RING_WIDTH {
-                return err("rim_thickness", "the spokes or holes need a ring at least 2 mm wide; use a thinner rim");
+            let clear = root_r - c.rim_thickness >= inner_r + POCKET_CLEARANCE;
+            if !(c.rim_thickness >= self.module && clear && r_out - r_in >= MIN_RING_WIDTH) {
+                // the thickest rim leaves POCKET_CLEARANCE to the hub or bore and a ring MIN_RING_WIDTH wide
+                let ring_inner = pocket_radii(bore_size, hub_d, root_r, 0.0).0;
+                let thickest = (root_r - inner_r - POCKET_CLEARANCE).min(root_r - ring_inner - MIN_RING_WIDTH);
+                if bound(thickest, false) < bound(self.module, true) {
+                    let reason = format!(
+                        "this gear has no room for spokes or holes inside a rim of at least one module ({} mm): \
+                         use a solid body, a smaller hub or bore, or more teeth",
+                        ranges::number(self.module)
+                    );
+                    return err("rim_thickness", reason);
+                }
+                let range = Range::closed(bound(self.module, true), bound(thickest, false), Unit::Mm);
+                let why = format!(
+                    " (at least one module; the spokes or holes need a ring at least {MIN_RING_WIDTH} mm wide, \
+                     {POCKET_CLEARANCE} mm from the hub or bore)"
+                );
+                return Err(range.refusal("rim_thickness", c.rim_thickness, " for this gear", &why));
             }
-            match c.body {
-                BodyStyle::Holes { .. } if hole_diameter(r_in, r_out, count) < MIN_HOLE_DIAMETER => {
-                    return err("body_count", "the holes would be under 2 mm across; use fewer holes or a thinner rim");
-                }
-                BodyStyle::Spokes { .. } if spoke_span(r_in, self.module, count) <= 0.0 => {
-                    return err("body_count", "the spokes would overlap next to the hub or bore; use fewer spokes");
-                }
-                _ => {}
+            let fits = |n: u32| match c.body {
+                BodyStyle::Holes { .. } => hole_diameter(r_in, r_out, n) >= MIN_HOLE_DIAMETER,
+                _ => spoke_span(r_in, self.module, n) > 0.0,
+            };
+            if !fits(count) {
+                let holes = matches!(c.body, BodyStyle::Holes { .. });
+                let most = (BODY_COUNT_MIN..count).rev().find(|&n| fits(n));
+                let reason = match (most, holes) {
+                    (Some(most), _) => {
+                        let range = Range::closed(f64::from(BODY_COUNT_MIN), f64::from(most), Unit::Count);
+                        let why = if holes {
+                            format!(" (more holes would be under {MIN_HOLE_DIAMETER} mm across)")
+                        } else {
+                            " (more spokes would overlap next to the hub or bore)".to_string()
+                        };
+                        return Err(range.refusal("body_count", f64::from(count), " for this gear", &why));
+                    }
+                    (None, true) => format!("the holes would be under {MIN_HOLE_DIAMETER} mm across: use a thinner rim, or a solid body"),
+                    (None, false) => "the spokes would overlap next to the hub or bore: use a smaller hub or bore, or a solid body".to_string(),
+                };
+                return err("body_count", reason);
             }
         }
         Ok(())
@@ -798,11 +888,12 @@ impl GearSpec {
             Bore::Hex { across_flats } => Some(across_flats),
         };
         if given_size.is_some_and(|d| !(d > 0.0)) {
-            return err("bore_diameter", "bore size must be above 0");
+            return Err(self.bore_refusal());
         }
         if let Bore::D { d, flat_depth } = c.bore {
             if !(flat_depth > 0.0 && flat_depth < d / 2.0) {
-                return err("d_flat_depth", "D flat depth must be above 0 and below half the bore diameter");
+                let range = Range::new(End::Excl(0.0), End::Excl(d / 2.0), Unit::Mm);
+                return Err(range.refusal("d_flat_depth", flat_depth, "", " (half the bore size)"));
             }
         }
         if let Some((width, depth)) = c.keyway {
@@ -810,23 +901,23 @@ impl GearSpec {
                 return err("keyway_width", "a keyway needs a round bore");
             };
             if !(width > 0.0 && width < d) {
-                return err("keyway_width", "keyway width must be above 0 and below the bore diameter");
+                let range = Range::new(End::Excl(0.0), End::Excl(d), Unit::Mm);
+                return Err(range.refusal("keyway_width", width, "", " (the bore size)"));
             }
             if !(depth > 0.0) {
-                return err("keyway_depth", "keyway depth must be above 0");
+                return Err(self.keyway_refusal(d, depth));
             }
         }
         let bore_size = self.bore_size();
         if let Some((hub_d, hub_h)) = c.hub {
             if !(hub_d > bore_size + HUB_OVER_BORE) {
-                return err("hub_diameter", format!("hub diameter must exceed the bore by more than {HUB_OVER_BORE} mm"));
+                return Err(self.hub_refusal(hub_d));
             }
-            if !(hub_h > 0.0) {
-                return err("hub_height", "hub height must be above 0");
-            }
+            ranges::ABOVE_ZERO.check("hub_height", hub_h, "", "")?;
         }
         if !matches!(c.body, BodyStyle::Solid) && !(c.web_thickness >= 0.0 && c.web_thickness < self.face_width) {
-            return err("web_thickness", "web thickness must be at least 0 and below the face width");
+            let range = Range::new(End::Incl(0.0), End::Excl(self.face_width), Unit::Mm);
+            return Err(range.refusal("web_thickness", c.web_thickness, "", " (the face width)"));
         }
         // Screw diameter and the nut's own thickness, for the hub height and wall rules.
         let nominal = match c.set_screw {
@@ -914,7 +1005,7 @@ mod tests {
     fn tip_diameter_at_most_2000_mm() {
         let e = GearSpec { module: 20.0, teeth: 400, ..GearSpec::default() }.validate().unwrap_err();
         assert_eq!(e.field, "module");
-        assert_eq!(e.reason, "the gear is larger than 2000 mm across");
+        assert_eq!(e.reason, "the gear would be 8040 mm across, more than 2000 mm: use a smaller module or fewer teeth");
         // tip diameter 20 * (90 + 2) = 1840
         ok(|s| {
             s.module = 20.0;
@@ -1217,7 +1308,7 @@ mod tests {
         let limit = 8.0 * std::f64::consts::PI * 0.6 * std::f64::consts::SQRT_2 / 45f64.to_radians().tan();
         let e = helical(limit + 0.01, GearType::Helical).validate().unwrap_err();
         assert_eq!(e.field, "face_width");
-        assert!(e.reason.contains("too wide for this helix angle and tooth count"), "{}", e.reason);
+        assert!(e.reason.contains("at this helix angle and tooth count: use more than 0 and at most 21.32 mm"), "{}", e.reason);
         assert_eq!(helical(limit - 0.01, GearType::Helical).validate(), Ok(()));
         // a herringbone sweeps each half with half the twist
         assert_eq!(helical(2.0 * limit - 0.02, GearType::Herringbone).validate(), Ok(()));
@@ -1244,7 +1335,7 @@ mod tests {
         assert_eq!(field(|s| s.groove_width = 0.5), Ok(()));
         for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let e = double_helical(|s| s.groove_width = x).validate().unwrap_err();
-            assert_eq!((e.field, e.reason.as_str()), ("groove_width", "groove width must be a finite number"));
+            assert_eq!((e.field, e.reason.as_str()), ("groove_width", "Groove width must be a finite number"));
         }
     }
 
@@ -1297,7 +1388,7 @@ mod tests {
         assert_eq!(gear(2.0 * limit + 3.0 - 0.02).validate(), Ok(()));
         let e = gear(2.0 * limit + 3.0 + 0.02).validate().unwrap_err();
         assert_eq!(e.field, "face_width");
-        assert!(e.reason.contains("more than 4 times"), "{}", e.reason);
+        assert!(e.reason.contains("(its teeth turn at most 4 times;"), "{}", e.reason);
     }
 
     #[test]
@@ -1481,7 +1572,7 @@ mod tests {
         assert_eq!(field_of(&ring(|s| s.teeth = 9)), Err("teeth"));
         assert_eq!(field_of(&ring(|s| s.teeth = 10)), Ok(()));
         assert_eq!(field_of(&ring(|s| s.teeth = 401)), Err("teeth"));
-        assert_eq!(ring(|s| s.teeth = 9).validate().unwrap_err().reason, "a ring gear needs 10 to 400 teeth");
+        assert_eq!(ring(|s| s.teeth = 9).validate().unwrap_err().reason, "Teeth 9 is too few for a ring gear: use 10 to 400.");
         assert_eq!(field_of(&ring(|s| s.ring_rim = 1.9)), Err("ring_rim"));
         assert_eq!(field_of(&ring(|s| s.ring_rim = 2.0)), Ok(()));
         assert_eq!(field_of(&ring(|s| s.ring_rim = f64::NAN)), Err("ring_rim"));
@@ -1490,10 +1581,10 @@ mod tests {
         assert_eq!(field_of(&big(95)), Ok(()));
         // z96: roots at 985, outside 1005
         let e = big(96).validate().unwrap_err();
-        assert_eq!((e.field, e.reason.as_str()), ("ring_rim", "the ring is larger than 2000 mm across: use a thinner rim"));
+        assert_eq!((e.field, e.reason.as_str()), ("ring_rim", "a rim of at least one module (20 mm) takes the ring past 2000 mm across: use a smaller module or fewer teeth"));
         // z99: roots at 1015
         let e = big(99).validate().unwrap_err();
-        assert_eq!((e.field, e.reason.as_str()), ("module", "the ring is larger than 2000 mm across"));
+        assert_eq!((e.field, e.reason.as_str()), ("module", "the ring would be 2030 mm across its tooth roots, more than 2000 mm: use a smaller module or fewer teeth"));
         assert_eq!(field_of(&ring(|s| s.form = Form::Herringbone)), Ok(()));
         assert_eq!(field_of(&ring(|s| s.form = Form::Helical)), Ok(()));
         assert_eq!(field_of(&ring(|s| { s.form = Form::Helical; s.helix_angle_deg = 46.0 })), Err("helix_angle"));
@@ -1518,7 +1609,7 @@ mod tests {
         assert_eq!(field_of(&twisted(limit - 0.01)), Ok(()));
         let e = twisted(limit + 0.01).validate().unwrap_err();
         assert_eq!(e.field, "face_width");
-        assert!(e.reason.contains("more than 4 times"), "{}", e.reason);
+        assert!(e.reason.contains("(its teeth turn at most 4 times;"), "{}", e.reason);
         // the virtual gear's teeth (the ring's spaces) come to a point: a large dedendum on 10 teeth
         let e = ring(|s| { s.teeth = 10; s.dedendum = 2.0; s.pressure_angle_deg = 30.0 }).validate().unwrap_err();
         assert_eq!(e.field, "dedendum", "{}", e.reason);
@@ -1541,7 +1632,7 @@ mod tests {
     fn rack_rules() {
         assert_eq!(field_of(&rack(|_| {})), Ok(()));
         let e = rack(|s| s.rack_height = 5.4).validate().unwrap_err();
-        assert_eq!((e.field, e.reason.as_str()), ("rack_height", "the rack must be at least 1 mm taller than its teeth (5.50 mm)"));
+        assert_eq!((e.field, e.reason.as_str()), ("rack_height", "Height 5.4 mm is too small for this rack: use at least 5.5 mm (1 mm more than its teeth are deep)."));
         assert_eq!(field_of(&rack(|s| s.rack_height = 5.5)), Ok(()));
         assert_eq!(field_of(&rack(|s| s.rack_height = f64::NAN)), Err("rack_height"));
         assert_eq!(field_of(&rack(|s| s.form = Form::Herringbone)), Err("form"));
@@ -1550,7 +1641,7 @@ mod tests {
         let long = |teeth: u32| rack(|s| { s.module = 20.0; s.teeth = teeth; s.rack_height = 50.0 });
         assert_eq!(field_of(&long(31)), Ok(()));
         let e = long(32).validate().unwrap_err();
-        assert_eq!((e.field, e.reason.as_str()), ("teeth", "the rack is longer than 2000 mm"));
+        assert_eq!((e.field, e.reason.as_str()), ("teeth", "Teeth 32 is too many for a rack: use 4 to 31 (a rack at most 2000 mm long at this module)."));
         assert_eq!(field_of(&rack(|s| s.teeth = 3)), Err("teeth"));
         assert_eq!(field_of(&rack(|s| s.teeth = 4)), Ok(()));
         assert_eq!(field_of(&rack(|s| s.teeth = 200)), Ok(()));
@@ -1731,13 +1822,13 @@ mod tests {
         accepted(&worm_of_module(WORM_MODULE_MIN));
         accepted(&worm_of_module(WORM_MODULE_MAX));
         let e = GearSpec { module: WORM_MODULE_MIN - 0.01, ..worm_of_module(WORM_MODULE_MIN) }.validate().unwrap_err();
-        assert_eq!((e.field, e.reason.as_str()), ("module", "a worm's axial module must be between 1.25 and 5 mm"));
+        assert_eq!((e.field, e.reason.as_str()), ("module", "Module 1.24 mm is too small for a worm: use 1.25 to 5 mm."));
         assert_eq!(field(&GearSpec { module: WORM_MODULE_MAX + 0.01, ..worm_of_module(WORM_MODULE_MAX) }), "module");
         // pitch diameter, in axial modules
         accepted(&GearSpec { worm_diameter: WORM_DIAMETER_MODULES_MIN * 2.0, ..worm() });
         let e = GearSpec { worm_diameter: WORM_DIAMETER_MODULES_MIN * 2.0 - 0.01, ..worm() }.validate().unwrap_err();
         assert_eq!(e.field, "worm_diameter");
-        assert!(e.reason.contains("between 12 and 40 mm at an axial module of 2"), "{}", e.reason);
+        assert_eq!(e.reason, "Pitch diameter 11.99 mm is too small: use 12 to 40 mm at a module of 2 (6 to 20 modules).");
         accepted(&GearSpec { worm_diameter: WORM_DIAMETER_MODULES_MAX * 2.0, ..worm() });
         assert_eq!(field(&GearSpec { worm_diameter: WORM_DIAMETER_MODULES_MAX * 2.0 + 0.01, ..worm() }), "worm_diameter");
         // the lead angle limit binds nothing inside the other ranges: the steepest thread they
@@ -1785,7 +1876,7 @@ mod tests {
         accepted(&bored(Bore::Round { d: 2.0 * reach - 0.2 }));
         let e = bored(Bore::Round { d: 2.0 * reach - 0.2 + 0.01 }).validate().unwrap_err();
         assert_eq!(e.field, "bore_diameter");
-        assert_eq!(e.reason, "the bore leaves a core wall of 1.995 mm under the thread: use a bore of at most 10.82 mm");
+        assert!(e.reason.ends_with(" mm is too large for this gear: use more than 0 and at most 10.82 mm (a core wall of at least 2 mm under the thread)."), "{}", e.reason);
         accepted(&bored(Bore::Hex { across_flats: reach * 3f64.sqrt() - 0.2 }));
         let e = bored(Bore::Hex { across_flats: reach * 3f64.sqrt() - 0.2 + 0.01 }).validate().unwrap_err();
         assert_eq!(e.field, "bore_type");
@@ -1805,7 +1896,7 @@ mod tests {
         accepted(&keyed(6.33));
         let e = keyed(7.0).validate().unwrap_err();
         assert_eq!(e.field, "keyway_depth");
-        assert_eq!(e.reason, "the keyway leaves a core wall of 1.339 mm under the thread: make it at most 6.33 mm deep");
+        assert_eq!(e.reason, "Keyway depth 7 mm is too large: use more than 0 and at most 6.33 mm (it must leave a core wall of at least 2 mm under the thread).");
         assert_eq!(field(&keyed(6.35)), "keyway_depth");
         // with a hub as well: the keyway still runs under the thread (the turntable worm, round 5
         // bore, hub 15 x 5, keyway 2 x 3.9 leaves 1.012 mm; root radius 7.512407 − 2 − 2.6 = 2.912)
@@ -1814,7 +1905,7 @@ mod tests {
             GearSpec { centre: Centre { bore: Bore::Round { d: 5.0 }, keyway: Some((2.0, depth)), hub: Some((15.0, 5.0)), ..w.centre.clone() }, ..w }
         };
         let e = hubbed(3.9).validate().unwrap_err();
-        assert_eq!((e.field, e.reason.as_str()), ("keyway_depth", "the keyway leaves a core wall of 1.012 mm under the thread: make it at most 2.91 mm deep"));
+        assert_eq!((e.field, e.reason.as_str()), ("keyway_depth", "Keyway depth 3.9 mm is too large: use more than 0 and at most 2.91 mm (it must leave a core wall of at least 2 mm under the thread)."));
         accepted(&hubbed(2.91));
         assert_eq!(field(&hubbed(2.92)), "keyway_depth");
         // at module 5 the core wall allows a deeper keyway than the wheels' "1 module under the root"
@@ -1846,15 +1937,15 @@ mod tests {
         // the turntable worm is bounded by its 20 leads, a module 5 worm of 4 starts by FACE_WIDTH_MAX
         let lead = thread(&worm()).lead;
         let e = GearSpec { face_width: WORM_TURNS_MAX * lead + 0.01, ..worm() }.validate().unwrap_err();
-        assert_eq!(e.reason, "a worm may be at most 125.66 mm long (20 leads)");
+        assert_eq!(e.reason, format!("Length {} mm is too large: use 6.29 to 125.66 mm (1 to 20 leads of 6.28 mm).", WORM_TURNS_MAX * lead + 0.01));
         let big = GearSpec { module: 5.0, worm_diameter: 50.0, ..turntable_worm(4) };
         accepted(&GearSpec { face_width: FACE_WIDTH_MAX, ..big.clone() });
         let e = GearSpec { face_width: FACE_WIDTH_MAX + 0.01, ..big }.validate().unwrap_err();
-        assert_eq!((e.field, e.reason.as_str()), ("worm_length", "a worm may be at most 500 mm long"));
+        assert_eq!((e.field, e.reason.as_str()), ("worm_length", "Length 500.01 mm is too large: use 62.84 to 500 mm (at least one lead of 62.83 mm)."));
         for teeth in [3, 500] {
             let e = GearSpec { teeth, ..wheel(1, WheelKind::Strong) }.validate().unwrap_err();
             assert_eq!(e.field, "teeth");
-            assert!(e.reason.contains("a worm wheel needs 12 to 80 teeth"), "{}", e.reason);
+            assert!(e.reason.contains("for a worm wheel: use 12 to 80 (at a pressure angle of 25°)"), "{}", e.reason);
         }
     }
 
@@ -1874,7 +1965,7 @@ mod tests {
         // teeth
         accepted(&GearSpec { teeth: WORM_WHEEL_TEETH_FLOOR, ..strong.clone() });
         let e = GearSpec { teeth: WORM_WHEEL_TEETH_FLOOR - 1, ..strong.clone() }.validate().unwrap_err();
-        assert_eq!((e.field, e.reason.as_str()), ("teeth", "a worm wheel needs 12 to 80 teeth at a pressure angle of 25°"));
+        assert_eq!((e.field, e.reason.as_str()), ("teeth", "Teeth 11 is too few for a worm wheel: use 12 to 80 (at a pressure angle of 25°)."));
         accepted(&GearSpec { teeth: WORM_WHEEL_TEETH_MAX, ..strong.clone() });
         assert_eq!(field(&GearSpec { teeth: WORM_WHEEL_TEETH_MAX + 1, ..strong.clone() }), "teeth");
         // width: at most 0.7 of the worm's tip diameter (23.980149)
@@ -1891,7 +1982,7 @@ mod tests {
         accepted(&with_backlash(WheelKind::Strong, STRONG_WHEEL_BACKLASH_MIN));
         let e = with_backlash(WheelKind::Strong, STRONG_WHEEL_BACKLASH_MIN - 0.01).validate().unwrap_err();
         assert_eq!(e.field, "backlash");
-        assert!(e.reason.starts_with("the strong wheel needs at least 0.1 mm of backlash"), "{}", e.reason);
+        assert!(e.reason.contains("mm is too small for the strong wheel: use 0.1 to 1 mm"), "{}", e.reason);
         accepted(&with_backlash(WheelKind::Plain, 0.0));
         // the strong wheel for at most 2 starts; the plain wheel for any
         accepted(&wheel(STRONG_WHEEL_STARTS_MAX, WheelKind::Strong));

@@ -585,7 +585,7 @@ mod tests {
         // the wheel rules and the pair rule use it, for a helical wheel by its worm
         let e = GearSpec { teeth: 16, ..pair_wheel(40, 20.0, 0.5) }.validate().unwrap_err();
         assert_eq!(e.field, "teeth");
-        assert!(e.reason.contains("17 to 80 teeth"), "{}", e.reason);
+        assert!(e.reason.contains("use 17 to 80 (at a pressure angle of 20°)"), "{}", e.reason);
         let mut helical = plain_wheel(&GearSpec { teeth: 16, ..turntable_wheel(40, None) });
         helical.pressure_angle_deg = 20.0;
         assert_eq!(crate::worm::check_worm(&worm, &helical).unwrap_err().field, "teeth");

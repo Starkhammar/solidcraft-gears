@@ -27,6 +27,7 @@ use gear_math::rack_pair::{
     RackRefusal,
 };
 use gear_math::limits::STRONG_WHEEL_STARTS_MAX;
+use gear_math::ranges::{bound, Range, Unit};
 use gear_math::spec::{Form, GearSpec, GearType, Hand, Print, SpecError, WheelKind};
 use gear_math::worm::{plain_wheel, wheel_for, worm_as_helical, worm_for, worm_geometry};
 use serde_json::{json, Value};
@@ -216,7 +217,7 @@ fn finish(host: &mut dyn Host, mut store: Store, id: String, record: GearRecord,
 /// count on `ratio` when sizing by ratio. Any other refusal is unchanged.
 fn on_shown_field(e: SpecError, params: &MateParams, picked_id: &str, picked: &GearSpec) -> SpecError {
     let same_shaft = params.relation == Relation::SameShaft;
-    let copied = |what: String, choose: &str| format!("gear {picked_id}'s {what} does not fit this gear ({}): {choose}", e.reason);
+    let copied = |what: String, choose: &str| format!("gear {picked_id}'s {what} does not fit this gear ({}): {choose}", e.reason.trim_end_matches('.'));
     let (field, reason) = match e.field {
         "bore_diameter" | "d_flat_depth" if params.bore_same => ("bore_type", copied("bore".into(), "choose a bore type of its own")),
         "keyway_width" | "keyway_depth" if params.bore_same => ("bore_type", copied("keyway".into(), "choose a bore type of its own")),
@@ -471,10 +472,9 @@ fn plan_pinion_on_rack(picked: &Picked, params: &MateParams, teeth: u32) -> Resu
     let middle = rack_space_x(rack, rack.teeth / 2);
     if !rack_holds_pinion_both_ways(&pinion, rack, middle - foot) {
         let (low, high) = rack_offset_range(rack, &pinion);
-        let reason = format!(
-            "the pinion must stand over the rack, its contact on the teeth through one tooth of travel either way: rack_offset from {low:.2} to {high:.2} mm"
-        );
-        return Err(refuse("rack_offset", reason));
+        let range = Range::closed(bound(low, true), bound(high, false), Unit::Mm);
+        let why = " (the pinion stands over the rack, its contact on the teeth through one tooth of travel either way)";
+        return Err(EntryError::Invalid(range.refusal("rack_offset", params.rack_offset, " for this rack and pinion", why)));
     }
     let pair = rack_geometry(&pinion, rack);
     let (reference, current) = (&picked.reference, &picked.current);
@@ -1469,14 +1469,14 @@ mod tests {
             (worm.clone(), json!({"gear_id": "g1", "relation": "same_shaft"}), "relation", "no other gear shares its shaft"),
             (json!({}), worm_drive(json!({})), "relation", "a worm drive needs a worm, or a helical gear or worm wheel to give a worm to"),
             (json!({"type": "ring", "teeth": 60}), worm_drive(json!({})), "relation", "a worm drive needs a worm"),
-            (worm.clone(), worm_drive(json!({"teeth": 11})), "teeth", "a worm wheel needs 12 to 80 teeth"),
+            (worm.clone(), worm_drive(json!({"teeth": 11})), "teeth", "Teeth 11 is too few for a worm wheel: use 12 to 80 (at a pressure angle of 25°)."),
             (worm.clone(), worm_drive(json!({"size_by": "ratio", "ratio": 11})), "ratio", "ratio 11 gives 11 teeth"),
-            (worm.clone(), worm_drive(json!({"own_face_width": true, "face_width": 17})), "face_width", "16.79 mm"),
+            (worm.clone(), worm_drive(json!({"own_face_width": true, "face_width": 17})), "face_width", "use more than 0 and at most 16.78 mm (0.7 times its worm's tip diameter)"),
             (json!({"type": "worm", "backlash": 0}), worm_drive(json!({})), "wheel_kind", "gear g1's backlash of 0 mm is too small for the strong wheel"),
             (json!({"type": "worm", "worm_length": 30}), worm_drive(json!({})), "gear_id", "make gear g1 at least 35.69 mm long"),
             (json!({"type": "worm", "worm_length": 30}), json!({"gear": [{"type": "body", "name": "g1 Gear"}], "relation": "worm_drive"}), "gear", "35.69 mm"),
             (wheel_helical.clone(), json!({"gear_id": "g1", "relation": "worm_drive", "worm_length": 30}), "worm_length", "make it at least 35.69 mm long"),
-            (wheel_helical.clone(), json!({"gear_id": "g1", "relation": "worm_drive", "starts": 5}), "starts", "1 to 4 starts"),
+            (wheel_helical.clone(), json!({"gear_id": "g1", "relation": "worm_drive", "starts": 5}), "starts", "Starts 5 is too many: use 1 to 4."),
             (json!({"type": "helical", "teeth": 40, "bore_type": "none"}), json!({"gear_id": "g1", "relation": "worm_drive"}), "starts", "use 3 or 4 starts"),
             (json!({"type": "helical", "module": 1.990074, "teeth": 12, "helix_angle": 5.710593, "bore_type": "none"}), json!({"gear_id": "g1", "relation": "worm_drive"}), "gear_id", "shift"),
         ];
@@ -1828,7 +1828,7 @@ mod tests {
         let mut host = with_g1(json!({}));
         let e = invalid(execute(&mut host, "mate", &shaft("g1", json!({"module": 1, "teeth": 8}))));
         assert_eq!(e.field, "bore_type", "{}", e.reason);
-        assert!(e.reason.starts_with("gear g1's bore does not fit this gear (bore must leave"), "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1's bore does not fit this gear (Bore size 5 mm is too large for this gear: use more than 0 and at most 4.36 mm"), "{}", e.reason);
         assert!(e.reason.ends_with("choose a bore type of its own"), "{}", e.reason);
         assert!(built_nothing(&host));
         // its own bore: refused on the bore's own field
@@ -1838,7 +1838,7 @@ mod tests {
         let mut host = with_g1(json!({"keyway": true}));
         let e = invalid(execute(&mut host, "mate", &shaft("g1", json!({"module": 1, "teeth": 10}))));
         assert_eq!(e.field, "bore_type", "{}", e.reason);
-        assert!(e.reason.starts_with("gear g1's keyway does not fit this gear (the keyway must end"), "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1's keyway does not fit this gear (Keyway depth 1 mm is too large: use more than 0 and at most 0.56 mm"), "{}", e.reason);
         // meshes: a 20.2 mm bore cut in a 13-tooth partner
         let mut host = with_g1(json!({"teeth": 40, "bore_diameter": 20}));
         let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 13})));
@@ -1852,7 +1852,7 @@ mod tests {
         let mut host = with_g1(json!({"type": "double_helical"}));
         let e = invalid(execute(&mut host, "mate", &shaft("g1", json!({"face_width": 4}))));
         assert_eq!(e.field, "face_width", "{}", e.reason);
-        assert!(e.reason.starts_with("gear g1's 3 mm groove does not fit this gear (each tooth row"), "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1's 3 mm groove does not fit this gear (Groove width 3 mm is too large for a face width of 4 mm: use 0.5 to 2 mm"), "{}", e.reason);
         assert!(e.reason.ends_with("choose a wider face width, or a type of its own"), "{}", e.reason);
         assert!(built_nothing(&host));
         // a double helical type of its own: its own groove field
@@ -1866,7 +1866,7 @@ mod tests {
         let mut host = with_g1(json!({"type": "helical", "module": 0.3, "teeth": 40, "helix_angle": 45, "face_width": 100, "bore_type": "none"}));
         let e = invalid(execute(&mut host, "mate", &json!({"gear_id": "g1", "size_by": "teeth", "teeth": 10})));
         assert_eq!(e.field, "own_face_width", "{}", e.reason);
-        assert!(e.reason.starts_with("gear g1's face width does not fit this gear (the gear is too wide"), "{}", e.reason);
+        assert!(e.reason.starts_with("gear g1's face width does not fit this gear (Face width 100 mm is too large at this helix angle and tooth count"), "{}", e.reason);
         assert!(e.reason.ends_with("give it a face width of its own"), "{}", e.reason);
         assert!(built_nothing(&host));
     }
@@ -2370,8 +2370,8 @@ mod tests {
         let cases = [
             (spur.clone(), meshes(json!({"type": "ring", "teeth": 28})), "teeth", "at least 29 teeth"),
             (spur.clone(), meshes(json!({"type": "ring", "size_by": "ratio", "ratio": 1.4})), "ratio", "ratio 1.4 gives 28 teeth: the pinion and ring would interfere"),
-            (spur.clone(), meshes(json!({"type": "ring", "teeth": 9})), "teeth", "a ring gear needs 10 to 400 teeth"),
-            (spur.clone(), meshes(json!({"type": "ring", "teeth": 60, "ring_rim": 1})), "ring_rim", "rim thickness must be at least one module"),
+            (spur.clone(), meshes(json!({"type": "ring", "teeth": 9})), "teeth", "Teeth 9 is too few for a ring gear: use 10 to 400."),
+            (spur.clone(), meshes(json!({"type": "ring", "teeth": 60, "ring_rim": 1})), "ring_rim", "Rim thickness 1 mm is too small: use 2 to 937.5 mm (at least one module, and the ring at most 2000 mm across)."),
             (json!({"type": "double_helical"}), meshes(json!({"type": "ring", "teeth": 60})), "type", "a double helical gear has no ring partner"),
             (spur.clone(), json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "type": "ring", "teeth": 60}), "relation", "only on a parallel axis"),
             (ring.clone(), json!({"gear_id": "g1", "relation": "crossed", "size_by": "teeth", "teeth": 20}), "relation", "only on a parallel axis"),
@@ -2405,7 +2405,7 @@ mod tests {
         let params = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "ring", "teeth": 99, "ring_rim": 20});
         let e = invalid(execute(&mut host, "mate", &params));
         assert_eq!(e.field, "teeth", "{}", e.reason);
-        assert_eq!(e.reason, "the ring is larger than 2000 mm across (with gear g1's module): choose another tooth count");
+        assert_eq!(e.reason, "the ring would be 2030 mm across its tooth roots, more than 2000 mm (with gear g1's module): choose another tooth count");
         assert!(built_nothing(&host));
     }
 
@@ -2611,7 +2611,7 @@ mod tests {
             assert_eq!(e.field, "rack_offset", "{x}: {}", e.reason);
             assert_eq!(
                 e.reason,
-                "the pinion must stand over the rack, its contact on the teeth through one tooth of travel either way: rack_offset from -19.63 to 19.63 mm",
+                format!("Offset along the rack {x} mm is {} for this rack and pinion: use -19.63 to 19.63 mm (the pinion stands over the rack, its contact on the teeth through one tooth of travel either way).", if x < 0.0 { "too small" } else { "too large" }),
                 "{x}"
             );
             assert!(built_nothing(&host), "{x}");
@@ -2619,7 +2619,7 @@ mod tests {
         // an 11-tooth pinion (Auto shift 0.356622, contact reach 4.93) may stand within ±20.20
         let mut host = with_g1(json!({"type": "rack", "form": "straight", "teeth": 10}));
         let z11 = json!({"gear_id": "g1", "relation": "meshes", "size_by": "teeth", "type": "same", "teeth": 11, "rack_offset": 30});
-        assert!(invalid(execute(&mut host, "mate", &z11)).reason.ends_with("rack_offset from -20.20 to 20.20 mm"));
+        assert!(invalid(execute(&mut host, "mate", &z11)).reason.contains("use -20.2 to 20.2 mm"));
     }
 
     /// A second pinion on a rack already linked to one: allowed, a second `joint.rack_pinion` from
@@ -2679,7 +2679,7 @@ mod tests {
         for rack in racks {
             let mut host = with_g1(rack.clone());
             let e = invalid(execute(&mut host, "mate", &at(500.0)));
-            let range = e.reason.rsplit("rack_offset from ").next().unwrap().trim_end_matches(" mm");
+            let range = e.reason.split(": use ").nth(1).unwrap().split(" mm (").next().unwrap();
             let (low, high) = range.split_once(" to ").unwrap();
             let (low, high): (f64, f64) = (low.parse().unwrap(), high.parse().unwrap());
             assert!(low < 0.0 && high > 0.0, "{rack}: {}", e.reason);
@@ -3027,13 +3027,13 @@ mod tests {
         let cases = [
             (spur.clone(), meshes(json!({"type": "rack", "size_by": "ratio", "ratio": 0.5})), "ratio", "a rack has no turning ratio: give its tooth count"),
             (rack.clone(), meshes(json!({"size_by": "ratio", "ratio": 2})), "ratio", "a rack has no turning ratio: give its tooth count"),
-            (rack.clone(), meshes(json!({"teeth": 20, "rack_offset": 30})), "rack_offset", "one tooth of travel either way: rack_offset from -19.63 to 19.63 mm"),
+            (rack.clone(), meshes(json!({"teeth": 20, "rack_offset": 30})), "rack_offset", "Offset along the rack 30 mm is too large for this rack and pinion: use -19.63 to 19.63 mm"),
             // a contact ratio under 1 is the picked pinion's shape: 0.5 module tips at 30 degrees
             (json!({"pressure_angle": 30, "addendum": 0.5, "dedendum": 0.75, "bore_type": "none"}), meshes(json!({"type": "rack", "teeth": 10})), "gear_id",
              "gear g1 cannot mesh with a rack: this pair would mesh with a contact ratio of"),
             // the 2000 mm rule: a rack of 200 teeth of module 4 (2513 mm) on teeth; a pinion of 200
             // teeth for a module 10 rack (tip diameter 2020 mm) on teeth, the size the dialog shows
-            (json!({"module": 4, "bore_type": "none"}), meshes(json!({"type": "rack", "teeth": 200, "rack_height": 30})), "teeth", "the rack is longer than 2000 mm"),
+            (json!({"module": 4, "bore_type": "none"}), meshes(json!({"type": "rack", "teeth": 200, "rack_height": 30})), "teeth", "Teeth 200 is too many for a rack: use 4 to 159 (a rack at most 2000 mm long at this module)."),
             (json!({"type": "rack", "form": "straight", "module": 10, "teeth": 60, "rack_height": 40}), meshes(json!({"teeth": 200})), "teeth", "choose another tooth count"),
             (json!({"type": "herringbone"}), meshes(json!({"type": "rack", "teeth": 10})), "type", "only spur and helical gears mesh with a rack"),
             (json!({"type": "double_helical"}), meshes(json!({"type": "rack", "teeth": 10})), "type", "only spur and helical gears mesh with a rack"),
@@ -3043,9 +3043,9 @@ mod tests {
             (rack.clone(), meshes(json!({"type": "ring", "teeth": 20})), "type", "only spur and helical gears mesh with a rack"),
             (rack.clone(), meshes(json!({"type": "helical", "teeth": 20})), "type", "a straight rack meshes only with a spur pinion"),
             (json!({"type": "ring", "form": "straight", "teeth": 60}), meshes(json!({"type": "rack", "teeth": 10})), "type", "a ring gear meshes with a spur, helical or herringbone pinion"),
-            (spur.clone(), meshes(json!({"type": "rack", "teeth": 3})), "teeth", "a rack has 4 to 200 teeth"),
+            (spur.clone(), meshes(json!({"type": "rack", "teeth": 3})), "teeth", "Teeth 3 is too few for a rack: use 4 to 200."),
             (spur.clone(), meshes(json!({"type": "rack", "teeth": 4})), "teeth", "use a rack of at least 6 teeth"),
-            (spur.clone(), meshes(json!({"type": "rack", "teeth": 10, "rack_height": 5})), "rack_height", "at least 1 mm taller than its teeth"),
+            (spur.clone(), meshes(json!({"type": "rack", "teeth": 10, "rack_height": 5})), "rack_height", "Height 5 mm is too small for this rack: use at least 5.5 mm (1 mm more than its teeth are deep)."),
             // a picked pinion's own shape decides a collision, whatever the rack's teeth: an
             // unshifted 10-tooth pinion is undercut
             (json!({"teeth": 10, "profile_shift_mode": "none", "bore_type": "none"}), meshes(json!({"type": "rack", "teeth": 10})), "gear_id",

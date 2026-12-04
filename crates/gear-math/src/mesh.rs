@@ -385,10 +385,20 @@ pub fn frozen_auto_shift(spec: &GearSpec) -> ShiftMode {
 /// The partner's tooth count for `ratio` = partner teeth / picked teeth, accepted within 0.01 tooth
 /// of a whole number.
 pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> {
-    if !(ratio.is_finite() && ratio > 0.0) {
-        return refuse("ratio", "ratio must be a number above 0");
-    }
     let z1 = picked_teeth as f64;
+    let (fewest, most) = (f64::from(TEETH_MIN), f64::from(TEETH_MAX));
+    // the ratios that give TEETH_MIN to TEETH_MAX teeth, as the refusals quote them
+    let range = |too: &str, gives: String| {
+        format!(
+            "Ratio {} is too {too}: use {} to {} ({gives}the partner needs {TEETH_MIN} to {TEETH_MAX} teeth).",
+            format_ratio(ratio),
+            format_ratio(fewest / z1),
+            format_ratio(most / z1)
+        )
+    };
+    if !(ratio.is_finite() && ratio > 0.0) {
+        return refuse("ratio", range("small", String::new()));
+    }
     let n = ratio * z1;
     let whole = n.round();
     let given = format!("a ratio of {} gives", format_ratio(ratio));
@@ -399,15 +409,8 @@ pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> 
             format_ratio(teeth)
         }
     };
-    let (fewest, most) = (f64::from(TEETH_MIN), f64::from(TEETH_MAX));
     let in_range = |teeth: f64| (fewest..=most).contains(&teeth);
-    let out_of_range = || {
-        format!(
-            "the partner needs {TEETH_MIN} to {TEETH_MAX} teeth: ratios from {} to {}",
-            format_ratio(fewest / z1),
-            format_ratio(most / z1)
-        )
-    };
+    let out_of_range = |decimals| range(if n < fewest { "small" } else { "large" }, format!("it gives {} teeth; ", count(n, decimals)));
     if (n - whole).abs() > 0.01 {
         let neighbours: Vec<f64> = [n.floor(), n.ceil()].into_iter().filter(|&t| in_range(t)).collect();
         let suggestion = match neighbours[..] {
@@ -420,12 +423,12 @@ pub fn teeth_for_ratio(picked_teeth: u32, ratio: f64) -> Result<u32, SpecError> 
                 "the nearest ratio with a whole tooth count from {TEETH_MIN} to {TEETH_MAX} is {} ({one} teeth)",
                 format_ratio(one / z1)
             ),
-            _ => out_of_range(),
+            _ => return refuse("ratio", out_of_range(1)),
         };
         return refuse("ratio", format!("{given} {} teeth; {suggestion}", count(n, 1)));
     }
     if !in_range(whole) {
-        return refuse("ratio", format!("{given} {} teeth; {}", count(whole, 0), out_of_range()));
+        return refuse("ratio", out_of_range(0));
     }
     Ok(whole as u32)
 }
@@ -827,28 +830,28 @@ mod tests {
         );
         assert_eq!(
             reason(20, 0.01),
-            "a ratio of 0.01 gives 0.2 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20"
+            "Ratio 0.01 is too small: use 0.2 to 20 (it gives 0.2 teeth; the partner needs 4 to 400 teeth)."
         );
         assert_eq!(
             reason(20, 25.03),
-            "a ratio of 25.03 gives 500.6 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20"
+            "Ratio 25.03 is too large: use 0.2 to 20 (it gives 500.6 teeth; the partner needs 4 to 400 teeth)."
         );
         assert_eq!(
             reason(7, 1.123456789),
             "a ratio of 1.1235 gives 7.9 teeth; the nearest ratios with whole teeth are 1 (7 teeth) and 1.1429 (8 teeth)"
         );
-        assert_eq!(reason(20, 25.0), "a ratio of 25 gives 500 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20");
+        assert_eq!(reason(20, 25.0), "Ratio 25 is too large: use 0.2 to 20 (it gives 500 teeth; the partner needs 4 to 400 teeth).");
         assert_eq!(
             reason(20, 20.53),
-            "a ratio of 20.53 gives 410.6 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20"
+            "Ratio 20.53 is too large: use 0.2 to 20 (it gives 410.6 teeth; the partner needs 4 to 400 teeth)."
         );
         assert_eq!(
             reason(20, 1e300),
-            "a ratio of 1e300 gives 2e301 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20"
+            "Ratio 1e300 is too large: use 0.2 to 20 (it gives 2e301 teeth; the partner needs 4 to 400 teeth)."
         );
         assert_eq!(
             reason(20, 1.234567e7),
-            "a ratio of 1.2346e7 gives 2.4691e8 teeth; the partner needs 4 to 400 teeth: ratios from 0.2 to 20"
+            "Ratio 1.2346e7 is too large: use 0.2 to 20 (it gives 2.4691e8 teeth; the partner needs 4 to 400 teeth)."
         );
     }
 

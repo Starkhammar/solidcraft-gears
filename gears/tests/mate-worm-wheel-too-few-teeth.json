@@ -11,6 +11,6 @@
   "design": "worm-base.sc",
   "expect": {
     "error": "invalid_input",
-    "message": "teeth: a worm wheel needs 12 to 80 teeth at a pressure angle of 25°"
+    "message": "Teeth 11 is too few for a worm wheel: use 12 to 80 (at a pressure angle of 25°)."
   }
 }

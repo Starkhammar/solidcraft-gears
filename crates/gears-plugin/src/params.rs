@@ -31,7 +31,7 @@ pub(crate) struct Reader<'a>(pub(crate) &'a serde_json::Map<String, Value>);
 
 impl Reader<'_> {
     pub(crate) fn wrong(key: &'static str, expected: &str) -> SpecError {
-        SpecError { field: key, reason: format!("{key} must be {expected}") }
+        SpecError { field: key, reason: format!("{} must be {expected}", gear_math::ranges::title(key)) }
     }
 
     pub(crate) fn number(&self, key: &'static str, default: f64) -> Result<f64, SpecError> {
@@ -41,13 +41,27 @@ impl Reader<'_> {
         }
     }
 
+    /// A count. The dialogs declare counts as numbers, so that SolidCraft lets every number
+    /// typed reach the plugin: one that is not whole is refused here, and one beyond what a
+    /// count can hold by the field's range (each count's range is checked again where it counts,
+    /// for the gear's type).
     pub(crate) fn integer(&self, key: &'static str, default: u32) -> Result<u32, SpecError> {
+        use gear_math::ranges::{self, Range};
         let Some(v) = self.0.get(key) else { return Ok(default) };
-        let whole = v.as_f64().filter(|n| n.fract() == 0.0).ok_or_else(|| Self::wrong(key, "a whole number"))?;
-        if !(0.0..=f64::from(u32::MAX)).contains(&whole) {
-            return Err(SpecError { field: key, reason: format!("{key} is out of range") });
+        let n = v.as_f64().ok_or_else(|| Self::wrong(key, "a whole number"))?;
+        if n.fract() != 0.0 {
+            return Err(ranges::not_whole(key, n));
         }
-        Ok(whole as u32)
+        if !(0.0..=f64::from(u32::MAX)).contains(&n) {
+            let (range, note) = match key {
+                "teeth" => (ranges::TEETH, ranges::other_teeth()),
+                "starts" => (ranges::STARTS, String::new()),
+                "body_count" => (ranges::BODY_COUNT, String::new()),
+                _ => (Range::new(ranges::End::Incl(0.0), ranges::End::Open, ranges::Unit::Count), String::new()),
+            };
+            return Err(range.refusal(key, n, "", &note));
+        }
+        Ok(n as u32)
     }
 
     pub(crate) fn boolean(&self, key: &'static str, default: bool) -> Result<bool, SpecError> {
@@ -761,64 +775,6 @@ pub(crate) mod tests {
         bad(json!({"module": 0.1}), "module");
         bad(json!({"type": "spur", "tooth_chamfer": 0.3, "face_width": 0}), "face_width");
         bad(json!({"hub": true, "hub_diameter": 6}), "hub_diameter");
-    }
-
-    /// Every `minimum`, `maximum` and `exclusiveMinimum` in the create schema is the limit
-    /// `parse_create` enforces: the bound itself is accepted (refused when exclusive) and a value
-    /// just past it is refused, naming the field. `context` turns on the field's controller and
-    /// keeps other rules out of the way.
-    #[test]
-    fn schema_limits_agree_with_validation() {
-        let manifest: Value = serde_json::from_str(include_str!("../../../gears/plugin.json")).unwrap();
-        let props = manifest["runtime"]["entries"][0]["input_schema"]["properties"].as_object().unwrap();
-        let context = |field: &str| match field {
-            "module" => json!({"bore_type": "none"}),
-            "teeth" => json!({"profile_shift_mode": "none", "bore_type": "none"}),
-            "helix_angle" => json!({"type": "helical"}),
-            "groove_width" => json!({"type": "double_helical"}),
-            "profile_shift" => json!({"profile_shift_mode": "manual"}),
-            "addendum" => json!({"dedendum": 1.6, "profile_shift_mode": "none"}),
-            "body_count" | "web_thickness" => json!({"body_style": "holes"}),
-            "starts" | "thread_share" => json!({"type": "worm"}),
-            _ => json!({}),
-        };
-        let with = |field: &str, value: f64| {
-            let mut p = context(field);
-            p[field] = if props[field]["type"] == "integer" { json!(value as i64) } else { json!(value) };
-            parse(p)
-        };
-        let mut limited = Vec::new();
-        for (field, schema) in props {
-            let step = if schema["type"] == "integer" { 1.0 } else { 1e-6 };
-            let refused = |value: f64| match with(field, value) {
-                Err(e) => assert_eq!(e.field, field, "{field} = {value}: {}", e.reason),
-                Ok(_) => panic!("{field} = {value} accepted"),
-            };
-            let accepted = |value: f64| assert!(with(field, value).is_ok(), "{field} = {value}: {:?}", with(field, value));
-            if let Some(min) = schema["minimum"].as_f64() {
-                accepted(min);
-                refused(min - step);
-            }
-            if let Some(min) = schema["exclusiveMinimum"].as_f64() {
-                refused(min);
-                accepted(min + step);
-            }
-            if let Some(max) = schema["maximum"].as_f64() {
-                accepted(max);
-                refused(max + step);
-            }
-            if ["minimum", "exclusiveMinimum", "maximum"].iter().any(|k| schema.get(*k).is_some()) {
-                limited.push(field.as_str());
-            }
-        }
-        limited.sort();
-        assert_eq!(
-            limited,
-            [
-                "addendum", "backlash", "body_count", "bore_oversize", "dedendum", "groove_width", "helix_angle", "module",
-                "pressure_angle", "profile_shift", "starts", "teeth", "thread_share", "tooth_chamfer", "web_thickness",
-            ]
-        );
     }
 
     /// A visibility condition as SolidCraft evaluates it (plugins.md, "Conditional fields"): a

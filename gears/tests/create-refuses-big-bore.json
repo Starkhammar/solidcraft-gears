@@ -1,6 +1,6 @@
 {
-  "description": "A 40 mm bore is wider than the default gear's 35 mm root circle: refused, naming the field.",
+  "description": "A 40 mm bore is wider than the default gear's 35 mm root circle: refused, naming the field as the dialog shows it (Bore size) and the largest bore, 35 - 2 x 2 (a module of material each side) - 0.2 (the oversize) = 30.8 mm.",
   "entry": "create",
   "params": {"bore_type": "round", "bore_diameter": 40},
-  "expect": {"error": "invalid_input", "message": "bore_diameter"}
+  "expect": {"error": "invalid_input", "message": "Bore size 40 mm is too large for this gear: use more than 0 and at most 30.8 mm"}
 }
