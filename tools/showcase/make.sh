@@ -26,7 +26,8 @@ snap() {
 scene showcase
 snap showcase 1600 1000 "{\"target\": [20, 16, 5], $iso, \"distance\": 262}" \
     --body "g1 Gear:$blue" --body "g2 Gear:$grey" --body "g3 Gear:$blue" --body "g4 Gear:$grey" --body "g5 Gear:$dark" \
-    --body "g6 Gear:$blue" --body "g7 Gear:$grey" --body "g8 Gear:$grey" --body "g9 Gear:$blue"
+    --body "g6 Gear:$blue" --body "g7 Gear:$grey" --body "g8 Gear:$grey" --body "g9 Gear:$blue" \
+    --body "g10 Gear:$dark" --body "g11 Gear:$grey"
 scene types
 snap types 1600 900 "{\"target\": [0, 0, 5], $iso, \"distance\": 228}" \
     --body "g1 Gear:$blue" --body "g2 Gear:$blue" --body "g3 Gear:$blue" --body "g4 Gear:$blue" --body "g5 Gear:$grey" --body "g6 Gear:$grey" \
