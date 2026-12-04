@@ -15,7 +15,7 @@ Its gears come out in mesh, linked and checked: a partner is placed with its tee
 
 Gearwright was called Gears up to version 0.3.0; it is the same plugin, and designs made with Gears open unchanged ([versions](docs/versions.md)).
 
-![Four gears made and mated by Gearwright, turning together](docs/images/train.gif)
+![A worm turning its wheel, and a spur pair driven from the wheel's shaft, all made and mated by Gearwright](docs/images/train.gif)
 
 ![A spur pair with a hub and spokes, a herringbone gear with holes, a helical pair, a pinion in a ring gear, a pinion on a rack and a worm with its wheel, all made by Gearwright](docs/images/showcase.png)
 
