@@ -1,7 +1,7 @@
 <p>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/gearwright-logo-for-dark-backgrounds.svg">
-    <img src="docs/images/gearwright-logo-for-light-backgrounds.svg" alt="Gearwright" width="440">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/gearwright-logo-for-dark-backgrounds-2026-12-05.svg">
+    <img src="docs/images/gearwright-logo-for-light-backgrounds-2026-12-05.svg" alt="Gearwright" width="440">
   </picture>
 </p>
 
